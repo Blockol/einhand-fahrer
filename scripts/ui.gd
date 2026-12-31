@@ -252,7 +252,12 @@ func _middle(l: Label) -> Label:
 func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "") -> void:
 	open()
 	_glove_row(options)
+	if not room["guest"]:
+		_car_row(save, options)
 	var v := _centered(620)
+	if not room["guest"]:
+		# Ein Stück nach rechts, damit links das Auto zu sehen ist.
+		(v.get_parent().get_parent() as Control).offset_left = 90
 	if room["guest"]:
 		v.add_child(_middle(label("Raum %s" % options["code"], 46)))
 		v.add_child(_middle(label(message if message != "" else "Du bist drin. Warte, bis der Host losfährt.", 20)))
@@ -311,13 +316,106 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 			var go := button("Beitreten", "", null, 20)
 			go.pressed.connect(func() -> void: action.emit("join", code.text))
 			row.add_child(go)
-	var start := button("START", "start", null, 32, Color(0.1, 0.1, 0.11, 0.95))
+	var need: int = PlayerCar.CARS[options["car"]]["unlock"]
+	if save["best"] < need:
+		v.add_child(_middle(label("%s: ab %d m Bestweite. Dir fehlen noch %d m." % [PlayerCar.CARS[options["car"]]["name"], need, need - int(save["best"])], 18, Color(1, 0.82, 0.3))))
+	var start := button("GESPERRT" if save["best"] < need else "START", "start", null, 32, Color(0.1, 0.1, 0.11, 0.95))
 	start.custom_minimum_size.y = 76
 	v.add_child(start)
 	v.add_child(button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8)))
 
 
 ## Eigene Handschuhe aussuchen, nur im Hauptmenü: Jeder wählt für sich, auch wer nur mitfährt.
+## Autowahl links. Gesperrte Autos lassen sich anklicken und ansehen, nur nicht fahren.
+func _car_row(save: Dictionary, options: Dictionary) -> void:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.14, 0.78), 18))
+	p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	p.grow_horizontal = Control.GROW_DIRECTION_END
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p.offset_left = 30
+	p.offset_right = 30
+	p.offset_top = -36
+	p.offset_bottom = -36
+	_screen.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	p.add_child(v)
+	v.add_child(_middle(label("DEIN AUTO", 18, Color(0.75, 0.76, 0.8))))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	for id: String in PlayerCar.CARS:
+		var c: Dictionary = PlayerCar.CARS[id]
+		var on: bool = options["car"] == id
+		var open_now: bool = save["best"] >= c["unlock"]
+		var b := button("", "car", id, 16, Color(0.30, 0.31, 0.33, 0.85) if on else Color(0.20, 0.20, 0.21, 0.7), on)
+		b.custom_minimum_size = Vector2(208, 178)
+		var pic := TextureRect.new()
+		pic.texture = car_icon(id)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		pic.offset_top = 6
+		pic.offset_bottom = -56
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pic.modulate = Color.WHITE if open_now else Color(0.45, 0.45, 0.48)
+		b.add_child(pic)
+		var l := _middle(label(c["name"], 20))
+		l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		l.offset_top = -60
+		b.add_child(l)
+		l = _middle(label(c["text"] if open_now else "Gesperrt bis %d m" % c["unlock"], 15, Color(0.75, 0.76, 0.8) if open_now else Color(1, 0.82, 0.3)))
+		l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		l.offset_top = -32
+		b.add_child(l)
+		row.add_child(b)
+
+
+## Bild des Autos für die Auswahl.
+func car_icon(id: String) -> Texture2D:
+	var key := "car_" + id
+	if _icons.has(key):
+		return _icons[key]
+	var vp := SubViewport.new()
+	vp.size = Vector2i(400, 240)
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+	var c: Dictionary = PlayerCar.CARS[id]
+	var shell := MeshInstance3D.new()
+	shell.mesh = PlayerCar.body_mesh(id)
+	vp.add_child(shell)
+	var lid := MeshInstance3D.new()
+	lid.mesh = PlayerCar._once(c["hood"])
+	lid.position = c["hinge"]
+	lid.rotation.x = c["shut"]
+	vp.add_child(lid)
+	for at: Vector3 in c["wheels"]:
+		var w := MeshInstance3D.new()
+		w.mesh = PlayerCar._once(c["wheel"]) if c["wheel"] != "" else Parts.wheel_mesh("stock")
+		w.position = at
+		w.scale = Vector3.ONE * c["size"]
+		vp.add_child(w)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color.WHITE
+	env.ambient_light_energy = 0.7
+	var cam := Camera3D.new()
+	cam.environment = env
+	cam.fov = 14.5
+	vp.add_child(cam)
+	cam.look_at_from_position(Vector3(-7.6, 3.0, -8.2), Vector3(0, 0.92, 0))
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-45, -140, 0)
+	sun.light_energy = 1.3
+	vp.add_child(sun)
+	_icons[key] = vp.get_texture()
+	return _icons[key]
+
+
 func _glove_row(options: Dictionary) -> void:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.14, 0.78), 18))

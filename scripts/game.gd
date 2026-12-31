@@ -6,7 +6,6 @@ enum State { LOBBY, SHOP, DRIVE, OUT, GARAGE, DEAD, PAUSE }
 const START_S := 120.0
 const MAX_STEER := 3.6
 const TOP_SPEED := 30.0
-const CAR_HALF := Vector2(0.84, 1.95)
 const REVIVE := 5
 const CAN_FUEL := 30.0
 const PUMP_RATE := 11.0
@@ -47,7 +46,7 @@ var run_seed := 0
 var death_text := ""
 
 var save := {"best": 0, "tickets": 10, "unlocked": []}
-var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0}
+var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0, "car": "wagon"}
 var setup := Parts.default_setup()
 
 var pos := Vector3.ZERO
@@ -160,9 +159,7 @@ func _ready() -> void:
 	_truck.visible = false
 	add_child(_truck)
 	# Dieselbe Scheibe von außen, damit man Risse und Schmutz auch dort sieht.
-	var pane := cockpit.pane.duplicate() as MeshInstance3D
-	pane.mesh = Cockpit.outer_pane()
-	outside.add_child(pane)
+	outside.set_glass(cockpit.glass)
 	add_child(cam)
 	cam.near = 0.04
 	cam.far = 1000
@@ -234,6 +231,21 @@ func _warm_up() -> void:
 		m.material_overlay = [null, outside._red, outside._worn][n % 3]
 		stage.add_child(m)
 		n += 1
+	# Auch das gerade nicht gewählte Auto samt Innenraum einmal zeigen.
+	for id: String in PlayerCar.CARS:
+		ui.car_icon(id)
+		var other := PlayerCar.new()
+		stage.add_child(other)
+		var look := Parts.default_setup()
+		look["car"] = id
+		other.apply(look)
+		other.position = Vector3(5.0 if n % 2 else -5.0, 0.2, -4.0)
+		n += 1
+	for id: String in ["shell", "van_shell", "van_wheel", "van_flap"]:
+		var cab := MeshInstance3D.new()
+		cab.mesh = Cockpit._mesh_of(id)
+		cab.position = Vector3(0, 1.0, -2.0)
+		stage.add_child(cab)
 	n = 0
 	for type: String in Cars.TYPES:
 		for v in Cars.TYPES[type]["colors"].size():
@@ -347,6 +359,9 @@ func _load() -> void:
 		options["glove"] = clampi(int(c.get_value("options", "glove", 0)), 0, Hand.STYLES.size() - 1)
 		hand.style = options["glove"]
 		options["sens"] = clampf(float(c.get_value("options", "sens", 1.0)), 0.5, 1.6)
+		options["car"] = str(c.get_value("options", "car", "wagon"))
+		if not PlayerCar.CARS.has(options["car"]) or not _owns(options["car"]):
+			options["car"] = "wagon"
 
 
 func _store() -> void:
@@ -356,6 +371,7 @@ func _store() -> void:
 	c.set_value("options", "gearbox", _my_gearbox if _my_gearbox >= 0 else options["gearbox"])
 	c.set_value("options", "glove", options["glove"])
 	c.set_value("options", "sens", options["sens"])
+	c.set_value("options", "car", options["car"])
 	c.save(SAVE_PATH)
 
 
@@ -375,6 +391,7 @@ func _new_run(fixed_seed := -1) -> void:
 		i["node"].queue_free()
 	_items.clear()
 	setup = Parts.default_setup()
+	setup["car"] = options["car"]
 	s = START_S
 	lat = 6.2
 	pos = track.at(s, lat)
@@ -413,10 +430,24 @@ func _new_run(fixed_seed := -1) -> void:
 	weather.set_weather("clear")
 	cockpit.clean_glass()
 	cockpit.glass.set_shader_parameter("crack", 0.0)
-	outside.apply(setup)
+	_dress()
 	outside.show_damage(damage, hurt)
 	track.update(s, true)
 	ui.fade(0.0)
+
+
+## Zeigt das gewählte Auto mit seinen Teilen von außen und von innen.
+func _dress() -> void:
+	outside.apply(setup)
+	cockpit.set_car(setup["car"])
+
+
+func _half() -> Vector2:
+	return outside.spec()["half"]
+
+
+func _owns(id: String) -> bool:
+	return save["best"] >= PlayerCar.CARS[id]["unlock"]
 
 
 func _to_lobby() -> void:
@@ -442,12 +473,25 @@ func _on_action(id: String, value: Variant) -> void:
 			hand.style = value
 			_store()
 			_show_lobby()
+		"car":
+			# Ansehen darf man jedes Auto, fahren nur die freigeschalteten.
+			options["car"] = value
+			setup["car"] = value
+			_dress()
+			outside.show_damage(damage, hurt)
+			_store()
+			_show_lobby()
+			if coop.hosting:
+				coop.net.send(JSON.stringify({"lobby": 1, "car": value}))
 		"start", "again":
+			if not _owns(options["car"]):
+				_to_lobby()
+				return
 			_new_run()
 			state = State.SHOP
 			ui.shop(save, setup, false)
 			if coop.hosting:
-				coop.net.send(JSON.stringify({"lobby": 1, "text": "Gleich geht es los, das Auto wird gerade ausgesucht"}))
+				coop.net.send(JSON.stringify({"lobby": 1, "car": options["car"], "text": "Gleich geht es los, das Auto wird gerade ausgesucht"}))
 		"prebuy":
 			save["tickets"] -= Parts.TICKET_PRICE
 			setup[Parts.ITEMS[value]["slot"]] = value
@@ -489,7 +533,7 @@ func _on_action(id: String, value: Variant) -> void:
 				coop.leave()
 				_own_gearbox_back()
 			elif coop.hosting:
-				coop.net.send(JSON.stringify({"lobby": 1}))
+				coop.net.send(JSON.stringify({"lobby": 1, "car": options["car"]}))
 			_new_run()
 			_to_lobby()
 		"revive":
@@ -872,7 +916,7 @@ func _try_exit(side: float) -> void:
 		_exit_flash = 2.0
 		ui.toast("Zieh die Handbremse, um auszusteigen")
 		return
-	if _in_garage(6.5) and not _in_garage():
+	if _in_garage(3.8) and not _in_garage():
 		ui.toast("Fahr noch ein Stück hinein", "Das Tor muss hinter dir zugehen können")
 		return
 	out_side = side
@@ -1140,20 +1184,20 @@ func _rails(_delta: float) -> void:
 func _collide() -> void:
 	var here := Vector2(pos.x, pos.z)
 	for o in track.obstacles:
-		var push := Traffic.overlap(here, head, CAR_HALF, Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"])
+		var push := Traffic.overlap(here, head, _half(), Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"])
 		if push != Vector2.ZERO:
 			_bounce(push, Vector3.ZERO, o["name"])
 	for st in track.stations:
 		if st["gate"] < 0.55 and absf(st["i"] * Track.STEP - s) < 60.0:
 			var turn := Basis(Vector3.UP, track.main.head[st["i"]])
 			var at: Vector3 = track.main.pos[st["i"]] + turn * Station.GATE
-			var push := Traffic.overlap(here, head, CAR_HALF, Vector2(at.x, at.z), track.main.head[st["i"]], Vector2(Station.GARAGE_HALF.x, 0.08))
+			var push := Traffic.overlap(here, head, _half(), Vector2(at.x, at.z), track.main.head[st["i"]], Vector2(Station.GARAGE_HALF.x, 0.08))
 			if push != Vector2.ZERO:
 				_bounce(push, Vector3.ZERO, "das Garagentor")
 	for c in traffic.cars:
 		if absf(c["s"] - s) > 12.0:
 			continue
-		var push := Traffic.overlap(here, head, CAR_HALF, Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"])
+		var push := Traffic.overlap(here, head, _half(), Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"])
 		if push == Vector2.ZERO:
 			continue
 		var cv: Vector3 = Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"]
@@ -1186,6 +1230,9 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 		return
 	_shake = maxf(_shake, minf(hit * 0.05, 1.0))
 	jobs.bump(hit)
+	# Ein robusteres Auto steckt mehr weg: Von einem Aufprall kommt weniger an.
+	var speed := hit
+	hit *= float(outside.spec()["soft"])
 	if hit < 6.5:
 		Sfx.play("tap" if hit < 3.0 else "bump", minf(hit, 6.0) - 6.0, randf_range(0.93, 1.07))
 		return
@@ -1194,7 +1241,7 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 	coop.share("drop", [])
 	# Ein Unfall beendet die Fahrt nur, wenn schon alle vier Räder kaputt sind und es noch einmal heftig kracht.
 	if damage.count(2) == 4 and hit > 14.0:
-		_die("Du bist mit %d km/h in %s gefahren" % [int(hit * 3.6), what])
+		_die("Du bist mit %d km/h in %s gefahren" % [int(speed * 3.6), what])
 		return
 	var along := away.dot(Track.dir(head)) if away != Vector3.ZERO else -1.0
 	if along < -0.5:
@@ -1212,6 +1259,8 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 
 
 func _hurt_wheel(level: int) -> void:
+	if randf() > float(outside.spec()["soft"]):
+		return
 	var ok: Array[int] = []
 	for i in 4:
 		if damage[i] < level:
@@ -1662,12 +1711,12 @@ func _looking_at_pump() -> bool:
 
 
 ## back: wie weit hinten das Auto noch stehen darf. Erst ganz drinnen passt das Tor dahinter zu.
-func _in_garage(back := 2.7) -> bool:
+func _in_garage(slack := 0.0) -> bool:
 	for st in track.stations:
 		if absf(st["i"] * Track.STEP - s) < 60.0:
 			var g := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]]) * Station.GARAGE
 			var d := Basis(Vector3.UP, track.main.head[st["i"]]).inverse() * (pos - g)
-			return absf(d.x) < 4.6 and d.z > -4.5 and d.z < back
+			return absf(d.x) < 4.6 and d.z > -4.5 and d.z < 4.65 - _half().y + slack
 	return false
 
 
@@ -1688,9 +1737,9 @@ func _update_gates(delta: float) -> void:
 			up = false
 		# Zu nur, wenn das Auto ganz drinnen steht.
 		if state == State.GARAGE or coop.anyone_out():
-			if absf(d.x) < 4.6 and d.z > -4.5 and d.z < 2.75:
+			if absf(d.x) < 4.6 and d.z > -4.5 and d.z < 4.70 - _half().y:
 				up = false
-		if absf(d.x) < 5.6 and absf(d.z - 4.82) < 2.05:
+		if absf(d.x) < 5.6 and absf(d.z - 4.82) < _half().y + 0.1:
 			up = true
 		if up != st["up"]:
 			st["up"] = up
@@ -1856,10 +1905,17 @@ func _camera(delta: float, inside: bool) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var n := (mouse / view * 2.0 - Vector2.ONE).clampf(-1.0, 1.0)
 	var jolt := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * maxf(_shake, _knock) * 0.05
+	cam.h_offset = 0.0
+	cam.v_offset = 0.0
 	if state == State.LOBBY:
-		var t := Time.get_ticks_msec() * 0.00012
+		# Schwenkt auf der Fahrbahnseite langsam von der Front zum Heck, dort verdeckt keine Leitplanke das Auto.
+		var a := sin(Time.get_ticks_msec() * 0.00022) * 1.15
 		var target := pos + Vector3(0, 0.8, 0)
-		cam.look_at_from_position(target + Vector3(sin(t) * 6.5, 1.6, cos(t) * 6.5), target)
+		cam.look_at_from_position(target + Basis(Vector3.UP, head) * Vector3(-cos(a) * 9.3, 2.1, -sin(a) * 9.3), target)
+		# Das Auto steht links im freien Platz über der Autowahl, nicht hinter dem Menü.
+		var high := 9.5 * tan(deg_to_rad(cam.fov) * 0.5)
+		cam.h_offset = (1.0 - 2.0 * 262.0 / view.x) * high * view.x / view.y
+		cam.v_offset = -0.18 * high
 	elif inside:
 		var yaw := 0.0
 		var pitch := -0.36
@@ -1889,11 +1945,15 @@ func _camera(delta: float, inside: bool) -> void:
 		cam.global_transform = body.global_transform * Transform3D(Basis.from_euler(Vector3(_pitch, _yaw, 0)), Cockpit.EYE + jolt + bob)
 	elif state == State.GARAGE:
 		var spots := [[Vector3(-2.2, 2.5, -3.7), Vector3(0.3, 0.75, -0.7)], [Vector3(-4.4, 1.35, -0.3), Vector3(0, 0.95, 0.1)], [Vector3(-2.7, 1.8, 3.9), Vector3(0.1, 0.8, 0.7)]]
+		if _half().y > 2.0:
+			spots = [[Vector3(-2.5, 2.6, -4.3), Vector3(0.3, 0.85, -1.0)], [Vector3(-4.7, 1.5, -0.3), Vector3(0, 1.1, 0.1)], [Vector3(-3.1, 2.1, 4.3), Vector3(0.1, 0.95, 0.9)]]
 		_glide(delta, _indoors(spots[garage_view][0]), spots[garage_view][1])
 	else:
 		# Schon vor der Windschutzscheibe schwenkt der Blick nach vorn, sodass sie dann genau unter der Hand liegt.
 		var nose := smoothstep(0.1, 0.3, n.x * out_side)
-		_glide(delta, Vector3(out_side * 3.1, 1.1, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95, -2.6), nose), Vector3(0, 0.75, n.x * 1.6 * -out_side).lerp(Vector3(out_side * 0.3, 0.65, 0.9), nose))
+		# Der Bus ist länger und höher, also steht man weiter weg und beugt sich höher über die Haube.
+		var big := _half().y - 1.95
+		_glide(delta, Vector3(out_side * (3.1 + big), 1.1 + big * 0.4, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95 + big * 0.7, -2.6 - big * 1.8), nose), Vector3(0, 0.75 + big * 0.3, n.x * (1.6 + big) * -out_side).lerp(Vector3(out_side * 0.3, 0.65 + big, 0.9 - big), nose))
 
 
 ## Hält die Kamera in der Werkstatt, sonst steht sie hinter Wand oder Tor.
@@ -2151,9 +2211,9 @@ func _hand_and_cursor(inside: bool) -> void:
 		var hit := _pick_outside(r)
 		hint = hit["hint"]
 		target = hit["pos"] - r[1] * 0.1
-		var over_wheel := body.to_global(PlayerCar.WHEEL_POS[maxi(hit["wheel"], 0)] + Vector3(out_side * 0.2, 0.52, 0))
+		var over_wheel := body.to_global(outside.spec()["wheels"][maxi(hit["wheel"], 0)] + Vector3(out_side * 0.2, 0.52, 0))
 		if hit["glass"]:
-			over_wheel = body.to_global(Vector3(0.45 * out_side, 1.75, -0.7))
+			over_wheel = body.to_global(outside.spec()["top"] + Vector3(0.45 * out_side, 0.26, -0.37))
 		ui.note(hit["count"], cam.unproject_position(over_wheel) if hit["count"] != "" else Vector2.ZERO)
 		hand.target_curl = 1.0 if hit["glass"] or (hit["wheel"] >= 0 and damage[hit["wheel"]] > 0) else 0.12
 	var follow := 1.0 - exp(-28.0 * get_process_delta_time())
@@ -2166,9 +2226,11 @@ func _hand_and_cursor(inside: bool) -> void:
 # --- Draußen ---
 
 func _pick_outside(r: Array[Vector3]) -> Dictionary:
+	var car := outside.spec()
+	var half := _half()
 	var out := {"wheel": -1, "glass": false, "door": false, "hint": "", "pos": r[0] + r[1] * 2.4, "count": ""}
 	for i in 4:
-		var w := PlayerCar.WHEEL_POS[i]
+		var w: Vector3 = car["wheels"][i]
 		if w.x * out_side < 0.0:
 			continue
 		var hit: Variant = AABB(w - Vector3(0.2, 0.36, 0.36), Vector3(0.4, 0.72, 0.72)).intersects_ray(r[0], r[1])
@@ -2183,20 +2245,20 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 			return out
 	if cracks > 0:
 		# Genau auf der Scheibe im Rahmen, nicht davor.
-		var pane: Variant = Plane(Cockpit.OUT_LOW, Cockpit.OUT_LOW + Vector3.RIGHT, Cockpit.OUT_TOP).intersects_ray(r[0], r[1])
-		if pane != null and absf(pane.x) < 0.72 and pane.y > 0.97 and pane.y < 1.53:
+		var pane: Variant = Plane(car["low"], car["low"] + Vector3.RIGHT, car["top"]).intersects_ray(r[0], r[1])
+		if pane != null and absf(pane.x) < car["pane"].x + 0.023 and pane.y > car["low"].y - 0.038 and pane.y < car["top"].y + 0.044:
 			out["glass"] = true
 			out["pos"] = pane
 			out["hint"] = "Scheibe gesprungen, draufschlagen"
 			out["count"] = str(cracks)
 			return out
-	var door: Variant = AABB(Vector3(-0.85, 0.4, -0.8), Vector3(1.7, 1.1, 1.4)).intersects_ray(r[0], r[1])
+	var door: Variant = AABB(Vector3(-half.x - 0.01, 0.4, car["door"].x), Vector3(half.x * 2.0 + 0.02, car["tall"] - 0.45, car["door"].y - car["door"].x)).intersects_ray(r[0], r[1])
 	if door != null:
 		out["door"] = true
 		out["pos"] = door
 		out["hint"] = "Einsteigen"
 	else:
-		var side: Variant = AABB(Vector3(-0.85, 0.3, -1.95), Vector3(1.7, 0.7, 3.9)).intersects_ray(r[0], r[1])
+		var side: Variant = AABB(Vector3(-half.x - 0.01, 0.3, -half.y), Vector3(half.x * 2.0 + 0.02, car["tall"] - 0.85, half.y * 2.0)).intersects_ray(r[0], r[1])
 		if side != null:
 			out["pos"] = side
 	return out
@@ -2261,20 +2323,29 @@ func on_room_closed(text: String) -> void:
 
 func on_mates_changed() -> void:
 	if state == State.LOBBY:
+		if coop.hosting:
+			coop.net.send(JSON.stringify({"lobby": 1, "car": options["car"]}))
 		_show_lobby()
 	elif state != State.SHOP:
 		ui.toast("%d Hände im Auto" % coop.players(), "", 3.0)
 
 
-func follow_lobby(text := "") -> void:
-	_new_run()
+func follow_lobby(text := "", id := "") -> void:
+	if state != State.LOBBY:
+		_new_run()
 	state = State.LOBBY
+	if PlayerCar.CARS.has(id):
+		setup["car"] = id
+		_dress()
 	_show_lobby(text)
 
 
 ## Gast: gleiche Strecke wie der Host aufbauen und einsteigen.
-func follow_start(new_seed: int, swaps: Array, at_s: float) -> void:
+func follow_start(new_seed: int, swaps: Array, at_s: float, id := "") -> void:
 	_new_run(new_seed)
+	if PlayerCar.CARS.has(id):
+		setup["car"] = id
+		_dress()
 	if _my_gearbox < 0:
 		_my_gearbox = options["gearbox"]
 	track.replay(at_s, swaps)
@@ -2467,10 +2538,10 @@ func _touch() -> void:
 		return
 	var here := Vector2(pos.x, pos.z)
 	for o in track.obstacles:
-		_push_off(Traffic.overlap(here, head, CAR_HALF, Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"]), Vector3.ZERO)
+		_push_off(Traffic.overlap(here, head, _half(), Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"]), Vector3.ZERO)
 	for c in traffic.cars:
 		if absf(c["s"] - s) < 12.0 and c["ghost"] <= 0.0:
-			_push_off(Traffic.overlap(here, head, CAR_HALF, Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"]), Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"])
+			_push_off(Traffic.overlap(here, head, _half(), Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"]), Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"])
 
 
 func _push_off(push: Vector2, other: Vector3) -> void:
@@ -2541,7 +2612,7 @@ func _read_world(t: Dictionary) -> void:
 		cockpit.glass.set_shader_parameter("crack", float(cracks))
 	if setup != t["setup"]:
 		setup = t["setup"]
-		outside.apply(setup)
+		_dress()
 		if state == State.GARAGE:
 			_show_garage()
 	if coop.settled("bay", true):

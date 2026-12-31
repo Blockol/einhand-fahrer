@@ -194,6 +194,201 @@ def mirrors(b,w,z,y):
     for s in(-1,1): b.box((s*(w+.035),y-.045,z+.02),(.1,.03,.05),(.5,.5,.5),METAL,.3,.01);b.box((s*(w+.105),y+.01,z),(.18,.115,.07),(1,1,1),PAINT,.35,.025,su='body',seg=3)
 def wipers(b,z,y,ang):
     for x in(-.42,.12): b.box((x+.17,y+.045,z+.035),(.46,.012,.014),(.04,.04,.04),RUBBER,0,.003,(-ang,0,.13))
+
+def plate(b,y,z,d):
+    """Blaues Kennzeichen mit erhabener gelber Schrift. d: 1 nach hinten, -1 nach vorn"""
+    BL=(.045,.20,.78);YE=(1.,.74,.06);W,H=.36,.175
+    b.box((0,y,z),(W,H,.010),BL,PAINT,.10,.004);z+=d*.005
+    for sx in(-1,1):
+        b.box((sx*(W/2-.004),y,z),(.005,H-.006,.005),(.045,.18,.60),PAINT,.1,.002);b.box((0,y+sx*(H/2-.004),z),(W-.006,.005,.005),(.045,.18,.60),PAINT,.1,.002)
+        for q in(-.074,.076): b.cyl((sx*.108,y+q,z+d*.001),.0045,.004,(.55,.55,.53),CHROME,.3,'z',n=10,b=0)
+    for text,wide,high,oy,th in(('CALIFORNIA',.180,.021,.052,.0017),('S967238',.318,.092,-.021,.0052)):
+        step=wide/len(text);gw=step*.74
+        for n,ch in enumerate(text):
+            for pts,loop in GLYPH[ch]:
+                P=[Vector((-wide/2+step*(n+.5)+(x-.5)*gw,(v-.5)*high,0)) for x,v in pts];m=len(P);path=[]
+                if m==2: path=[P[0],P[1]]
+                else:
+                    for i in range(m if loop else m-1):
+                        g=lambda k:P[k%m] if loop else P[max(0,min(m-1,k))]
+                        p0,p1,p2,p3=g(i-1),g(i),g(i+1),g(i+2)
+                        for k in range(4):
+                            t=k/4;path.append(.5*((2*p1)+(p2-p0)*t+(2*p0-5*p1+4*p2-p3)*t*t+(3*p1-p0-3*p2+p3)*t**3))
+                    if not loop: path.append(P[-1])
+                bm=bmesh.new();R=[];q=len(path)
+                for i,c in enumerate(path):
+                    u=(path[(i+1)%q] if loop or i<q-1 else c)-(path[i-1] if loop or i>0 else c);side=Vector((-u.y,u.x,0)).normalized();ring=[]
+                    for k in range(8):
+                        w=2*math.pi*k/8;v=c+side*math.cos(w)*th;ring.append(bm.verts.new(G(d*v.x,y+oy+v.y,z+d*(.0005+max(0,math.sin(w))*min(th,.004)))))
+                    R.append(ring)
+                for A,C in zip(R,R[1:]+(R[:1] if loop else [])):
+                    for k in range(8): bm.faces.new([A[k],A[(k+1)%8],C[(k+1)%8],C[k]])
+                if not loop: bm.faces.new(R[0]);bm.faces.new(R[-1])
+                b.add(bm,[('rest',YE,PAINT,0)],0,1,60,60)
+# Striche der Kennzeichenschrift im Einheitskasten: (Punkte, geschlossen)
+GLYPH={'S':[([(.92,.80),(.75,.97),(.3,.97),(.08,.78),(.25,.6),(.8,.38),(.92,.2),(.7,.03),(.25,.03),(.08,.18)],0)],
+'9':[([(.5,.98),(.13,.87),(.12,.64),(.5,.52),(.88,.64),(.88,.87)],1),([(.89,.72),(.74,.40),(.30,.02)],0)],
+'6':[([(.5,.48),(.12,.36),(.12,.13),(.5,.02),(.88,.13),(.88,.36)],1),([(.11,.28),(.28,.62),(.72,.98)],0)],
+'7':[([(.06,.97),(.94,.97)],0),([(.93,.97),(.62,.5),(.44,.02)],0)],
+'2':[([(.08,.78),(.25,.97),(.72,.97),(.92,.78),(.72,.46),(.1,.03)],0),([(.1,.03),(.94,.03)],0)],
+'3':[([(.08,.8),(.3,.97),(.72,.97),(.92,.77),(.75,.56),(.40,.52)],0),([(.40,.52),(.78,.48),(.94,.25),(.72,.03),(.28,.03),(.06,.2)],0)],
+'8':[([(.5,.98),(.16,.87),(.16,.64),(.5,.53),(.84,.64),(.84,.87)],1),([(.5,.53),(.09,.40),(.09,.14),(.5,.02),(.91,.14),(.91,.40)],1)],
+'C':[([(.9,.8),(.6,.98),(.2,.85),(.1,.5),(.2,.15),(.6,.02),(.9,.2)],0)],'A':[([(.05,0),(.5,1)],0),([(.5,1),(.95,0)],0),([(.22,.35),(.78,.35)],0)],
+'L':[([(.15,1),(.15,0)],0),([(.15,0),(.85,0)],0)],'I':[([(.5,1),(.5,0)],0)],'F':[([(.15,1),(.15,0)],0),([(.15,1),(.88,1)],0),([(.15,.52),(.72,.52)],0)],
+'O':[([(.5,1),(.12,.82),(.12,.18),(.5,0),(.88,.18),(.88,.82)],1)],'R':[([(.12,1),(.12,0)],0),([(.12,1),(.7,.98),(.9,.76),(.7,.52),(.12,.5)],0),([(.45,.5),(.92,0)],0)],
+'N':[([(.12,0),(.12,1)],0),([(.12,1),(.88,0)],0),([(.88,0),(.88,1)],0)]}
+def bus():
+    """Der Kastenwagen als zweites Spielerauto: schwarz, oben grau, dazwischen ein roter Streifen, der zum Heck ansteigt."""
+    BK=(.135,.142,.156);GR=(.46,.485,.50);RD=(.74,.060,.040);RUB=(.05,.05,.055);DK=(.075,.077,.08);CR=(.70,.70,.68);GL=(.13,.18,.20)
+    w,l,ax=.93,2.28,(-1.45,1.40);r=.365;we=.16
+    # z, unten, Gürtel, Dach, Breite unten, Breite oben, Wölbung, Abfall an der Dachkante
+    st=[(-l,.42,.88,.98,.87,.86,0,0),(-l+.05,.36,.90,1.04,.91,.90,.006,.004),(-1.80,.36,.95,1.105,.93,.92,.015,.006),(-1.40,.36,1.0,1.17,.93,.915,0,0),
+        (-.80,.36,1.12,1.93,.93,.80,0,0),(-.55,.36,1.12,1.965,.93,.80,.02,.015),(0,.36,1.12,1.975,.93,.80,.035,.02),(1.2,.36,1.12,1.975,.93,.80,.035,.02),(2.05,.36,1.12,1.965,.925,.80,.03,.02),(2.22,.36,1.12,1.93,.915,.79,.015,.015),(l,.42,1.12,1.86,.89,.765,0,.01)]
+    bm=bmesh.new();rings=[]
+    for z,lo,be,top,a,c,cr,dr in st:
+        half=[(0,lo),(a-.09,lo),(a-.015,lo+.07),(a,.68),(a-.003,be),(c+(a-c)*.10,top-(top-be)*.13),(c-.07,top-dr),(c*.5,top+cr*.8),(0,top+cr)]
+        rings.append([bm.verts.new(G(x,y,z)) for x,y in half+[(-x,y) for x,y in half[-2:0:-1]]])
+    n=len(rings[0])
+    for A,C in zip(rings,rings[1:]):
+        for i in range(n):
+            j=(i+1)%n;k=i if i<8 else n-1-i;f=bm.faces.new([A[i],A[j],C[j],C[i]]);f.material_index=4 if k<2 else 0
+    for R in(rings[0],rings[-1]):
+        half=(n+2)//2
+        for k in range(half-1):
+            vs=[]
+            for v in(R[k],R[k+1],R[(n-k-1)%n],R[(n-k)%n]):
+                if v not in vs: vs.append(v)
+            if len(vs)>2: bm.faces.new(vs)
+    bmesh.ops.recalc_face_normals(bm,faces=bm.faces)
+    me=bpy.data.meshes.new('s');bm.to_mesh(me);bm.free()
+    for i in range(6): me.materials.append(bpy.data.materials.new(str(i)))
+    o=bpy.data.objects.new('s',me);bpy.context.scene.collection.objects.link(o)
+    def sub(c):
+        cm=bpy.data.meshes.new('c');c.to_mesh(cm);c.free()
+        for i in range(6): cm.materials.append(me.materials[i])
+        for q in cm.polygons: q.material_index=5
+        q=bpy.data.objects.new('c',cm);bpy.context.scene.collection.objects.link(q);q.hide_render=True
+        m=o.modifiers.new('b','BOOLEAN');m.operation='DIFFERENCE';m.object=q;m.solver='EXACT'
+    for z in ax:
+        for sd in(-1,1):
+            c=bmesh.new();bmesh.ops.create_cone(c,cap_ends=True,segments=36,radius1=r+.085,radius2=r+.085,depth=.5);c.transform(Matrix.Translation(G(sd*w,r,z))@Matrix.Rotation(math.pi/2,4,'Y'));sub(c)
+    c=bmesh.new();bmesh.ops.create_cube(c,size=1);c.transform(Matrix.Translation(G(0,1.0,-1.785))@Matrix.Diagonal((1.36,.70,.90,1)));sub(c)
+    ev=o.evaluated_get(bpy.context.evaluated_depsgraph_get());bm=bmesh.new();bm.from_mesh(ev.to_mesh());bmesh.ops.remove_doubles(bm,verts=bm.verts,dist=.0005)
+    # Streifen: waagerecht bis zur Tür, dann schräg hinauf zur hinteren Dachkante, dabei breiter
+    z0,z1=-.30,1.95
+    def cut(za,ya,zb,yb):
+        d=Vector((0,-(zb-za),yb-ya)).normalized();no=Vector((1,0,0)).cross(d)
+        bmesh.ops.bisect_plane(bm,geom=bm.verts[:]+bm.edges[:]+bm.faces[:],plane_co=G(0,ya,za),plane_no=no,dist=.0001)
+    L=((-9,.985,z0,.985,z1,1.72),(-9,1.035,z0,1.035,z1,2.02))
+    for za,ya,zb,yb,zc,yc in L: cut(za,ya,zb,yb);cut(zb,yb,zc,yc)
+    def line(q,z): return q[1] if z<z0 else q[3]+(z-z0)/(z1-z0)*(q[5]-q[3])
+    for f in bm.faces:
+        if f.material_index in(4,5): continue
+        c=f.calc_center_median();z,y=-c.y,c.z
+        f.material_index=1 if y>line(L[1],z) else (2 if y>line(L[0],z) else 0)
+        if abs(c.x)<.70 and y>1.90: f.material_index=1
+    b=B();P=lambda c,q=we:('rest',c,PAINT,q)
+    b.add(bm,[P(BK),P(GR),P(RD,.22),P(BK),('rest',DK,RUBBER,0),('rest',RUB,RUBBER,0)],.018,2,24,30)
+    # Radläufe, Schweller, Frontschürze
+    for s in(-1,1):
+        for z in ax: arch(b,s*w,r,z,r+.085,s,BK,PAINT,.25,'rest',.055,-8)
+        b.box((s*(w-.0),.33,(ax[0]+ax[1])/2),(.13,.09,ax[1]-ax[0]-.98),BK,PAINT,.35,.025);b.box((s*(w+.055),.385,(ax[0]+ax[1])/2),(.05,.012,ax[1]-ax[0]-1.0),(.34,.34,.33),METAL,.4,.004)
+    b.box((0,.40,-l-.05),(1.88,.20,.17),BK,PAINT,.35,.04,seg=3);b.box((0,.27,-l+.03),(1.70,.14,.12),DK,PLASTER,.2,.04);b.box((0,.47,l+.075),(1.90,.15,.17),(.135,.142,.155),METAL,.5,.030,seg=3);b.box((0,.555,l+.07),(1.84,.012,.12),(.24,.25,.26),METAL,.45,.004);b.box((0,.43,l+.155),(.36,.17,.03),(.10,.105,.115),METAL,.5,.012)
+    for x in(-.78,-.52,-.28,.28,.52,.78): b.cyl((x,.47,l+.163),.013,.012,(.42,.42,.42),CHROME,.3,'z',n=10,b=.002)
+    b.box((0,.30,0),(1.6,.14,2*l-.5),DK,RUBBER,0,.02)
+    for s in(-1,1): b.box((s*.60,.255,-l-.115),(.22,.085,.05),(.09,.09,.09),METAL,.2,.012);b.box((s*.60,.255,-l-.146),(.19,.062,.02),(.95,.58,.08),GLASS,0,.008,su='glow')
+    # Grill, doppelte eckige Scheinwerfer, zwei Zusatzlampen, Blinker
+    zf=-l-.004
+    b.box((0,.745,zf),(1.02,.30,.03),(.025,.025,.027),RUBBER,0,.004)
+    for i in range(8): b.box((0,.622+i*.035,zf-.02),(1.02,.013,.022),(.30,.30,.31),METAL,.25,.003)
+    b.box((0,.745,zf-.028),(.19,.040,.012),RD,PAINT,.15,.004)
+    for s in(-1,1):
+        b.box((s*.665,.745,zf-.004),(.27,.32,.05),CR,CHROME,.25,.012)
+        for y in(.822,.668): b.box((s*.665,y,zf-.030),(.225,.125,.03),(.93,.92,.84),GLASS,0,.012,su='glow')
+        b.box((s*.33,.70,zf-.045),(.16,.09,.05),(.12,.12,.12),METAL,.2,.012);b.box((s*.33,.70,zf-.074),(.135,.068,.015),(.95,.94,.86),GLASS,0,.006,su='glow')
+        b.box((s*(w-.022),.78,-l+.13),(.04,.10,.16),(.85,.34,.06),GLASS,0,.008,su='glow')
+    # Rammschutz aus Rohr
+    zb=-l-.21
+    for y,h in((.92,.80),(.60,.80)): b.cyl((0,y,zb),.021,2*h,DK,METAL,.3,'x',n=14)
+    for x in(-.80,-.40,.40,.80): b.cyl((x,.66,zb),.021,.54,DK,METAL,.3,'y',n=14)
+    for s in(-1,1): b.cyl((s*.80,.92,-l-.09),.021,.24,DK,METAL,.3,'z',n=14);b.cyl((s*.40,.42,-l-.12),.021,.18,DK,METAL,.3,'z',n=14)
+    plate(b,.425,-l-.143,-1)
+    # Frontscheibe in der Schräge zwischen Haube und Dach
+    lerp=lambda a,q,t:a+(q-a)*t
+    y0,y1,za,zb=1.17,1.93,-1.40,-.80;h=math.hypot(y1-y0,zb-za);N=(0,(zb-za)/h,-(y1-y0)/h)
+    for g,lo,hi,off,c,sk in((0,.05,.93,.001,RUB,RUBBER),(.022,.085,.90,.004,GL,GLASS)):
+        q=[(s*(lerp(.915,.80,t)-.075-g),lerp(y0,y1,t),lerp(za,zb,t)) for s,t in((-1,lo),(1,lo),(1,hi),(-1,hi))]
+        b.poly([tuple(v[i]+N[i]*off for i in range(3)) for v in q],N,.005,c,sk,0,.06)
+    for x in(-.44,.14): b.box((x+.18,1.205,-1.385),(.50,.012,.014),(.04,.04,.04),RUBBER,0,.003,(-.9,0,.10))
+    b.box((0,1.176,-1.445),(1.3,.012,.05),(.03,.03,.03),RUBBER,0,.003)
+    # Türfenster, dazu hinten zwei Scheiben. Die Seiten sind geschlossen wie bei einem Lieferwagen.
+    side=lambda y:lerp(.927,.813,(y-1.12)/.744)
+    for s in(-1,1):
+        n=(s,.15,0)
+        for g,off,c,sk in((0,.0,RUB,RUBBER),(.020,.004,GL,GLASS)):
+            q=[(1.17+g,-1.20+g*1.6),(1.17+g,-.27-g),(1.80-g,-.27-g),(1.80-g,-.72+g*1.2)]
+            b.poly([(s*(side(y)+off),y,z) for y,z in q],n,.005,c,sk,0,.045)
+            # Heckfenster: große abgerundete Scheiben mit grauem Dichtungsrahmen
+            q=[(.07+g*1.3,1.17+g*1.3),(.715-g*1.3,1.17+g*1.3),(.675-g*1.3,1.77-g*1.3),(.07+g*1.3,1.77-g*1.3)]
+            b.poly([(s*x,y,l+off*1.2) for x,y in q],(0,0,1),.008,(.34,.36,.38) if sk==RUBBER else c,sk,0,.09)
+        b.box((s*(side(1.48)+.010),1.485,-.80),(.016,.60,.022),(.06,.06,.06),RUBBER,0,.004,(0,0,s*.152))
+        # Türfugen, Sicken, Griffe
+        for z in(-1.0,-.21,.66): b.box((s*(w-.003),.74,z),(.012,.60,.010),(.015,.015,.015),RUBBER,0,0)
+        for z in(-.21,.66): b.box((s*(side(1.46)-.002),1.46,z),(.012,.72,.010),(.015,.015,.015),RUBBER,0,0,(0,0,s*.152))
+        b.box((s*(w+.001),.70,.25),(.016,.020,3.1),(.10,.10,.105),METAL,.3,.005)
+        b.box((s*(w-.004),1.13,.98),(.016,.014,2.35),(.10,.10,.105),METAL,.3,.004)
+        for z in(-.36,-.06): b.box((s*(w+.012),1.075 if z<-.2 else 1.10,z),(.03,.034,.15),CR,CHROME,.2,.008)
+        # Regenrinne, Rücklichter, Spiegel
+        b.box((s*.822,1.895,.62),(.022,.018,2.8),(.09,.09,.095),METAL,.3,.005)
+        b.box((s*.800,.86,l+.004),(.165,.215,.035),CR,CHROME,.2,.012);b.box((s*.800,.893,l+.020),(.138,.118,.025),(.72,.045,.03),GLASS,0,.008,su='glow');b.box((s*.800,.795,l+.020),(.138,.058,.025),(.72,.70,.66),GLASS,0,.008,su='glow')
+        b.box((s*(w-.012),.86,1.98),(.03,.085,.17),CR,CHROME,.2,.008);b.box((s*(w+.004),.86,1.98),(.02,.060,.14),(.72,.05,.03),GLASS,0,.006,su='glow')
+        # Türkanten außen und je zwei Scharniere
+        b.box((s*.700,.86,l+.003),(.010,.70,.012),(.015,.015,.015),RUBBER,0,0)
+        for y in(1.10,.60): b.box((s*.705,y,l+.014),(.075,.060,.028),BK,METAL,.4,.008);b.cyl((s*.700,y,l+.028),.011,.075,(.22,.22,.22),METAL,.3,'y',n=10)
+        b.box((s*(w+.03),1.20,-1.02),(.13,.03,.05),(.3,.3,.3),METAL,.3,.01);b.box((s*(w+.125),1.27,-1.05),(.20,.21,.085),GR,PAINT,.3,.035,seg=3);b.box((s*(w+.125),1.27,-1.003),(.165,.175,.01),(.55,.58,.60),CHROME,.05,.008)
+    b.box((0,1.12,l+.003),(.012,1.35,.012),(.015,.015,.015),RUBBER,0,0);b.box((.13,1.03,l+.010),(.17,.055,.014),(.10,.10,.10),METAL,.2,.008);b.box((.13,1.035,l+.030),(.15,.022,.022),CR,CHROME,.2,.007);b.cyl((.07,.965,l+.010),.012,.014,CR,CHROME,.2,"z",n=12);b.box((-.52,.60,l+.010),(.17,.030,.010),RD,PAINT,.15,.004)
+    plate(b,.43,l+.176,1)
+    # Roter Bügel hinten auf dem Dach: Querflügel mit zwei nach vorn auslaufenden Schenkeln
+    b.box((0,2.175,2.06),(1.20,.070,.30),RD,PAINT,.22,.03,(.10,0,0),seg=3);b.box((0,1.955,2.17),(1.58,.045,.20),RD,PAINT,.25,.015,(.18,0,0))
+    for s in(-1,1):
+        # Trapezförmige Wangen, die nach außen abfallen und nach vorn auslaufen
+        bm=bmesh.new();A=[(.80,1.93,2.24),(.81,1.955,1.02),(.70,1.985,1.02),(.60,1.985,1.10),(.60,1.985,2.22)];C=[(.70,2.14,2.23),(.775,1.985,1.03),(.70,2.000,1.04),(.55,2.12,1.86),(.55,2.20,2.21)]
+        lo=[bm.verts.new(G(s*x,y,z)) for x,y,z in A];hi=[bm.verts.new(G(s*x,y,z)) for x,y,z in C];bm.faces.new(lo);bm.faces.new(hi[::-1])
+        for i in range(5): bm.faces.new([lo[i],lo[(i+1)%5],hi[(i+1)%5],hi[i]])
+        b.add(bm,[P(RD,.22)],.025,3,24,40)
+    # Lampenreihe vorn auf dem Dach: außen weiß, innen gelb. Dazu drei Antennen.
+    b.cyl((0,2.005,-.60),.012,1.30,DK,METAL,.3,'x',n=10)
+    for x,c in((-.57,(.95,.94,.86)),(-.24,(.98,.55,.07)),(.24,(.98,.55,.07)),(.57,(.95,.94,.86))):
+        b.box((x,2.055,-.60),(.20,.115,.085),(.40,.40,.39) if abs(x)>.4 else (.10,.10,.10),CHROME if abs(x)>.4 else METAL,.2,.018);b.box((x,2.055,-.648),(.17,.085,.02),c,GLASS,0,.01,su='glow')
+    for x,z,h in((-.35,.5,.72),(.40,.9,.85),(-.45,1.35,.6)): b.cyl((x,2.0+h/2,z),.0045,h,(.12,.12,.12),METAL,.2,'y',n=8,b=0);b.cyl((x,2.01,z),.016,.04,DK,RUBBER,0,'y',n=12)
+    b.cyl((w*.55,.24,l+.06),.036,.18,(.35,.30,.26),METAL,.6,'z')
+    # Motorraum
+    b.box((0,.56,-1.785),(1.34,.04,.88),(.10,.10,.10),METAL,.5,.005);b.box((-.46,.70,-1.98),(.26,.2,.2),(.10,.12,.13),LEATHER,0,.02);b.box((-.46,.70,-1.60),(.26,.2,.26),(.62,.60,.50),LEATHER,0,.03);b.box((.48,.70,-1.62),(.2,.2,.3),(.16,.15,.14),METAL,.4,.03)
+    b.save('bus')
+    # Haube: Ursprung am Scharnier vor der Scheibe
+    h=B();bm=bmesh.new();R=[]
+    for z,y,x in((-.872,-.006,.70),(-.80,.006,.725),(-.40,.014,.735),(-.01,.004,.735)):
+        half=[(0,-.03),(x-.01,-.03),(x,-.006),(x-.012,y),(x*.5,y+.010),(0,y+.012)];R.append([bm.verts.new(G(px,py,z)) for px,py in half+[(-px,py) for px,py in half[-2:0:-1]]])
+    m=len(R[0])
+    for A,C in zip(R,R[1:]):
+        for i in range(m): bm.faces.new([A[i],A[(i+1)%m],C[(i+1)%m],C[i]])
+    bm.faces.new(R[0]);bm.faces.new(R[-1]);h.add(bm,[P(GR)],.006,2,30,34)
+    for s in(-1,1): h.box((s*.34,.028,-.43),(.040,.014,.74),GR,PAINT,we,.006,(0,s*.05,0))
+    for i in range(18): h.box((-.42+i*.05,.021,-.07),(.034,.006,.030),(.03,.03,.03),RUBBER,0,.002)
+    h.save('bus_hood')
+    # Rad: rote Turbinenfelge, helle Schrift auf der Flanke. Radius .33 wie alle Räder, das Auto vergrößert es.
+    k=B();r=.33;h2=.12
+    for sd in(-1,1):
+        k.lathe((0,0,0),[(0,r),(h2*.6,r),(h2*.88,r*.965),(h2,r*.88),(h2*1.02,r*.76),(h2*.9,r*.69)],(.10,.098,.095),RUBBER,0,sd)
+        k.lathe((0,0,0),[(h2*.86,r*.71),(h2*1.02,r*.695),(h2*.98,r*.635),(h2*.45,r*.60),(h2*.40,0)],RD,PAINT,.15,sd,40)
+        k.cyl((sd*h2*.44,0,0),r*.585,.02,(.035,.035,.036),METAL,.2,'x',n=40,b=0)
+        for i in range(14):
+            a=2*math.pi*i/14;k.box((sd*h2*.70,r*.42*math.cos(a),r*.42*math.sin(a)),(.045,r*.40,r*.050),RD,PAINT,.15,.004,(a,0,0))
+        k.cyl((sd*h2*.80,0,0),r*.22,.055,(.05,.05,.052),METAL,.2,'x');k.cyl((sd*h2*1.05,0,0),r*.10,.02,RD,PAINT,.1,'x')
+        for g in(0,math.pi):
+            for i in range(9):
+                a=g+(i-4)*.125;k.box((sd*h2*1.025,r*.815*math.cos(a),r*.815*math.sin(a)),(.003,r*.085,r*.055),(.66,.65,.60),PAINT,.2,.001,(a,0,0))
+    k.save('bus_wheel')
 BODY=lambda we:('body',(1,1,1),PAINT,we)
 def car(t):
     b=B()
@@ -318,5 +513,6 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 for t in sys.argv[sys.argv.index('--')+1:]:
     if t=='wheel':
         b=B();b.wheel(0,0,0,.33,.21,1);b.wheel(0,0,0,.33,.21,-1);b.save('wheel')
+    elif t=='bus': bus()
     else: car(t)
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)

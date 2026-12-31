@@ -384,6 +384,17 @@ func _play() -> void:
 	a.hand.style = 1
 	b.hand.style = 4
 	c.hand.style = 2
+	if int(OS.get_cmdline_user_args()[0]) % 2 == 1:
+		# Ungerade Läufe fahren den Bus. Die Mitfahrer müssen ihn nicht freigeschaltet haben.
+		as_player(0, func(g: Node) -> void:
+			g.save["best"] = 3999
+			g._on_action("car", "van")
+			g._on_action("start", null))
+		check(games[0].state == 0, "Der gesperrte Bus lässt sich fahren")
+		run(0.5, 2)
+		for i in 2:
+			check(games[i].outside.kind == "van", "Spieler %d sieht in der Lobby nicht den Bus" % (i + 1))
+		games[0].save["best"] = 4000
 	as_player(0, func(g: Node) -> void: g._on_action("start", null))
 	run(0.5, 2)
 	as_player(0, func(g: Node) -> void: g._on_action("drive", null))
@@ -753,6 +764,8 @@ func _things() -> void:
 	as_player(1, func(g: Node) -> void: g._enter_car())
 	run(0.4)
 	same("Werkstatt")
+	for g in games:
+		check(g.outside.kind == g.setup["car"] and g.cockpit.car == g.setup["car"], "Falsches Auto")
 	run(4.0)
 	gates(1.0, "nach dem Umbau")
 	# Regen und Wischen

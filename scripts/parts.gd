@@ -30,7 +30,7 @@ const GRIP := {
 
 
 static func default_setup() -> Dictionary:
-	return {"engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": ""}
+	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": ""}
 
 
 ## Rad mit Achse entlang X.

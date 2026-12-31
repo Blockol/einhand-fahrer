@@ -1,6 +1,6 @@
 // Raum über WebRTC (PeerJS). Der Host rechnet das Spiel, Gäste schicken ihre Hand und bekommen den Stand.
 (() => {
-  const PREFIX = "one-hand-car-4-";
+  const PREFIX = "one-hand-car-5-";
   const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const MAX_PLAYERS = 4, TIMEOUT = 10000;
   let peer = null, isHost = false, ready = false, timer = 0;

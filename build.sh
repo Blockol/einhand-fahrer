@@ -21,5 +21,5 @@ for part in 1 2; do
 done
 rm -r "$log"
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . --export-release Web docs/index.html
-cp web/*.js web/shader.json.gz web/peerjs-LICENSE.txt fonts/OFL.txt docs/
+cp web/*.js web/icon* web/shader.json.gz web/peerjs-LICENSE.txt fonts/OFL.txt docs/
 sh tools/radio.sh docs

@@ -72,6 +72,10 @@ func _run() -> void:
 	while g._warming:
 		await process_frame
 	g.set_process(false)
+	# Ungerade Läufe fahren den Bus.
+	if int(OS.get_cmdline_user_args()[0]) % 2 == 1:
+		g.save["best"] = 4000
+		g._on_action("car", "van")
 	g._on_action("start", null)
 	g._on_action("drive", null)
 	run(0.5)

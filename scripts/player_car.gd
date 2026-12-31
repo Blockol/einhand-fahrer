@@ -3,9 +3,28 @@ extends Node3D
 ## Außenansicht des Spielerautos mit sichtbaren Umbauten.
 
 const LACK := Color(0.68, 0.755, 0.72)
-const WHEEL_POS: Array[Vector3] = [Vector3(-0.76, 0.33, -1.22), Vector3(0.76, 0.33, -1.22), Vector3(-0.76, 0.33, 1.2), Vector3(0.76, 0.33, 1.2)]
+## Die wählbaren Autos. half: halbe Breite und Länge, soft: wie viel von einem Aufprall ankommt, unlock: nötige Bestweite in Metern.
+## low, top, pane: Mitte unten und oben der Frontscheibe, dazu ihre halbe Breite dort.
+const CARS := {
+	"wagon": {"name": "Kombi", "text": "Der alte Treue", "unlock": 0, "half": Vector2(0.84, 1.95), "soft": 1.0, "body": "car_player", "hood": "car_player_hood",
+		"wheels": [Vector3(-0.76, 0.33, -1.22), Vector3(0.76, 0.33, -1.22), Vector3(-0.76, 0.33, 1.2), Vector3(0.76, 0.33, 1.2)], "wheel": "", "size": 1.0,
+		"hinge": Vector3(0, 0.98, -0.88), "shut": -0.17, "low": Vector3(0, 1.0077, -0.8725), "top": Vector3(0, 1.4862, -0.3331), "pane": Vector2(0.697, 0.589), "tall": 1.55,
+		"lights": Vector3(0.5, 0.68, -2.08), "tails": Vector3(0.7, 0.86, 2.08), "label": Vector3(0.87, 0.62, -0.25), "door": Vector2(-0.8, 0.6),
+		"parts": {"engine": Vector3(0, 0.4, -1.35), "wipers": Vector3(0, 1.0, -0.93), "plow": Vector3(0, 0.05, -2.25), "lamps": Vector3(0, 1.53, -0.12), "nitro": Vector3(0, 1.15, 1.95)}, "engine": 1.0, "wiper": 0.0},
+	"van": {"name": "Einsatzbus", "text": "Etwas robuster", "unlock": 4000, "half": Vector2(0.95, 2.3), "soft": 0.78, "body": "car_bus", "hood": "car_bus_hood",
+		"wheels": [Vector3(-0.83, 0.365, -1.45), Vector3(0.83, 0.365, -1.45), Vector3(-0.83, 0.365, 1.4), Vector3(0.83, 0.365, 1.4)], "wheel": "car_bus_wheel", "size": 1.106,
+		"hinge": Vector3(0, 1.165, -1.405), "shut": -0.085, "low": Vector3(0, 1.2245, -1.3685), "top": Vector3(0, 1.8465, -0.8775), "pane": Vector2(0.817, 0.722), "tall": 2.0,
+		"lights": Vector3(0.665, 0.745, -2.42), "tails": Vector3(0.8, 0.95, 2.42), "label": Vector3(0.948, 0.86, -0.62), "door": Vector2(-1.1, 0.7),
+		"parts": {"engine": Vector3(0, 0.55, -1.78), "wipers": Vector3(0, 1.21, -1.42), "plow": Vector3(0, 0.05, -2.72), "lamps": Vector3(0, 2.0, -0.2), "nitro": Vector3(0, 1.30, 2.34)}, "engine": 0.86, "wiper": -0.176},
+}
 
+var kind := ""
 var wheels: Array[MeshInstance3D] = []
+var _shell := MeshInstance3D.new()
+var _lid := MeshInstance3D.new()
+var _shine := MeshInstance3D.new()
+var _pane := MeshInstance3D.new()
+static var _stock := {}
 var door_labels: Array[Label3D] = []
 var _hood := Node3D.new()
 var _parts := {}
@@ -14,25 +33,11 @@ var _worn: StandardMaterial3D
 
 
 func _ready() -> void:
-	var shell := MeshInstance3D.new()
-	shell.mesh = Cars.painted("car_player", LACK)
-	add_child(shell)
-	var halo := ArrayMesh.new()
-	Cars.glow_quads(halo, [[Vector3(-0.5, 0.68, -2.08), 0.95, Color(1.0, 0.92, 0.72), -1.0], [Vector3(0.5, 0.68, -2.08), 0.95, Color(1.0, 0.92, 0.72), -1.0], [Vector3(-0.7, 0.86, 2.08), 0.75, Color(1.0, 0.12, 0.06), 1.0], [Vector3(0.7, 0.86, 2.08), 0.75, Color(1.0, 0.12, 0.06), 1.0]])
-	var shine := MeshInstance3D.new()
-	shine.mesh = halo
-	add_child(shine)
-
-	_hood.position = Vector3(0, 0.98, -0.88)
-	add_child(_hood)
-	var lid := MeshInstance3D.new()
-	lid.mesh = Cars.painted("car_player_hood", LACK)
-	_hood.add_child(lid)
-	set_hood(false)
-
+	for n: Node3D in [_shell, _shine, _hood, _pane]:
+		add_child(n)
+	_hood.add_child(_lid)
 	for i in 4:
 		var w := MeshInstance3D.new()
-		w.position = WHEEL_POS[i]
 		add_child(w)
 		wheels.append(w)
 	_red = _overlay(Color(0.8, 0.1, 0.06, 0.45))
@@ -43,7 +48,6 @@ func _ready() -> void:
 		l.font = UI.font()
 		l.font_size = 30
 		l.pixel_size = 0.0028
-		l.position = Vector3(s * 0.87, 0.62, -0.25)
 		l.rotation.y = s * PI / 2
 		l.outline_size = 12
 		add_child(l)
@@ -52,12 +56,49 @@ func _ready() -> void:
 		var m := MeshInstance3D.new()
 		add_child(m)
 		_parts[slot] = m
-	_parts["engine"].position = Vector3(0, 0.4, -1.35)
-	_parts["wipers"].position = Vector3(0, 1.0, -0.93)
-	_parts["plow"].position = Vector3(0, 0.05, -2.25)
-	_parts["lamps"].position = Vector3(0, 1.53, -0.12)
-	_parts["nitro"].position = Vector3(0, 1.15, 1.95)
 	apply(Parts.default_setup())
+
+
+## Werte des gewählten Autos.
+func spec() -> Dictionary:
+	return CARS[kind if kind != "" else "wagon"]
+
+
+func set_glass(mat: Material) -> void:
+	_pane.material_override = mat
+
+
+static func body_mesh(id: String) -> ArrayMesh:
+	return _once(CARS[id]["body"])
+
+
+static func _once(file: String) -> ArrayMesh:
+	if not _stock.has(file):
+		_stock[file] = Cars.painted(file, LACK)
+	return _stock[file]
+
+
+func _build(id: String) -> void:
+	kind = id
+	var c := spec()
+	_shell.mesh = _once(c["body"])
+	_lid.mesh = _once(c["hood"])
+	_hood.position = c["hinge"]
+	set_hood(false)
+	var f: Vector3 = c["lights"]
+	var b: Vector3 = c["tails"]
+	var flip := Vector3(-1, 1, 1)
+	var halo := ArrayMesh.new()
+	Cars.glow_quads(halo, [[f * flip, 0.95, Color(1.0, 0.92, 0.72), -1.0], [f, 0.95, Color(1.0, 0.92, 0.72), -1.0], [b * flip, 0.75, Color(1.0, 0.12, 0.06), 1.0], [b, 0.75, Color(1.0, 0.12, 0.06), 1.0]])
+	_shine.mesh = halo
+	_pane.mesh = Cockpit.outer_pane(c["low"], c["top"], c["pane"])
+	for i in 4:
+		wheels[i].position = c["wheels"][i]
+		wheels[i].scale = Vector3.ONE * c["size"]
+		door_labels[i / 2].position = c["label"] * (flip if i < 2 else Vector3.ONE)
+	for slot: String in _parts:
+		_parts[slot].position = c["parts"][slot]
+	_parts["wipers"].rotation.x = c["wiper"]
 
 
 func _overlay(col: Color) -> StandardMaterial3D:
@@ -72,15 +113,18 @@ func _overlay(col: Color) -> StandardMaterial3D:
 
 
 func set_hood(open: bool) -> void:
-	_hood.rotation.x = 0.85 if open else -0.17
+	_hood.rotation.x = 0.85 if open else float(spec()["shut"])
 
 
 func apply(setup: Dictionary) -> void:
+	if setup["car"] != kind:
+		_build(setup["car"])
 	for slot: String in _parts:
 		_parts[slot].mesh = Parts.model(setup[slot]) if setup[slot] != "" else null
 	# Der Kompressor ragt durch die Haube.
-	_parts["engine"].scale = Vector3.ONE * (1.15 if setup["engine"] == "v8k" else 0.95)
-	var mesh := Parts.wheel_mesh(setup["wheels"])
+	_parts["engine"].scale = Vector3.ONE * (1.15 if setup["engine"] == "v8k" else 0.95) * float(spec()["engine"])
+	var own: String = spec()["wheel"]
+	var mesh := _once(own) if own != "" and setup["wheels"] == "stock" else Parts.wheel_mesh(setup["wheels"])
 	for w in wheels:
 		w.mesh = mesh
 
@@ -91,9 +135,9 @@ func show_damage(damage: Array[int], left: Array[int]) -> void:
 		var bad := left[i] / 9.0
 		wheels[i].material_overlay = [null, _worn, _red][damage[i]]
 		wheels[i].rotation.z = 0.12 * bad
-		wheels[i].position.x = WHEEL_POS[i].x * (1.0 + 0.07 * bad)
+		wheels[i].position.x = spec()["wheels"][i].x * (1.0 + 0.07 * bad)
 
 
 func roll(angle: float) -> void:
 	for w in wheels:
-		w.rotation.x -= angle
+		w.rotation.x -= angle / float(spec()["size"])

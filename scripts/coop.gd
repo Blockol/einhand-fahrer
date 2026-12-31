@@ -183,7 +183,7 @@ func send_start() -> void:
 
 
 func _start_message() -> Dictionary:
-	return {"start": str(game.run_seed), "swaps": game.track.swaps, "s": game.s}
+	return {"start": str(game.run_seed), "swaps": game.track.swaps, "s": game.s, "car": game.setup["car"]}
 
 
 func _hand_data() -> Array:
@@ -295,11 +295,11 @@ func _message(id: String, d: Dictionary) -> void:
 	if d.has("start"):
 		target = {}
 		synced = false
-		game.follow_start(int(str(d["start"])), d.get("swaps", []), float(d.get("s", 120.0)))
+		game.follow_start(int(str(d["start"])), d.get("swaps", []), float(d.get("s", 120.0)), str(d.get("car", "")))
 	elif d.has("lobby"):
 		target = {}
 		synced = false
-		game.follow_lobby(str(d.get("text", "")))
+		game.follow_lobby(str(d.get("text", "")), str(d.get("car", "")))
 	elif d.get("ev") is Array:
 		var own := str(net.myId())
 		for ev: Array in d["ev"]:

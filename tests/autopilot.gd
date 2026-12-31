@@ -17,6 +17,10 @@ func _initialize() -> void:
 
 func _run() -> void:
 	game.set_process(false)
+	# Ungerade Läufe fahren den Bus.
+	if int(OS.get_cmdline_user_args()[0]) % 2 == 1:
+		game.save["best"] = 4000
+		game._on_action("car", "van")
 	game._on_action("start", null)
 	game._on_action("drive", null)
 	game.handbrake_on = false

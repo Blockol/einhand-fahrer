@@ -3,7 +3,7 @@ extends Node3D
 ## Innenraum: sichtbare Teile, anklickbare Bereiche und die Windschutzscheibe.
 
 const WHEEL_POS := Vector3(-0.4, 0.9, -0.43)
-const PIECES := ["shell", "flap", "wheel", "lever", "handbrake", "brake", "gas", "nitro", "key", "slider", "needle"]
+const PIECES := ["van_shell", "van_flap", "van_wheel", "shell", "flap", "wheel", "lever", "handbrake", "brake", "gas", "nitro", "key", "slider", "needle"]
 const EYE := Vector3(0, 1.3, 0.42)
 const MASK := Vector2i(120, 50)
 const W_LOW := Vector3(0.72, 0.99, -0.95)
@@ -18,14 +18,18 @@ const BRAKE_POS := Vector3(0.15, 0.6, 0.06)
 ## Instrumententafel: steht vor dem Polster und schaut zum Fahrer hinauf, damit nichts die Anzeigen verdeckt.
 const DASH := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0.9211, -0.3894), Vector3(0, 0.3894, 0.9211)), Vector3(-0.005, 0.893, -0.462))
 const DIAL := 0.094
-## Scheibe von außen: Ecken des Rahmens in der Karosserie (Mitte unten, Mitte oben), knapp über dem Glas.
-const OUT_LOW := Vector3(0, 1.0077, -0.8725)
-const OUT_TOP := Vector3(0, 1.4862, -0.3331)
 ## Farben innen: Petrol, Ruß, fleckiges Creme, brauner Karton. Nur die Instrumente leuchten.
 const PETROL := Color(0.265, 0.350, 0.360)
 const SOOT := Color(0.165, 0.175, 0.185)
 const CREAM := Color(0.66, 0.63, 0.55)
 const TAN := Color(0.47, 0.375, 0.275)
+## Farben im Einsatzbus: schwarzes Armaturenbrett, silberne Riffeltüren mit Holzkante, graue Velourssitze.
+const COAL := Color(0.125, 0.128, 0.135)
+const SILVER := Color(0.57, 0.57, 0.56)
+const VELOUR := Color(0.50, 0.495, 0.49)
+const TRIM := Color(0.62, 0.40, 0.20)
+const STRIPE := Color(0.56, 0.055, 0.040)
+const VAN_GREY := Color(0.46, 0.485, 0.50)
 const KEY_POS := Vector3(0.215, 0.655, -0.43)
 
 var wheel := Node3D.new()
@@ -69,10 +73,36 @@ var _flow_end := 0.0
 var _icon_mats: Array[StandardMaterial3D] = []
 
 
+var car := "wagon"
+var _look := {}
+var _lid := MeshInstance3D.new()
+
+
+## Tauscht die Verkleidung. Alles zum Anfassen bleibt an derselben Stelle, so fährt sich jedes Auto mit denselben Griffen.
+func set_car(kind: String) -> void:
+	if kind == car:
+		return
+	car = kind
+	var van := car == "van"
+	for id: String in _look:
+		_look[id].mesh = _mesh_of(("van_" if van else "") + id)
+	_lid.mesh = _hood(car)
+	for l in exit_labels:
+		l.modulate = Color(0.86, 0.85, 0.80) if van else Color(0.80, 0.78, 0.70)
+
+
+static func _mesh_of(id: String) -> ArrayMesh:
+	return Kit.baked("cockpit_" + id, piece.bind(id))
+
+
+static func _hood(kind: String) -> ArrayMesh:
+	return Cars.painted("car_player_hood", VAN_GREY if kind == "van" else PlayerCar.LACK)
+
+
 func _ready() -> void:
 	_put("shell", self)
-	var lid := MeshInstance3D.new()
-	lid.mesh = Cars.painted("car_player_hood", PlayerCar.LACK)
+	var lid := _lid
+	lid.mesh = _hood(car)
 	lid.position = Vector3(0, 0.955, -0.9)
 	lid.rotation.x = -0.11
 	add_child(lid)
@@ -180,8 +210,10 @@ func _ready() -> void:
 
 func _put(id: String, parent: Node3D) -> void:
 	var n := MeshInstance3D.new()
-	n.mesh = Kit.baked("cockpit_" + id, piece.bind(id))
+	n.mesh = _mesh_of(id)
 	parent.add_child(n)
+	if id in ["shell", "flap", "wheel"]:
+		_look[id] = n
 
 
 ## Baut ein Teil des Innenraums. Alter Kombi: schwarzes Leder, Wurzelholz, Chromringe, Cordsitze.
@@ -196,6 +228,30 @@ static func piece(id: String) -> ArrayMesh:
 	match id:
 		"shell":
 			_shell(k, black, grey, chrome, burl, ivory)
+		"van_shell":
+			_van_shell(k)
+		"van_flap":
+			k.use(Kit.LEATHER, 0.4, 0.007).box(Vector3(0, -0.05, 0), Vector3(0.43, 0.105, 0.016), COAL.lightened(0.07))
+			k.use(Kit.CHROME, 0.2, 0.002).box(Vector3(0, -0.101, 0.004), Vector3(0.43, 0.007, 0.014), chrome)
+			k.use(Kit.LEATHER, 0.4, 0.005).box(Vector3(0, -0.03, 0.012), Vector3(0.12, 0.016, 0.014), Color(0.05, 0.05, 0.052))
+			k.use(Kit.PAINT, 0.2, 0.001).box(Vector3(0, -0.068, 0.0085), Vector3(0.40, 0.005, 0.002), STRIPE)
+			k.use(Kit.LEATHER, 0.5)
+			for i in 6:
+				k.cyl(Vector3(-0.175 + i * 0.07, -0.132, 0), 0.003, 0.021, 0.058, 12, ivory)
+		"van_wheel":
+			# Großer dünner Kranz, breite flache Speichen, rechteckige Nabe mit rotem Schild
+			k.use(Kit.LEATHER, 0.4, 0.02)
+			k.ring(Vector3.ZERO, 0.182, 0.0125, COAL.darkened(0.35), Basis.IDENTITY, 52, 12)
+			for sgn: float in [-1.0, 1.0]:
+				k.tube(PackedVector3Array([Vector3(sgn * 0.03, -0.020, -0.002), Vector3(sgn * 0.09, -0.030, -0.004), Vector3(sgn * 0.14, -0.036, -0.004), Vector3(sgn * 0.176, -0.040, 0)]), PackedFloat32Array([0.036, 0.028, 0.021, 0.014]), COAL, 12)
+			k.box(Vector3(0, -0.012, 0.004), Vector3(0.150, 0.094, 0.044), COAL.lightened(0.05))
+			k.box(Vector3(0, -0.012, 0.024), Vector3(0.118, 0.066, 0.012), COAL.darkened(0.25))
+			k.use(Kit.CHROME, 0.1, 0.002).box(Vector3(0, -0.012, 0.0305), Vector3(0.056, 0.024, 0.003), chrome)
+			k.use(Kit.PAINT, 0.1, 0.001).box(Vector3(0, -0.012, 0.0322), Vector3(0.049, 0.017, 0.002), STRIPE)
+			k.use(Kit.LEATHER, 0.5).cyl(Vector3(0, 0, -0.05), 0.03, 0.040, 0.09, 16, COAL, front)
+			# Langer Hebel an der Lenksäule
+			k.use(Kit.CHROME, 0.15).rod(Vector3(0.03, 0.02, -0.06), Vector3(0.125, 0.118, -0.045), 0.0055, chrome, 10)
+			k.use(Kit.LEATHER, 0.3).blob(Vector3(0.130, 0.123, -0.045), Vector3(0.012, 0.012, 0.012), COAL.darkened(0.3), 1, 12, 8, 0.0)
 		"flap":
 			k.use(Kit.PANEL, 1.0, 0.007).box(Vector3(0, -0.05, 0), Vector3(0.43, 0.105, 0.016), CREAM)
 			k.use(Kit.CHROME, 0.2, 0.002).box(Vector3(0, -0.101, 0.004), Vector3(0.43, 0.007, 0.014), chrome)
@@ -399,6 +455,246 @@ static func _shell(k: Kit, black: Color, grey: Color, chrome: Color, burl: Color
 	k.cyl(KEY_POS + Vector3(0, 0, 0.008), 0.016, 0.016, 0.01, 16, Color(0.4, 0.38, 0.34), front)
 
 
+## Der Einsatzbus von innen. Griffe, Schlitze und Instrumente sitzen genau wie im Kombi.
+static func _van_shell(k: Kit) -> void:
+	var front := Vector3(PI / 2, 0, 0)
+	var across := Vector3(0, 0, PI / 2)
+	var chrome := Color(0.52, 0.53, 0.53)
+	var hole := Color(0.022, 0.022, 0.024)
+	var ivory := Color(0.74, 0.68, 0.52)
+	var rug := Color(0.275, 0.250, 0.225)
+	# Haube: graue Flanken mit dem roten Streifen
+	k.use(Kit.PAINT, 0.35, 0.03)
+	for s: float in [-1.0, 1.0]:
+		k.box(Vector3(s * 0.77, 0.875, -1.42), Vector3(0.09, 0.06, 1.1), VAN_GREY, Vector3(-0.09, 0, 0))
+		k.box(Vector3(s * 0.80, 0.876, -1.42), Vector3(0.05, 0.066, 1.1), STRIPE, Vector3(-0.09, 0, 0))
+	# Armaturenbrett: flache Oberseite, eckige Kante, darunter zurückgesetzt
+	k.use(Kit.LEATHER, 0.45, 0.028)
+	k.box(Vector3(0, 0.945, -0.765), Vector3(1.52, 0.08, 0.41), COAL)
+	k.tube(PackedVector3Array([Vector3(-0.75, 0.962, -0.575), Vector3(-0.3, 0.968, -0.572), Vector3(0.2, 0.968, -0.572), Vector3(0.75, 0.960, -0.575)]), PackedFloat32Array([0.024, 0.026, 0.026, 0.024]), COAL.lightened(0.04), 14)
+	k.box(Vector3(0, 0.8, -0.64), Vector3(1.52, 0.27, 0.2), COAL.darkened(0.2))
+	k.box(Vector3(0, 0.665, -0.63), Vector3(1.46, 0.07, 0.26), COAL.darkened(0.4))
+	# Defrosterschlitze unter der Scheibe
+	k.use(Kit.RUBBER, 0.0, 0.0)
+	for x: float in [-0.42, 0.30]:
+		for n in 14:
+			k.box(Vector3(x + (n - 6.5) * 0.026, 0.9862, -0.86), Vector3(0.017, 0.002, 0.035), hole)
+	# Blende hinter dem Lenkrad mit zwei kleinen Uhren
+	k.use(Kit.METAL, 0.5, 0.008).box(Vector3(-0.47, 0.876, -0.545), Vector3(0.50, 0.115, 0.03), Color(0.085, 0.087, 0.092))
+	for x: float in [-0.52, -0.285]:
+		k.use(Kit.LEATHER, 0.2, 0.0).cyl(Vector3(x, 0.880, -0.529), 0.030, 0.030, 0.008, 28, hole, front)
+		k.use(Kit.CHROME, 0.15, 0.0).ring(Vector3(x, 0.880, -0.524), 0.030, 0.0032, chrome, Basis.IDENTITY, 30, 8)
+		k.use(Kit.PAINT, 0.0, 0.0).box(Vector3(x - 0.007, 0.886, -0.523), Vector3(0.024, 0.0028, 0.002), Color(0.95, 0.30, 0.06), Vector3(0, 0, -0.7))
+		for n in 7:
+			var a := PI * n / 6.0
+			k.box(Vector3(x + cos(a) * 0.022, 0.880 + sin(a) * 0.022, -0.5235), Vector3(0.006, 0.0018, 0.001), Color(0.82, 0.80, 0.74), Vector3(0, 0, a))
+	# Instrumententafel: schwarz, Rahmen aus Chrom
+	var tilt := DASH.basis.get_euler()
+	k.use(Kit.LEATHER, 0.45, 0.018).box(DASH * Vector3(0, -0.006, -0.040), Vector3(0.400, 0.176, 0.075), COAL.darkened(0.1), tilt)
+	k.use(Kit.CHROME, 0.2, 0.004).box(DASH * Vector3(0, -0.004, -0.004), Vector3(0.380, 0.164, 0.008), chrome.darkened(0.25), tilt)
+	k.use(Kit.METAL, 0.45, 0.004).box(DASH * Vector3(0, -0.004, -0.001), Vector3(0.370, 0.154, 0.009), Color(0.075, 0.077, 0.082), tilt)
+	for x: float in [-DIAL, DIAL]:
+		k.use(Kit.LEATHER, 0.3, 0.0).cyl(DASH * Vector3(x, 0, 0.004), 0.076, 0.076, 0.012, 40, hole, front + tilt)
+		k.use(Kit.CHROME, 0.15, 0.0).ring(DASH * Vector3(x, 0, 0.012), 0.0745, 0.0046, chrome, DASH.basis, 44, 10)
+	# Lüftungen: außen hochkant im Chromrahmen, unter dem Radio zwei breite in der Konsole
+	for v: Array in [[Vector3(-0.725, 0.876, -0.530), Vector2(0.058, 0.115)], [Vector3(0.735, 0.90, -0.530), Vector2(0.050, 0.09)]]:
+		k.use(Kit.CHROME, 0.2, 0.004).box(v[0], Vector3(v[1].x + 0.012, v[1].y + 0.012, 0.018), chrome)
+		k.use(Kit.LEATHER, 0.3, 0.0).box(v[0] + Vector3(0, 0, 0.006), Vector3(v[1].x, v[1].y, 0.012), hole)
+		for n in 6:
+			k.box(v[0] + Vector3(0, (n - 2.5) * v[1].y / 6.2, 0.013), Vector3(v[1].x, 0.005, 0.012), COAL.lightened(0.08), Vector3(0.5, 0, 0))
+	# Mittelkonsole: vom Armaturenbrett breit herunter, zur Seite abgeschrägt, hinten Ablage mit zwei Becherhaltern
+	k.use(Kit.LEATHER, 0.45, 0.03)
+	k.box(Vector3(0.05, 0.43, -0.12), Vector3(0.37, 0.34, 0.95), COAL.darkened(0.12))
+	for s: float in [-1.0, 1.0]:
+		k.box(Vector3(0.05 + s * 0.195, 0.40, -0.13), Vector3(0.07, 0.32, 0.90), COAL.darkened(0.25), Vector3(0, 0, s * 0.16))
+		k.tube(PackedVector3Array([Vector3(0.05 + s * 0.205, 0.80, -0.55), Vector3(0.05 + s * 0.200, 0.68, -0.49), Vector3(0.05 + s * 0.185, 0.605, -0.38), Vector3(0.05 + s * 0.180, 0.600, 0.0), Vector3(0.05 + s * 0.180, 0.590, 0.33)]), PackedFloat32Array([0.020, 0.024, 0.021, 0.018, 0.018]), COAL.lightened(0.03), 12)
+	k.use(Kit.METAL, 0.4, 0.004).box(Vector3(0.05, 0.6, -0.25), Vector3(0.3, 0.014, 0.42), Color(0.082, 0.084, 0.088))
+	k.use(Kit.CHROME, 0.2, 0.004).box(Vector3(LEVER_POS.x, 0.605, -0.26), Vector3(0.044, 0.012, 0.31), chrome)
+	k.use(Kit.LEATHER, 0.5, 0.004).box(Vector3(LEVER_POS.x, 0.611, -0.26), Vector3(0.026, 0.006, 0.28), hole)
+	k.use(Kit.LEATHER, 0.4, 0.008).box(Vector3(0.05, 0.602, 0.19), Vector3(0.30, 0.012, 0.24), COAL.darkened(0.45))
+	for x: float in [-0.025, 0.125]:
+		k.use(Kit.LEATHER, 0.2, 0.0).cyl(Vector3(x, 0.609, 0.18), 0.044, 0.044, 0.004, 28, hole)
+		k.use(Kit.LEATHER, 0.4, 0.0).ring(Vector3(x, 0.611, 0.18), 0.047, 0.005, COAL.lightened(0.06), Basis(Vector3.RIGHT, PI / 2), 30, 8)
+	# Boden: grober brauner Teppich, Gummimatte beim Fahrer
+	k.use(Kit.CARPET)
+	k.box(Vector3(0, 0.25, -0.2), Vector3(1.6, 0.04, 1.8), rug)
+	k.box(Vector3(0, 0.45, -0.98), Vector3(1.6, 0.5, 0.05), rug.darkened(0.55))
+	k.use(Kit.RUBBER, 0.0, 0.012).box(Vector3(-0.34, 0.275, -0.35), Vector3(0.46, 0.02, 0.5), Color(0.13, 0.13, 0.13))
+	for n in 7:
+		k.box(Vector3(-0.34, 0.288, -0.54 + n * 0.06), Vector3(0.4, 0.008, 0.02), Color(0.19, 0.19, 0.19))
+	for s: float in [-1.0, 1.0]:
+		# Sitz: helle glatte Wangen, dazwischen abgesteppte Velourskissen
+		k.use(Kit.TWEED, 0.0, 0.07)
+		k.box(Vector3(s * 0.45, 0.355, 0.2), Vector3(0.5, 0.2, 0.6), VELOUR.darkened(0.25))
+		k.box(Vector3(s * 0.45, 0.68, 0.565), Vector3(0.44, 0.66, 0.15), VELOUR.darkened(0.25), Vector3(0.16, 0, 0))
+		k.use(Kit.TWEED, 0.0, 0.030)
+		for x in 3:
+			for z in 4:
+				k.box(Vector3(s * 0.45 + (x - 1) * 0.108, 0.462, -0.035 + z * 0.118), Vector3(0.110, 0.070, 0.120), VELOUR.darkened(0.12))
+			for y in 4:
+				k.box(Vector3(s * 0.45 + (x - 1) * 0.108, 0.56 + y * 0.115, 0.462 + y * 0.0186), Vector3(0.110, 0.118, 0.070), VELOUR.darkened(0.12), Vector3(0.16, 0, 0))
+		k.use(Kit.CLOTH, 0.0, 0.035)
+		for e: float in [-1.0, 1.0]:
+			k.box(Vector3(s * 0.45 + e * 0.212, 0.405, 0.18), Vector3(0.090, 0.17, 0.62), VELOUR.lightened(0.12))
+			k.box(Vector3(s * 0.45 + e * 0.205, 0.69, 0.545), Vector3(0.080, 0.66, 0.17), VELOUR.lightened(0.12), Vector3(0.16, 0, 0))
+		k.box(Vector3(s * 0.45, 0.42, -0.105), Vector3(0.36, 0.13, 0.08), VELOUR.lightened(0.12))
+		k.box(Vector3(s * 0.45, 1.06, 0.605), Vector3(0.40, 0.13, 0.15), VELOUR.lightened(0.12), Vector3(0.16, 0, 0))
+		# Tür: silbernes Riffelblech in brauner Holzkante, oben und unten schwarz
+		k.use(Kit.METAL, 0.45, 0.02).box(Vector3(s * 0.785, 0.64, -0.2), Vector3(0.05, 0.72, 1.72), SILVER.darkened(0.2))
+		k.use(Kit.METAL, 0.40, 0.0)
+		for y in 11:
+			for z in 34:
+				var at := Vector3(s * 0.7595, 0.505 + y * 0.0365, -0.915 + z * 0.0425 + (0.02125 if y % 2 else 0.0))
+				if absf(at.y - 0.80) > 0.045 or absf(at.z + 0.36) > 0.16:
+					k.cyl(at, 0.0195, 0.0145, 0.006, 6, SILVER, Vector3(0, 0, s * PI / 2))
+		k.use(Kit.PANEL, 0.5, 0.006)
+		k.box(Vector3(s * 0.758, 0.925, -0.2), Vector3(0.022, 0.024, 1.52), TRIM)
+		k.box(Vector3(s * 0.758, 0.472, -0.2), Vector3(0.022, 0.020, 1.52), TRIM)
+		k.box(Vector3(s * 0.758, 0.70, 0.548), Vector3(0.022, 0.47, 0.022), TRIM)
+		k.use(Kit.LEATHER, 0.45, 0.03)
+		k.box(Vector3(s * 0.775, 0.985, -0.2), Vector3(0.085, 0.07, 1.62), COAL)
+		k.use(Kit.RUBBER, 0.1, 0.02).box(Vector3(s * 0.765, 0.37, -0.2), Vector3(0.05, 0.17, 1.6), COAL.darkened(0.3))
+		# Feld für das Wort AUSGANG, Türgriff, Kurbel und Lautsprecher
+		k.use(Kit.LEATHER, 0.4, 0.006).box(Vector3(s * 0.7545, 0.80, -0.36), Vector3(0.012, 0.066, 0.27), COAL.darkened(0.2))
+		k.use(Kit.CHROME, 0.15, 0.003)
+		for d: Array in [[0.845, -0.70, Vector2(-0.035, 0.105)], [0.66, -0.44, Vector2(0.045, -0.12)]]:
+			var hub := Vector3(s * 0.750, d[0], d[1])
+			k.cyl(hub, 0.024, 0.024, 0.012, 20, chrome, across)
+			k.cyl(hub - Vector3(s * 0.012, 0, 0), 0.013, 0.013, 0.02, 16, chrome, across)
+			k.rod(hub - Vector3(s * 0.020, 0, 0), hub + Vector3(-s * 0.026, d[2].x, d[2].y), 0.0065, chrome, 10)
+			k.use(Kit.LEATHER, 0.3, 0.003).blob(hub + Vector3(-s * 0.034, d[2].x, d[2].y), Vector3(0.017, 0.011, 0.011), COAL.darkened(0.3), 1, 12, 8, 0.0)
+			k.use(Kit.CHROME, 0.15, 0.003)
+		k.use(Kit.CLOTH, 0.0, 0.03).box(Vector3(s * 0.728, 0.625, 0.18), Vector3(0.085, 0.085, 0.42), VELOUR.lightened(0.10))
+		# A-Säule: außen grauer Lack, innen schwarz
+		var low := Vector3(s * W_LOW.x, W_LOW.y - 0.03, W_LOW.z)
+		var top := Vector3(s * W_TOP.x, W_TOP.y + 0.01, W_TOP.z)
+		k.use(Kit.PAINT, 0.35)
+		k.tube(PackedVector3Array([low + Vector3(s * 0.05, 0, 0), top + Vector3(s * 0.05, 0, 0)]), PackedFloat32Array([0.034, 0.034]), VAN_GREY, 12)
+		k.use(Kit.LEATHER, 0.45)
+		k.tube(PackedVector3Array([low + Vector3(s * 0.018, 0, 0.035), low.lerp(top, 0.5) + Vector3(s * 0.018, 0.008, 0.035), top + Vector3(s * 0.018, 0, 0.035)]), PackedFloat32Array([0.034, 0.030, 0.033]), COAL.darkened(0.2), 12)
+		# Ausstellfenster: senkrechter Steg wie auf dem Bild
+		k.use(Kit.RUBBER, 0.0, 0.0).tube(PackedVector3Array([Vector3(s * 0.785, 0.99, -0.50), Vector3(s * 0.725, 1.55, -0.30)]), PackedFloat32Array([0.011, 0.011]), Color(0.05, 0.05, 0.052), 8)
+		# Außenspiegel in Wagenfarbe
+		k.use(Kit.PAINT, 0.3, 0.03).box(Vector3(s * 0.945, 1.05, -0.69), Vector3(0.225, 0.14, 0.07), VAN_GREY, Vector3(0, -s * 0.25, 0))
+		k.use(Kit.CHROME, 0.2, 0.008).box(Vector3(s * 0.943, 1.05, -0.659), Vector3(0.207, 0.122, 0.012), chrome, Vector3(0, -s * 0.25, 0))
+		k.use(Kit.METAL, 0.3, 0.012).box(Vector3(s * 0.82, 1.015, -0.71), Vector3(0.12, 0.035, 0.05), Color(0.12, 0.12, 0.125))
+		# Sonnenblenden
+		k.use(Kit.LEATHER, 0.4, 0.012).box(Vector3(s * 0.31, 1.535, -0.3), Vector3(0.5, 0.022, 0.17), VELOUR.darkened(0.25), Vector3(-0.1, 0, 0))
+	# Himmel und Deckenlampe
+	k.use(Kit.FELT, 0.0, 0.03).box(Vector3(0, 1.585, 0.15), Vector3(1.5, 0.05, 1.2), Color(0.255, 0.258, 0.265))
+	k.use(Kit.LEATHER, 0.45, 0.02).box(Vector3(0, 1.553, -0.43), Vector3(1.24, 0.04, 0.07), COAL.darkened(0.25))
+	k.use(Kit.CHROME, 0.2, 0.01).box(Vector3(0, 1.55, -0.2), Vector3(0.3, 0.025, 0.13), chrome)
+	# Funkgerät unter der Decke mit Kringelkabel
+	k.use(Kit.METAL, 0.4, 0.008).box(Vector3(0.36, 1.505, -0.385), Vector3(0.22, 0.055, 0.12), COAL.darkened(0.2))
+	k.use(Kit.CHROME, 0.2, 0.003)
+	for x: float in [0.285, 0.325]:
+		k.cyl(Vector3(x, 1.505, -0.322), 0.010, 0.009, 0.012, 14, chrome, front)
+	k.use(Kit.GLASS, 0.0, 0.0).box(Vector3(0.40, 1.508, -0.324), Vector3(0.085, 0.022, 0.003), Color(0.30, 0.10, 0.03))
+	var coil := PackedVector3Array()
+	var thick := PackedFloat32Array()
+	for n in 90:
+		var t := n / 89.0
+		var hang := Vector3(lerpf(0.47, 0.575, t), 1.50 - sin(t * PI) * 0.15, -0.35)
+		coil.append(hang + Vector3(0, sin(t * TAU * 13.0), cos(t * TAU * 13.0)) * 0.010)
+		thick.append(0.0028)
+	k.use(Kit.RUBBER, 0.0, 0.0).tube(coil, thick, Color(0.03, 0.03, 0.032), 6)
+	# Tankmaul im Handschuhfach
+	k.use(Kit.LEATHER, 0.45, 0.014)
+	var gum := Color(0.16, 0.05, 0.045)
+	k.box(MOUTH + Vector3(0, 0.105, -0.03), Vector3(0.5, 0.032, 0.12), COAL)
+	k.box(MOUTH + Vector3(0, -0.1, -0.03), Vector3(0.5, 0.03, 0.12), COAL)
+	for s: float in [-1.0, 1.0]:
+		k.box(MOUTH + Vector3(s * 0.235, 0, -0.03), Vector3(0.03, 0.22, 0.12), COAL)
+	k.box(MOUTH + Vector3(0, 0, -0.05), Vector3(0.45, 0.19, 0.04), Color(0.035, 0.012, 0.012))
+	k.tube(PackedVector3Array([MOUTH + Vector3(-0.21, -0.083, -0.012), MOUTH + Vector3(0, -0.086, -0.004), MOUTH + Vector3(0.21, -0.083, -0.012)]), PackedFloat32Array([0.016, 0.017, 0.016]), gum, 10)
+	for i in 5:
+		k.cyl(MOUTH + Vector3(-0.14 + i * 0.07, -0.055, -0.006), 0.021, 0.003, 0.058, 12, ivory)
+	k.use(Kit.CHROME, 0.25, 0.002)
+	for y: float in [0.092, -0.088]:
+		k.box(MOUTH + Vector3(0, y, 0.031), Vector3(0.47, 0.004, 0.004), chrome)
+	# Radio
+	k.use(Kit.LEATHER, 0.4, 0.008).box(Vector3(0.05, 0.745, -0.52), Vector3(0.42, 0.098, 0.07), COAL.darkened(0.3))
+	k.use(Kit.CHROME, 0.2, 0.002)
+	for y: float in [0.698, 0.791]:
+		k.box(Vector3(0.05, y, -0.484), Vector3(0.41, 0.004, 0.004), chrome)
+	k.box(Vector3(0.03, 0.752, -0.486), Vector3(0.212, 0.058, 0.004), chrome)
+	k.use(Kit.GLASS, 0.0, 0.0).box(Vector3(0.03, 0.752, -0.483), Vector3(0.2, 0.048, 0.004), Color(0.05, 0.12, 0.10))
+	k.use(Kit.LEATHER, 0.5, 0.0).box(Vector3(0.22, 0.745, -0.484), Vector3(0.008, 0.08, 0.004), Color(0.3, 0.3, 0.3))
+	k.use(Kit.CHROME, 0.05).cyl(Vector3(-0.115, 0.745, -0.475), 0.023, 0.021, 0.022, 20, chrome, front)
+	k.use(Kit.LEATHER, 0.5).cyl(Vector3(-0.115, 0.745, -0.463), 0.016, 0.015, 0.012, 18, Color(0.45, 0.17, 0.05), front)
+	k.use(Kit.LEATHER, 0.3, 0.0).box(Vector3(0.05, 0.665, -0.496), Vector3(0.17, 0.045, 0.010), hole)
+	for n in 4:
+		k.box(Vector3(0.05, 0.650 + n * 0.0105, -0.489), Vector3(0.165, 0.004, 0.010), COAL.lightened(0.08), Vector3(0.5, 0, 0))
+	# Zündschloss
+	k.use(Kit.LEATHER, 0.4, 0.015).box(KEY_POS + Vector3(0, 0.01, -0.03), Vector3(0.12, 0.1, 0.05), COAL)
+	k.use(Kit.CHROME, 0.1).cyl(KEY_POS, 0.03, 0.028, 0.02, 20, chrome, front)
+	k.cyl(KEY_POS + Vector3(0, 0, 0.008), 0.016, 0.016, 0.01, 16, Color(0.4, 0.38, 0.34), front)
+	_van_rear(k, chrome, rug, hole)
+
+
+## Laderaum: geschlossene Wände, zwei Drehsessel, Schrank mit rotem Rahmen, Vorhang, Strahler und Hecktüren mit Fenstern.
+static func _van_rear(k: Kit, chrome: Color, rug: Color, hole: Color) -> void:
+	var across := Vector3(0, 0, PI / 2)
+	k.use(Kit.CARPET).box(Vector3(0, 0.25, 1.45), Vector3(1.6, 0.04, 1.6), rug.lightened(0.08))
+	k.use(Kit.FELT, 0.0, 0.03).box(Vector3(0, 1.585, 1.48), Vector3(1.5, 0.05, 1.6), Color(0.255, 0.258, 0.265))
+	for s: float in [-1.0, 1.0]:
+		k.use(Kit.FELT, 0.0, 0.02).box(Vector3(s * 0.775, 0.92, 1.48), Vector3(0.05, 1.34, 1.56), Color(0.40, 0.41, 0.42))
+		k.use(Kit.LEATHER, 0.45, 0.02).box(Vector3(s * 0.752, 0.94, 1.48), Vector3(0.02, 0.035, 1.5), COAL)
+		k.use(Kit.PAINT, 0.2, 0.004).box(Vector3(s * 0.744, 0.94, 1.48), Vector3(0.008, 0.012, 1.5), STRIPE)
+		# B-Säule und Dachholm
+		k.use(Kit.LEATHER, 0.45)
+		k.tube(PackedVector3Array([Vector3(s * 0.780, 0.95, 0.72), Vector3(s * 0.735, 1.27, 0.72), Vector3(s * 0.690, 1.57, 0.72)]), PackedFloat32Array([0.050, 0.046, 0.050]), COAL.darkened(0.2), 12)
+		k.tube(PackedVector3Array([Vector3(s * 0.665, 1.552, -0.38), Vector3(s * 0.68, 1.556, 0.6), Vector3(s * 0.70, 1.552, 2.2)]), PackedFloat32Array([0.026, 0.028, 0.026]), COAL.darkened(0.2), 10)
+		# Zusammengeschobener Vorhang mit Raffband
+		k.use(Kit.CLOTH, 0.0, 0.0)
+		for n in 6:
+			var z := 0.80 + n * 0.030
+			k.tube(PackedVector3Array([Vector3(s * (0.70 - (n % 2) * 0.018), 1.54, z), Vector3(s * (0.715 - (n % 2) * 0.014), 1.05, 0.84 + n * 0.012), Vector3(s * (0.715 - (n % 2) * 0.018), 0.50, z)]), PackedFloat32Array([0.019, 0.014, 0.021]), VELOUR.darkened(0.35 + 0.1 * (n % 2)), 8)
+		k.box(Vector3(s * 0.708, 1.05, 0.87), Vector3(0.050, 0.035, 0.105), STRIPE.darkened(0.2))
+		# Drehsessel mit Armlehnen auf verchromtem Fuß
+		var c := Vector3(s * 0.42, 0, 1.22)
+		k.use(Kit.CHROME, 0.2, 0.008).box(c + Vector3(0, 0.276, 0), Vector3(0.26, 0.012, 0.26), Color(0.10, 0.10, 0.105))
+		k.cyl(c + Vector3(0, 0.33, 0), 0.045, 0.035, 0.10, 20, chrome)
+		k.use(Kit.TWEED, 0.0, 0.06)
+		k.box(c + Vector3(0, 0.45, 0), Vector3(0.48, 0.17, 0.48), VELOUR)
+		k.box(c + Vector3(0, 0.80, 0.25), Vector3(0.46, 0.68, 0.16), VELOUR, Vector3(0.16, 0, 0))
+		k.use(Kit.TWEED, 0.0, 0.028)
+		for x in 3:
+			for y in 4:
+				k.box(c + Vector3((x - 1) * 0.105, 0.62 + y * 0.125, 0.140 + y * 0.020), Vector3(0.106, 0.127, 0.07), VELOUR.darkened(0.15), Vector3(0.16, 0, 0))
+		k.use(Kit.TWEED, 0.0, 0.045)
+		for e: float in [-1.0, 1.0]:
+			k.box(c + Vector3(e * 0.235, 0.63, 0.02), Vector3(0.085, 0.10, 0.36), VELOUR.lightened(0.10))
+		# Strahler in der Decke
+		for z: float in [0.95, 1.55]:
+			k.use(Kit.CHROME, 0.1, 0.0).cyl(Vector3(s * 0.36, 1.552, z), 0.036, 0.042, 0.022, 24, chrome)
+			k.use(Kit.PLASTER, 0.0, 0.0).cyl(Vector3(s * 0.36, 1.540, z), 0.026, 0.026, 0.004, 20, Color(0.92, 0.88, 0.76))
+		# Hecktüren: unten zu, oben Fenster
+		k.use(Kit.METAL, 0.4, 0.02).box(Vector3(s * 0.395, 0.66, 2.24), Vector3(0.77, 0.80, 0.05), SILVER.darkened(0.25))
+		k.use(Kit.LEATHER, 0.45, 0.015)
+		k.box(Vector3(s * 0.395, 1.055, 2.235), Vector3(0.77, 0.05, 0.06), COAL)
+		k.box(Vector3(s * 0.395, 1.53, 2.235), Vector3(0.77, 0.08, 0.06), COAL)
+		k.box(Vector3(s * 0.735, 1.29, 2.235), Vector3(0.09, 0.50, 0.06), COAL)
+		k.use(Kit.CHROME, 0.2, 0.004).box(Vector3(s * 0.09, 0.90, 2.205), Vector3(0.03, 0.12, 0.02), chrome)
+	k.use(Kit.LEATHER, 0.45, 0.015).box(Vector3(0, 0.92, 2.235), Vector3(0.09, 1.30, 0.07), COAL)
+	# Geräteschrank links hinten, Türen im roten Rahmen, daneben ein runder Lautsprecher
+	k.use(Kit.FELT, 0.0, 0.012).box(Vector3(-0.60, 0.72, 1.86), Vector3(0.32, 0.90, 0.44), Color(0.36, 0.37, 0.38))
+	k.use(Kit.PAINT, 0.2, 0.006)
+	for d: Array in [[Vector3(-0.60, 1.135, 1.632), Vector3(0.29, 0.026, 0.016)], [Vector3(-0.60, 0.305, 1.632), Vector3(0.29, 0.026, 0.016)], [Vector3(-0.735, 0.72, 1.632), Vector3(0.026, 0.85, 0.016)], [Vector3(-0.465, 0.72, 1.632), Vector3(0.026, 0.85, 0.016)]]:
+		k.box(d[0], d[1], STRIPE)
+	k.use(Kit.METAL, 0.35, 0.006)
+	for n in 3:
+		k.box(Vector3(-0.60, 0.46 + n * 0.26, 1.630), Vector3(0.225, 0.23, 0.014), SILVER.darkened(0.15))
+	k.use(Kit.CHROME, 0.2, 0.003)
+	for n in 3:
+		k.box(Vector3(-0.60, 0.52 + n * 0.26, 1.618), Vector3(0.08, 0.012, 0.014), chrome)
+	k.use(Kit.LEATHER, 0.3, 0.0).cyl(Vector3(0.735, 0.52, 1.86), 0.115, 0.12, 0.05, 32, hole, across)
+	k.use(Kit.CHROME, 0.25, 0.0).ring(Vector3(0.708, 0.52, 1.86), 0.112, 0.006, chrome.darkened(0.2), Basis(Vector3.UP, PI / 2), 34, 8)
+	# Kiste und Decke auf der rechten Seite
+	k.use(Kit.WOOD, 0.5, 0.012).box(Vector3(0.42, 0.40, 1.93), Vector3(0.46, 0.26, 0.34), Color(0.34, 0.25, 0.16))
+	k.use(Kit.CLOTH, 0.3, 0.03).box(Vector3(0.42, 0.565, 1.93), Vector3(0.44, 0.07, 0.32), Color(0.42, 0.10, 0.07), Vector3(0, 0.06, 0))
+
+
 ## Alles hinter den Vordersitzen: Säulen, hintere Türen, Rückbank, Kofferraum und Heckklappe.
 static func _rear(k: Kit, chrome: Color) -> void:
 	var cloth := Color(0.34, 0.40, 0.43)
@@ -570,14 +866,14 @@ func _build_dials() -> void:
 
 
 ## Dieselbe Scheibe noch einmal für die Außenansicht, genau im Fensterrahmen der Karosserie.
-static func outer_pane() -> ArrayMesh:
+static func outer_pane(low: Vector3, top: Vector3, wide: Vector2) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for y in 9:
 		for x in 13:
 			var v := y / 8.0
-			var p := OUT_LOW.lerp(OUT_TOP, v)
-			var half := lerpf(0.785, 0.66, lerpf(0.055, 0.925, v)) - 0.080
+			var p := low.lerp(top, v)
+			var half := lerpf(wide.x, wide.y, v)
 			st.set_uv(Vector2(x / 12.0, v))
 			st.add_vertex(Vector3(lerpf(-half, half, x / 12.0), p.y, p.z))
 			if x < 12 and y < 8:
