@@ -152,7 +152,7 @@ func _place(c: Dictionary) -> void:
 
 
 ## Gast: Fahrzeuge aus dem Stand des Hosts nachführen.
-func follow(list: Array, delta: float, fresh: bool) -> void:
+func follow(list: Array, delta: float, fresh: bool, lead: float) -> void:
 	var known := {}
 	for c in cars:
 		known[c["id"]] = c
@@ -164,11 +164,12 @@ func follow(list: Array, delta: float, fresh: bool) -> void:
 			var node := MeshInstance3D.new()
 			node.mesh = Cars.traffic(d[1], int(d[2]))
 			add_child(node)
-			known[id] = {"id": id, "node": node, "s": d[3], "lat": d[4], "rel": d[5]}
+			known[id] = {"id": id, "node": node, "s": d[3] + d[8] * d[7] * lead, "lat": d[4], "rel": d[5]}
 			cars.append(known[id])
 		var c: Dictionary = known[id]
 		if fresh:
-			c["goal_s"] = d[3]
+			# Der Gast rechnet sein Auto voraus, der Verkehr muss um dieselbe Zeit voraus sein.
+			c["goal_s"] = d[3] + d[8] * d[7] * lead
 			c["goal_lat"] = d[4]
 			c["goal_rel"] = d[5]
 			c["alt"] = d[6] == true

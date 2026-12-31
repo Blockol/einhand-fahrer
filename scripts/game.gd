@@ -78,6 +78,9 @@ var _empty := 0.0
 var _awarded := 0
 ## Fehlende Schläge je Rad. Ab 5 ist es kaputt (rot), darunter locker (gelb), 0 ist heil.
 var hurt: Array[int] = [0, 0, 0, 0]
+## Drückt die eigene Hand oder Taste gerade Gas oder Bremse?
+var own_gas := false
+var own_brake := false
 var _head_lamp := SpotLight3D.new()
 var _cabin_lamp := OmniLight3D.new()
 var _bill := Node3D.new()
@@ -115,7 +118,6 @@ var _rear := SubViewport.new()
 var _rear_cam := Camera3D.new()
 var _prev_state := State.DRIVE
 var _item_ids := 0
-var _fresh := {}
 
 
 func _ready() -> void:
@@ -568,7 +570,7 @@ func _press() -> void:
 			grabbed = "key"
 			_key_from = mouse.x
 		"radio":
-			sfx.toggle_radio()
+			act("radio", [0.0 if sfx.radio_on else 1.0])
 		"exit_l", "exit_r":
 			_try_exit(-1.0 if hit["id"] == "exit_l" else 1.0)
 
@@ -589,6 +591,11 @@ func _drop() -> void:
 func act(cmd: String, args: Array = []) -> void:
 	if coop.guest:
 		coop.command(cmd, args)
+		# Eigene Handlungen wirken sofort, der Host bestätigt sie kurz darauf.
+		if cmd == "horn":
+			Sfx.play("horn")
+		elif cmd == "steer" or Coop.PREDICT.has(cmd):
+			apply(cmd, args)
 	else:
 		apply(cmd, args)
 
@@ -618,6 +625,9 @@ func apply(cmd: String, args: Array) -> void:
 				engine_on = true
 				_crank = 2.7
 				Sfx.play("start")
+		"radio":
+			if sfx.radio_on != (args[0] > 0.5):
+				sfx.toggle_radio()
 		"horn":
 			_horn()
 		"gear":
@@ -747,6 +757,8 @@ func _simulate(delta: float) -> void:
 		if options["pedals"]:
 			gas = maxf(gas, 1.0 if Input.is_physical_key_pressed(KEY_W) else 0.0)
 			brake = maxf(brake, 1.0 if Input.is_physical_key_pressed(KEY_S) else 0.0)
+	own_gas = gas > 0.0
+	own_brake = brake > 0.0
 	if running:
 		gas = 1.0 if coop.grabbing("gas") else gas
 		brake = 1.0 if coop.grabbing("brake") else brake
@@ -854,7 +866,7 @@ func _drive(delta: float) -> void:
 	# Nur starkes, anhaltendes Einschlagen in voller Fahrt zählt, kleine Lenkbewegungen nicht.
 	var hard := absf(steer) > MAX_STEER * 0.5 and absf(turn) > max_turn * 1.5
 	_slip = _slip + delta if hard and absf(vf) > 11.0 else maxf(_slip - delta * 2.0, 0.0)
-	if _slide_t <= 0.0 and absf(vf) > 7.0:
+	if _slide_t <= 0.0 and absf(vf) > 7.0 and not coop.guest:
 		var slips := _slip > 0.45 or handbrake_on
 		if surface in ["dry", "wet"] and slips:
 			_slide_t = 4.0
@@ -889,6 +901,8 @@ func _find_surface() -> void:
 	for h in track.hazards:
 		if absf(h["s"] - s) < h["len"] * 0.5 + 1.0 and absf(h["lat"] - lat) < h["wid"] + 0.3:
 			surface = h["kind"]
+			if coop.guest:
+				continue
 			var v := vel.length()
 			if not h["used"] and v > 5.0 and state == State.DRIVE:
 				h["used"] = true
@@ -918,7 +932,7 @@ func _rails(_delta: float) -> void:
 		if over <= 0.0:
 			continue
 		if sgn > 0.0 and track.main.gap[i]:
-			if over > 1.5:
+			if over > 1.5 and not coop.guest:
 				_fall = 0.01
 				vel.y = 0.0
 				_drop()
@@ -931,14 +945,15 @@ func _rails(_delta: float) -> void:
 		if hit > 0.0:
 			vel -= out * hit * 1.25
 			vel *= 0.985
-			if vel.length() > 4.0 and _scrape_t <= 0.0:
+			if vel.length() > 4.0 and _scrape_t <= 0.0 and not coop.guest:
 				_scrape_t = 1.3
 				Sfx.play("scrape", 0.0, randf_range(0.9, 1.1))
 			# Das Auto an der Leitplanke entlang ausrichten.
 			var forward := 1.0 if vel.dot(Track.dir(h)) >= 0.0 else -1.0
 			if vel.length() > 2.0 and gear > 0 and forward > 0.0:
 				head = lerp_angle(head, h, clampf(hit * 0.06, 0.02, 0.5))
-			_crash(hit * 1.35, "die Leitplanke")
+			if not coop.guest:
+				_crash(hit * 1.35, "die Leitplanke")
 
 
 func _collide() -> void:
@@ -1731,72 +1746,154 @@ func follow_start(new_seed: int, swaps: Array, at_s: float) -> void:
 	track.update(s, true)
 	ui.close()
 	state = State.DRIVE
-	_fresh = {}
+	_past.clear()
+	_moved = [0.0, 0.0, 0.0, 0.0, 0.0]
+	_error = [0.0, 0.0, 0.0, 0.0, 0.0]
 	ui.toast("Du fährst mit", "Ihr teilt euch ein Auto. Sprecht ab, wer lenkt und wer Gas gibt")
 
 
+## Gast: Das Auto fährt hier mit den eigenen Eingaben sofort mit, statt auf den Host zu warten.
+## Trifft dessen Stand ein, wird er mit dem eigenen Stand von genau damals verglichen und der Unterschied weich ausgeglichen.
 func _follow(delta: float) -> void:
+	gas = 0.0
+	brake = 0.0
 	if state == State.DRIVE:
 		_use_hand(delta)
+		if options["pedals"]:
+			gas = maxf(gas, 1.0 if Input.is_physical_key_pressed(KEY_W) else 0.0)
+			brake = maxf(brake, 1.0 if Input.is_physical_key_pressed(KEY_S) else 0.0)
+	own_gas = gas > 0.0
+	own_brake = brake > 0.0
 	if not coop.synced:
 		return
 	var t := coop.target
-	var fresh: bool = not is_same(t, _fresh)
-	if fresh:
-		_fresh = t
-		_read_snapshot(t)
+	if coop.fresh_world:
+		_read_world(t)
+	if coop.fresh_car:
+		_read_car(t)
+	if t["hg"] or coop.grabbing("gas"):
+		gas = 1.0
+	if t["hbr"] or coop.grabbing("brake"):
+		brake = 1.0
 	if track.replay(t["s"], t["swaps"]):
-		pass
-	var k := 1.0 - exp(-12.0 * delta)
-	var speed: float = t["v"]
-	if fresh:
-		_goal_s = t["s"]
-	_goal_s += speed * cos(t["rh"]) * delta
-	s = lerpf(s + speed * cos(t["rh"]) * delta, _goal_s, k) if absf(s - _goal_s) < 30.0 else _goal_s
-	lat = lerpf(lat, t["lat"], k) if absf(lat - t["lat"]) < 10.0 else float(t["lat"])
-	head = lerp_angle(head, track.heading(s) + t["rh"], k)
-	vel = Track.dir(head) * speed
+		# Der andere Ast der Gabelung ist jetzt die Hauptstraße, alte Vergleichswerte gelten nicht mehr.
+		var p := track.project(pos, s)
+		s = p.x
+		lat = p.y
+		_past.clear()
+		_error = [0.0, 0.0, 0.0, 0.0, 0.0]
+	if t["fall"]:
+		var k := 1.0 - exp(-12.0 * delta)
+		s = lerpf(s, t["s"], k)
+		lat = lerpf(lat, t["lat"], k)
+		head = lerp_angle(head, track.heading(s) + t["rh"], k)
+		vel = Track.dir(head) * float(t["v"])
+		_past.clear()
+	else:
+		var steps := 2 if delta > 0.02 else 1
+		for i in steps:
+			_drive(delta / steps)
+		if coop.fresh_car and int(t["at"]) > 0 and int(t["sw"]) == track.swaps.size():
+			_compare(t)
+		var k := 1.0 - exp(-9.0 * delta)
+		var step := []
+		for i in 5:
+			var d: float = _error[i] * k
+			step.append(d)
+			_error[i] -= d
+			_moved[i] += d
+		s += step[0]
+		lat += step[1]
+		head += track.heading(s) - track.heading(s - step[0]) + step[2]
+		vel += Track.dir(head) * step[3]
+		steer = clampf(steer + step[4], -MAX_STEER, MAX_STEER)
+		_past.append([Time.get_ticks_msec(), _state_now()])
+		if _past.size() > 200:
+			_past.pop_front()
 	pos = track.at(s, lat) + Vector3.UP * t["fy"]
 	if Vector2(pos.x, pos.z).length() > 2500.0:
 		var off := -pos
 		track.shift(off)
 		pos += off
-	outside.roll(speed * delta / 0.33)
 	track.update(s)
-	traffic.follow(t["cars"], delta, fresh)
-	steer = lerpf(steer, t["steer"], k)
+	traffic.follow(t["cars"], delta, coop.fresh_world, coop.lead)
+	coop.fresh_car = false
+	coop.fresh_world = false
 	_find_station()
+	var k2 := 1.0 - exp(-14.0 * delta)
 	for it in _items:
 		if held.get("item", {}).get("id", -1) != it["id"]:
 			if it.get("pouring", 0.0) > 0.0:
 				_pose_pour(it["node"], 1.0, it["pouring"], delta)
 				_pour = 0.12 if it["pouring"] < CAN_FUEL - 0.5 else 0.0
 				continue
-			it["node"].position = it["node"].position.lerp(it["goal"], k)
+			it["node"].position = it["node"].position.lerp(it["goal"], k2)
 			it["node"].rotation += Vector3(1.3, 2.1, 0.8) * delta * (1.0 if it["kind"] == "money" else 0.0)
 
 
-var _goal_s := START_S
+## Eigener Verlauf als [Zeit, Werte ohne Korrekturen], Summe der Korrekturen, noch offener Unterschied.
+## Werte: Strecke, Seite, Winkel zur Straße, Tempo, Lenkung.
+var _past: Array = []
+var _moved: Array = [0.0, 0.0, 0.0, 0.0, 0.0]
+var _error: Array = [0.0, 0.0, 0.0, 0.0, 0.0]
 
 
-func _read_snapshot(t: Dictionary) -> void:
+func _state_now() -> Array:
+	var now := [s, lat, wrapf(head - track.heading(s), -PI, PI), vel.dot(Track.dir(head)), steer]
+	for i in 5:
+		now[i] -= _moved[i]
+	return now
+
+
+func _compare(t: Dictionary) -> void:
+	var at: int = t["at"]
+	var i := _past.size() - 1
+	while i > 0 and _past[i][0] > at:
+		i -= 1
+	var host := [t["s"], t["lat"], t["rh"], t["v"], t["steer"]]
+	if i < 0 or absf(t["s"] - s) > 25.0:
+		s = t["s"]
+		lat = t["lat"]
+		head = track.heading(s) + t["rh"]
+		vel = Track.dir(head) * float(t["v"])
+		steer = t["steer"]
+		_past.clear()
+		_error = [0.0, 0.0, 0.0, 0.0, 0.0]
+		return
+	var a: Array = _past[i]
+	var b: Array = _past[mini(i + 1, _past.size() - 1)]
+	var f := clampf(float(at - a[0]) / maxf(b[0] - a[0], 1.0), 0.0, 1.0)
+	for n in 5:
+		_error[n] = host[n] - (lerpf(a[1][n], b[1][n], f) + _moved[n])
+	_error[2] = wrapf(_error[2], -PI, PI)
+
+
+func _read_car(t: Dictionary) -> void:
 	coop.show_hands(str(coop.net.myId()))
-	gear = int(t["gear"])
-	_lever_pos = t["lev"]
-	options["gearbox"] = int(t["gb"])
-	handbrake_on = t["hb"]
-	engine_on = t["en"]
-	_crank = t["crank"]
+	if coop.settled("gear", false):
+		gear = int(t["gear"])
+		_lever_pos = t["lev"]
+	if coop.settled("hb", false):
+		handbrake_on = t["hb"]
+	if coop.settled("en", false):
+		engine_on = t["en"]
+		_crank = t["crank"]
 	if t["drink"]:
 		_drink_t = 0.25
-	gas = t["gas"]
-	brake = t["brk"]
 	fuel = t["fuel"]
-	money = int(t["money"])
-	dist = t["dist"]
-	credit = t["credit"]
-	rpm = t["rpm"]
+	if coop.settled("money", false):
+		credit = t["credit"]
 	_nitro = t["nitro"]
+	_nitro_on = t["non"]
+
+
+func _read_world(t: Dictionary) -> void:
+	options["gearbox"] = int(t["gb"])
+	if coop.settled("money", true):
+		money = int(t["money"])
+	dist = t["dist"]
+	if coop.settled("radio", true):
+		sfx.follow_radio(t["radio"][0], int(t["radio"][1]), t["radio"][2])
 	weather.hour = t["hour"]
 	if weather.kind != t["w"]:
 		weather.set_weather(t["w"])
@@ -1805,7 +1902,7 @@ func _read_snapshot(t: Dictionary) -> void:
 	var left: Array[int] = []
 	for d: float in t["hurt"]:
 		left.append(int(d))
-	if left != hurt:
+	if left != hurt and coop.settled("hurt", true):
 		hurt = left
 		for i in 4:
 			damage[i] = 2 if hurt[i] > HURT_LOOSE else (1 if hurt[i] > 0 else 0)
@@ -1823,6 +1920,8 @@ func _read_snapshot(t: Dictionary) -> void:
 		var it := _item(d[0])
 		var p := Vector3(d[2], d[3], d[4])
 		if it.is_empty():
+			if not coop.settled("items", true):
+				continue
 			it = {"id": int(d[0]), "kind": d[1], "node": _item_node(d[1]), "goal": p}
 			it["node"].position = p
 			_items.append(it)

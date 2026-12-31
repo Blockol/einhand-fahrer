@@ -31,6 +31,12 @@ var _sounds := {}
 var _songs: Array[Dictionary] = []
 var _song := -1
 var _queue: Array[int] = []
+## Im Browser spielt web/radio.js die Songs, unabhängig vom Bildtakt des Spiels.
+var _web: JavaScriptObject
+## Als Gast bestimmt der Host, was läuft.
+var led := false
+var _next_seek := 0
+var _check := 0.0
 
 
 func _ready() -> void:
@@ -91,7 +97,9 @@ func _ready() -> void:
 				tape.stream = load(folder + file)
 			else:
 				_songs.append({"name": file.get_basename(), "stream": load(folder + file)})
-	if _songs.is_empty():
+	if OS.has_feature("web"):
+		_web = JavaScriptBridge.get_interface("Radio")
+	if _songs.is_empty() and _web == null:
 		_songs.append({"name": "Testmelodie", "stream": _melody()})
 	if tape.stream == null:
 		# Selbst gebautes Einlegen: Klappe, Einrasten, Motor läuft an.
@@ -225,6 +233,7 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 	_loop("rain", (-19.0 if inside else -21.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
 	_loop("wind", (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
 	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
+	_watch_radio(delta)
 	_loop("pour", -4.0 if here and g["pour"] else SILENT, delta, 1.0, 9.0)
 	# Grillen und Tierrufe: leise, selten und mit zufälligen Pausen, aber nie ohne den ruhigen Nachtklang darunter.
 	var bed: AudioStreamPlayer = _loops.get("night")
@@ -251,17 +260,79 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 func toggle_radio() -> void:
 	radio_on = not radio_on
 	play("radio_on" if radio_on else "radio_off")
-	if radio_on:
-		_start_song()
+	if not radio_on:
+		_stop_song()
+	elif led:
+		# Welcher Song läuft, sagt gleich der Host.
+		_song = -1
+		station_name = "KASSETTE ..."
 	else:
-		radio.stop()
-		tape.stop()
+		_start_song()
+
+
+func _stop_song() -> void:
+	if _web:
+		_web.stop()
+	radio.stop()
+	tape.stop()
+
+
+## Browser-Radio: Songliste abholen, Anzeige setzen, nächsten Song starten.
+func _watch_radio(delta: float) -> void:
+	_check -= delta
+	if _web == null or _check > 0.0:
+		return
+	_check = 0.25
+	_read_names()
+	if not radio_on or _song < 0:
+		return
+	if str(_web.phase()) == "song":
+		station_name = _songs[_song]["name"]
+	if _web.done() and not led:
+		next_song()
+
+
+func _read_names() -> void:
+	if _web and _songs.is_empty():
+		var names: Variant = JSON.parse_string(str(_web.names()))
+		if names is Array:
+			for n: Variant in names:
+				_songs.append({"name": str(n)})
+
+
+## Stand für die Mitfahrer: an, Song, Stelle in Sekunden (-1: Kassette wird eingelegt).
+func radio_state() -> Array:
+	var at := -1.0
+	if radio_on:
+		at = float(_web.pos()) if _web else (radio.get_playback_position() if radio.playing else -1.0)
+	return [radio_on, _song, snappedf(at, 0.01)]
+
+
+## Gast: dasselbe Radio wie beim Host. Nur bei deutlichem Versatz springen, sonst stört es mehr als es hilft.
+func follow_radio(on: bool, song: int, at: float) -> void:
+	_read_names()
+	if not on or song < 0 or song >= _songs.size():
+		if radio_on and not on:
+			radio_on = false
+			_stop_song()
+		return
+	if not radio_on or song != _song:
+		radio_on = true
+		_song = song
+		_begin(maxf(at, 0.0))
+	elif _web and at >= 0.0:
+		var here := float(_web.pos())
+		if here >= 0.0 and absf(here - at) > 0.6 and Time.get_ticks_msec() > _next_seek:
+			_next_seek = Time.get_ticks_msec() + 5000
+			_web.seek(at + 0.05)
 
 
 func set_radio_volume(v: float) -> void:
 	radio_volume = clampf(v, 0.0, 1.0)
 	radio.volume_db = linear_to_db(maxf(radio_volume * radio_volume, 0.0001))
 	tape.volume_db = radio.volume_db
+	if _web:
+		_web.volume(radio_volume * radio_volume)
 
 
 func next_song() -> void:
@@ -283,10 +354,20 @@ func pick_song() -> int:
 
 ## Vor jedem Song wird hörbar eine neue Kassette eingelegt.
 func _start_song() -> void:
+	_read_names()
+	if _songs.is_empty():
+		return
 	pick_song()
+	_begin(0.0)
+
+
+func _begin(at: float) -> void:
 	station_name = "KASSETTE ..."
 	set_radio_volume(radio_volume)
-	tape.play()
+	if _web:
+		_web.play(_songs[_song]["name"], at)
+	else:
+		tape.play()
 
 
 func _play_song() -> void:
