@@ -36,6 +36,11 @@ var daily := false
 ## Knapp vorbei: wie oft hintereinander und wie lange die Serie noch gilt.
 var _near_n := 0
 var _near_t := 0.0
+## Sprung über eine Rampe: Höhe, Steigtempo, Nase und Absprungort. Nur fürs Auge, die Fahrt rechnet flach weiter und bleibt so bei allen gleich.
+var _hop := 0.0
+var _hop_v := 0.0
+var _hop_nose := 0.0
+var _hop_s := -1.0
 var jobs := Jobs.new(self)
 ## Laufender Auftrag des alten Kauzes, siehe jobs.gd
 var job: Array = []
@@ -496,6 +501,10 @@ func _new_run(fixed_seed := -1) -> void:
 	goals.reset()
 	_near_n = 0
 	_near_t = 0.0
+	_hop = 0.0
+	_hop_v = 0.0
+	_hop_nose = 0.0
+	_hop_s = -1.0
 	_truck_at = -1
 	_awarded = 0
 	_nitro = 3.0
@@ -506,7 +515,8 @@ func _new_run(fixed_seed := -1) -> void:
 	_drop()
 	_drink_t = 0.0
 	_hb_pull = 1.0
-	weather.hour = 10.0
+	# Mal morgens, mal mittags, mal am späten Nachmittag
+	weather.hour = [7.5, 10.0, 13.0, 16.0][run_seed % 4]
 	weather.set_weather("clear")
 	cockpit.clean_glass()
 	cockpit.glass.set_shader_parameter("crack", 0.0)
@@ -2161,8 +2171,9 @@ func _present(delta: float) -> void:
 	var tilt := atan(track.slope(s) * cos(head - track.heading(s)))
 	if _fall > 0.0:
 		tilt = -minf(_fall * 0.5, 0.8)
-	body.position = pos
-	body.rotation = Vector3(tilt, head, 0)
+	_jump(delta)
+	body.position = pos + Vector3.UP * _hop
+	body.rotation = Vector3(tilt + _hop_nose, head, 0)
 	if coop.guest:
 		weather.hour = fposmod(weather.hour, 24.0)
 	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest):
@@ -2667,6 +2678,49 @@ func tally(id: String, n := 1) -> void:
 		return
 	goals.count(id, n)
 	coop.share("tally", [id, n], true)
+
+
+const RAMP_LONG := 7.0
+const RAMP_HIGH := 1.15
+
+
+func _jump(delta: float) -> void:
+	var v := vel.dot(Track.dir(track.heading(s)))
+	var on := -1.0
+	for r in track.ramps:
+		var into: float = s + _half().y * 0.5 - r["i"] * Track.STEP
+		if into > 0.0 and into < RAMP_LONG and absf(lat - r["lat"]) < 1.9:
+			on = into / RAMP_LONG
+	if on >= 0.0 and _hop_v == 0.0 and _hop <= RAMP_HIGH + 0.1:
+		_hop = lerpf(_hop, on * on * RAMP_HIGH * 0.4 + on * RAMP_HIGH * 0.6, 1.0 - exp(-30.0 * delta))
+		_hop_nose = lerpf(_hop_nose, 0.17, 1.0 - exp(-9.0 * delta))
+		_hop_s = s
+		return
+	if _hop <= 0.0:
+		_hop = 0.0
+		_hop_nose = lerpf(_hop_nose, 0.0, 1.0 - exp(-9.0 * delta))
+		return
+	if _hop_v == 0.0:
+		_hop_v = clampf(v * 0.21, 0.01, 7.0)
+	_hop_v -= 9.8 * delta
+	_hop += _hop_v * delta
+	_hop_nose = lerpf(_hop_nose, -0.10, 1.0 - exp(-1.6 * delta))
+	if _hop > 0.0:
+		return
+	_hop = 0.0
+	_hop_v = 0.0
+	_shake = maxf(_shake, 0.55)
+	var far := s - _hop_s
+	if coop.guest or state != State.DRIVE and state != State.PAUSE:
+		return
+	Sfx.play("bump", 0.0, 0.85)
+	jobs.bump(8.0 if far > 22.0 else 3.0)
+	if far > 8.0:
+		tally("jump")
+		if far > 20.0:
+			money += 1
+			Sfx.play("coin")
+		shout("Sprung: %d Meter!" % int(far), "Weiter als 20 Meter, das gibt $1" if far > 20.0 else "")
 
 
 ## Mit hohem Tempo haarscharf an einem Auto vorbei: jedes dritte Mal in Folge gibt es Geld.

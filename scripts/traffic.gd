@@ -139,6 +139,11 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 					goal = minf(goal, 2.1)
 					c["goal"] = minf(c["goal"], 2.1)
 					want = minf(want, 12.0)
+			for w in track.ramps:
+				var to: float = w["i"] * Track.STEP - c["s"]
+				if c["dir"] == 1 and to < 70.0 and to > -9.0:
+					goal = minf(goal, 2.1)
+					c["goal"] = minf(c["goal"], 2.1)
 			for w in track.deer:
 				var to: float = (w["i"] * Track.STEP - c["s"]) * c["dir"]
 				if w["t"] > 0.0 and w["t"] < 3.6 and to > 4.0 and to < 45.0:

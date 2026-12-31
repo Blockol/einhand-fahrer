@@ -87,8 +87,12 @@ var falls: Array[Dictionary] = []
 var deer: Array[Dictionary] = []
 var works: Array[Dictionary] = []
 var cams: Array[Dictionary] = []
-var _next_extra := 150
+## Sprungrampen {i, lat}
+var ramps: Array[Dictionary] = []
+var _next_extra := 105
 var _last_extra := ""
+var _want_extra := ""
+var _want_until := 0
 var _next_flock := 260
 var _next_fall := 420
 var _plain_bays := 0
@@ -135,7 +139,9 @@ func setup(seed_value: int) -> void:
 	_noise.seed = seed_value
 	_noise.frequency = 0.012
 	_noise.fractal_octaves = 3
-	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": Biome.DESERT, "bleft": 230, "wind": 0, "turn": 1.0, "wait": -1, "lake": 0, "shore": 0.0, "lside": 1.0, "level": 0.0, "pos": Vector3.ZERO, "head": 0.0}
+	# Jede Fahrt beginnt woanders. Alles hängt am Startwert, damit es bei allen gleich ist.
+	var first: int = [Biome.DESERT, Biome.DESERT, Biome.CANYON, Biome.SNOW, Biome.FOREST, Biome.FOREST][_rng.randi() % 6]
+	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": first, "bleft": 230, "wind": 0, "turn": 1.0, "wait": -1, "lake": 0, "shore": 0.0, "lside": 1.0, "level": 0.0, "pos": Vector3.ZERO, "head": 0.0}
 	while main.pos.size() < 230:
 		_grow()
 
@@ -240,16 +246,22 @@ func _grow() -> void:
 
 ## Steinschlag, Wildwechsel, Baustelle oder Blitzer, je nach Gebiet und nie zweimal dasselbe hintereinander.
 func _add_extra(i: int) -> void:
-	var list: Array = [["works", "cam"], ["rock", "rock", "works", "cam"], ["deer", "deer", "cam", "works"], ["deer", "deer", "works", "cam"]][main.biome[i]]
-	var kind: String = list[_rng.randi() % list.size()]
-	if kind == _last_extra:
-		kind = list[_rng.randi() % list.size()]
-	var room: int = {"works": 26, "cam": 6, "rock": 12, "deer": 12}[kind]
-	if main.lake[i] != 0.0 or i + room >= mini(_next_fork, _next_station) or (kind == "works" and (absf(main.curve[i]) > 0.007 or i < _lot_until + 24 or i < _bay_from + BAY + 22)):
-		_next_extra = i + 5
+	# Einmal gewählt, wird auf eine passende Stelle gewartet. Sonst kämen die langen Dinge fast nie vor.
+	if _want_extra == "" or i > _want_until:
+		var list: Array = [["works", "works", "cam", "ramp", "ramp"], ["rock", "rock", "works", "cam", "ramp"], ["deer", "deer", "cam", "works", "ramp"], ["deer", "deer", "works", "cam", "ramp"]][main.biome[i]]
+		list = list.filter(func(k: String) -> bool: return k != _last_extra)
+		_want_extra = list[_rng.randi() % list.size()]
+		_want_until = i + 90
+	var kind := _want_extra
+	var room: int = {"works": 26, "ramp": 22, "cam": 6, "rock": 12, "deer": 12}[kind]
+	var bend: float = {"works": 0.011, "ramp": 0.008}.get(kind, 1.0)
+	var home: bool = main.biome[i] == Biome.CANYON if kind == "rock" else (main.biome[i] in [Biome.SNOW, Biome.FOREST] if kind == "deer" else true)
+	if main.lake[i] != 0.0 or i + room >= mini(_next_fork, _next_station) or absf(main.curve[i]) > bend or not home or (kind in ["works", "ramp"] and (i < _lot_until + 24 or i < _bay_from + BAY + 22)):
+		_next_extra = i + 2
 		return
+	_want_extra = ""
 	_last_extra = kind
-	_next_extra = i + _rng.randi_range(120, 230)
+	_next_extra = i + _rng.randi_range(60, 130)
 	for key: String in ["_next_hazard", "_next_flock", "_next_fall", "_next_bay", "_next_tunnel"]:
 		set(key, maxi(get(key), i + room + 6))
 	match kind:
@@ -257,6 +269,9 @@ func _add_extra(i: int) -> void:
 			works.append({"i": i, "len": 14, "built": false})
 			# Die Baustelle selbst bleibt trocken und ohne Hindernisse davor.
 			hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 12) * STEP)
+		"ramp":
+			ramps.append({"i": i, "lat": 5.6})
+			hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 14) * STEP)
 		"cam":
 			cams.append({"i": i, "used": false})
 		"rock":
@@ -696,6 +711,7 @@ func update(s: float, all := false) -> void:
 	falls = falls.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	deer = deer.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	works = works.filter(func(f: Dictionary) -> bool: return f["i"] > here - 50)
+	ramps = ramps.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	cams = cams.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] > s - 120.0)
 	# Weit voraus reicht jedes dritte Bild ein Schritt, sonst häuft sich die Arbeit nach einer Weggabelung.

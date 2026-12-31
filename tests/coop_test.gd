@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s"]
 
 class Line extends Object:
 	var test: Object
@@ -737,7 +737,8 @@ func _things() -> void:
 			for n in Goals.LIST.size():
 				if Goals.LIST[n][0] == aim:
 					g.goals.active()[["photo", "rocks", "cones"].find(aim)] = [n, 0, 0]
-	for what: Array in [["falls", "rock"], ["deer", ""], ["works", ""], ["cams", ""]]:
+	var high := [0.0, 0.0, 0.0]
+	for what: Array in [["falls", "rock"], ["deer", ""], ["works", ""], ["cams", ""], ["ramps", ""]]:
 		heal()
 		as_player(0, func(g: Node) -> void:
 			g.money = 5
@@ -750,8 +751,12 @@ func _things() -> void:
 			as_player(0, func(g: Node) -> void:
 				g.gear = "D"
 				g.head = g.track.heading(g.s)
-				g.vel = Track.dir(g.head) * (26.0 if what[0] == "cams" else 15.0))
+				g.vel = Track.dir(g.head) * (26.0 if what[0] in ["cams", "ramps"] else 15.0))
 			run(0.1)
+			for i in 3:
+				high[i] = maxf(high[i], games[i]._hop)
+		if what[0] == "ramps":
+			check(high.min() > 0.9, "Sprung fehlt bei jemandem %s" % [high])
 		if what[0] == "deer":
 			for g in games:
 				check(g.track.deer.any(func(x: Dictionary) -> bool: return x["t"] > 0.5), "Wild läuft nicht bei allen")

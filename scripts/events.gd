@@ -15,6 +15,7 @@ var _herd: Array[Deer] = []
 ## Gerade aufgebaute Baustellen und Blitzer: Wegpunkt -> Knoten
 var _sites := {}
 var _boxes := {}
+var _ramps := {}
 var _next_bolt := 6.0
 var _thunder: Array = []
 const LIMIT := 80
@@ -50,7 +51,7 @@ func _ready() -> void:
 func reset() -> void:
 	_shown = -1
 	_thunder.clear()
-	for list: Dictionary in [_sites, _boxes]:
+	for list: Dictionary in [_sites, _boxes, _ramps]:
 		for n: Node3D in list.values():
 			n.queue_free()
 		list.clear()
@@ -62,7 +63,7 @@ func show_all(stage: Node3D) -> void:
 	beast.position = Vector3(1.6, 0, -4)
 	stage.add_child(beast)
 	var x := -3.0
-	for id: String in ["boulder_0", "works_cone", "works_board", "works_sign", "works_pile", "cam_box"]:
+	for id: String in ["boulder_0", "works_cone", "works_board", "works_sign", "works_pile", "cam_box", "ramp"]:
 		var m := MeshInstance3D.new()
 		m.mesh = _model(id)
 		m.position = Vector3(x, 0, -5)
@@ -76,6 +77,7 @@ func update(delta: float) -> void:
 	_wild(delta)
 	_works(delta)
 	_cams()
+	_show_ramps()
 	_storm(delta)
 
 
@@ -281,7 +283,7 @@ func _wild(delta: float) -> void:
 # --- Baustelle ---
 
 static func _model(id: String) -> ArrayMesh:
-	return Kit.baked(id, {"works_cone": _cone, "works_board": _board, "works_sign": _sign, "works_pile": _pile, "cam_box": _box}.get(id, _boulder.bind(0)))
+	return Kit.baked(id, {"works_cone": _cone, "works_board": _board, "works_sign": _sign, "works_pile": _pile, "cam_box": _box, "ramp": _ramp}.get(id, _boulder.bind(0)))
 
 
 static func _boulder(n: int) -> ArrayMesh:
@@ -526,6 +528,69 @@ func _limit(holder: Node3D, s: float) -> void:
 	l.modulate = Color(0.08, 0.08, 0.08)
 	l.position = Vector3(0, 2.35, 0.034)
 	n.add_child(l)
+
+
+# --- Sprungrampe ---
+
+## Zusammengenagelte Bohlenrampe auf Ölfässern, mit aufgemalten Pfeilen.
+static func _ramp() -> ArrayMesh:
+	var k := Kit.new()
+	var wood := Color(0.50, 0.37, 0.23)
+	var long := 7.0
+	var high := 1.15
+	var at := func(f: float) -> Vector3: return Vector3(0, f * f * high * 0.4 + f * high * 0.6, -f * long)
+	for n in 22:
+		var f0: float = n / 22.0
+		var f1: float = (n + 0.93) / 22.0
+		var a: Vector3 = at.call(f0)
+		var b: Vector3 = at.call(f1)
+		k.use(Kit.WOOD, 0.8, 0.006).box((a + b) * 0.5 - Vector3(0, 0.03, 0), Vector3(3.3 + 0.10 * sin(n * 2.7), 0.06, a.distance_to(b)), wood.darkened(0.10 * fposmod(n * 0.37, 1.0)), Vector3(atan2(b.y - a.y, a.z - b.z), 0.012 * sin(n * 1.9), 0))
+	for x: float in [-1.45, 0.0, 1.45]:
+		for n in 6:
+			var a: Vector3 = at.call(n / 6.0) + Vector3(x, -0.13, 0)
+			var b: Vector3 = at.call((n + 1) / 6.0) + Vector3(x, -0.13, 0)
+			k.box((a + b) * 0.5, Vector3(0.12, 0.14, a.distance_to(b) + 0.02), wood.darkened(0.35), Vector3(atan2(b.y - a.y, a.z - b.z), 0, 0))
+	k.use(Kit.PAINT, 0.9, 0.01)
+	for x: float in [-1.1, 0.0, 1.1]:
+		var col := [Color(0.42, 0.16, 0.09), Color(0.24, 0.33, 0.33), Color(0.50, 0.38, 0.13)][int(x) + 1] as Color
+		k.cyl(Vector3(x, 0.44, -6.45), 0.29, 0.29, 0.88, 20, col)
+		for y: float in [0.24, 0.60]:
+			k.cyl(Vector3(x, y, -6.45), 0.302, 0.302, 0.035, 20, col.darkened(0.2))
+	for x: float in [-1.45, 1.45]:
+		k.use(Kit.WOOD, 0.8, 0.008).rod(Vector3(x, 0.02, -5.6), Vector3(x, 0.98, -6.7), 0.05, wood.darkened(0.3), 6)
+		k.rod(Vector3(x, 0.02, -3.6), Vector3(x, 0.52, -4.1), 0.045, wood.darkened(0.3), 6)
+	# Drei Winkel zeigen nach oben
+	k.use(Kit.PLASTER, 0.0, 0.0)
+	for n in 3:
+		var f := 0.24 + n * 0.22
+		var p: Vector3 = at.call(f)
+		var q: Vector3 = at.call(f + 0.09)
+		var tilt := atan2(q.y - p.y, p.z - q.z)
+		for s: float in [-1.0, 1.0]:
+			k.box(p + Vector3(s * 0.38, 0.018, 0.0), Vector3(0.95, 0.012, 0.17), Color(0.80, 0.30, 0.10), (Basis(Vector3.RIGHT, tilt) * Basis(Vector3.UP, -s * 0.62)).get_euler())
+	return k.mesh()
+
+
+func _show_ramps() -> void:
+	var t: Track = game.track
+	var alive := {}
+	for r in t.ramps:
+		var at: float = r["i"] * Track.STEP
+		if at - game.s > 240.0 or game.s - at > 40.0:
+			continue
+		alive[r["i"]] = true
+		if not _ramps.has(r["i"]):
+			var holder := Node3D.new()
+			add_child(holder)
+			holder.set_meta("home", t.at(at, 0.0))
+			var m := _put(holder, "ramp", at, r["lat"])
+			m.rotation.x = atan(t.slope(at))
+			_ramps[r["i"]] = holder
+		_follow(_ramps[r["i"]], at)
+	for i: int in _ramps.keys():
+		if not alive.has(i):
+			_ramps[i].queue_free()
+			_ramps.erase(i)
 
 
 # --- Gewitter ---

@@ -44,7 +44,7 @@ func _initialize() -> void:
 	_save("deer_shin", Deer._shin())
 	for n in 3:
 		_save("boulder_%d" % n, RoadEvents._boulder(n))
-	for id: String in ["works_cone", "works_board", "works_sign", "works_pile", "cam_box"]:
+	for id: String in ["works_cone", "works_board", "works_sign", "works_pile", "cam_box", "ramp"]:
 		_save(id, RoadEvents._model(id))
 	for id: String in Cockpit.PIECES:
 		if id.ends_with("shell"):

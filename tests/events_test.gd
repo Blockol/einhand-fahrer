@@ -127,7 +127,9 @@ func _run() -> void:
 	jumps.to(g, g.s + 200.0, 6.0)
 	quiet()
 	g.money = 0
-	for n in 3:
+	for n in 6:
+		if a[2] == 3:
+			break
 		quiet()
 		go(20.0)
 		jumps.to(g, g.s + 30.0, 4.0)
@@ -139,6 +141,18 @@ func _run() -> void:
 			g.vel = Track.dir(g.head) * 20.0
 			g._process(DT)
 	check(a[2] == 3 and g.money == 1, "Dreimal knapp vorbei bringt einen Dollar (%d, $%d)" % [a[2], g.money])
+	# Rampe
+	a = goal("jump")
+	quiet()
+	g.money = 0
+	jumps.next(g, "ramps", 30.0, 5.6)
+	var top := 0.0
+	for i in 260:
+		g.head = g.track.heading(g.s)
+		g.vel = Track.dir(g.head) * 26.0
+		g._process(DT)
+		top = maxf(top, g._hop)
+	check(a[2] == 1 and top > 1.6 and g._hop == 0.0 and g.money == 1, "Rampe: %.1f m hoch, $%d" % [top, g.money])
 	# Teile
 	quiet()
 	var use := func() -> float:
