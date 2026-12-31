@@ -39,7 +39,7 @@ static func wheel_mesh(id: String) -> ArrayMesh:
 
 
 static func _wheel(id: String) -> ArrayMesh:
-	var k := Kit.new()
+	var k := Kit.new().use(Kit.RUBBER, 0.0, 0.012)
 	var rot := Vector3(0, 0, PI / 2)
 	var r := 0.33
 	match id:
@@ -70,6 +70,7 @@ static func _wheel(id: String) -> ArrayMesh:
 
 static func _rim(k: Kit, r: float, spokes: int, col: Color, width: float) -> void:
 	var rot := Vector3(0, 0, PI / 2)
+	k.use(Kit.CHROME, 0.18, 0.01)
 	k.cyl(Vector3.ZERO, r, r, width, 16, col.darkened(0.55), rot)
 	for i in spokes:
 		var a := TAU * i / spokes
@@ -83,12 +84,12 @@ static var _cache := {}
 ## Jedes Modell wird nur einmal gebaut.
 static func model(id: String) -> ArrayMesh:
 	if not _cache.has(id):
-		_cache[id] = _model(id)
+		_cache[id] = Kit.baked("part_" + id, _model.bind(id))
 	return _cache[id]
 
 
 static func _model(id: String) -> ArrayMesh:
-	var k := Kit.new()
+	var k := Kit.new().use(Kit.METAL, 0.3, 0.012)
 	var steel := Color(0.36, 0.38, 0.44)
 	var bright := Color(0.75, 0.78, 0.84)
 	match id:
@@ -117,7 +118,8 @@ static func _model(id: String) -> ArrayMesh:
 				k.rod(Vector3(x + 0.18, 0, 0.1), Vector3(x - 0.1, 0.3, -0.05), 0.014, steel)
 				k.box(Vector3(x - 0.1, 0.3, -0.05), Vector3(0.3, 0.03, 0.03), Cars.DARK, Vector3(0, 0, 0.8))
 		"plow":
-			var yellow := Color(0.98, 0.76, 0.1)
+			var yellow := Color(0.72, 0.50, 0.08)
+			k.use(Kit.PAINT, 0.45, 0.015)
 			for s: float in [-1.0, 1.0]:
 				k.box(Vector3(s * 0.45, 0.3, 0.1), Vector3(0.95, 0.5, 0.06), yellow, Vector3(0.2, -s * 0.25, 0))
 				k.box(Vector3(s * 0.45, 0.57, 0.15), Vector3(0.95, 0.06, 0.08), Cars.DARK, Vector3(0.2, -s * 0.25, 0))

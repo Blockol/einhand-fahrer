@@ -10,6 +10,8 @@ const CAR_HALF := Vector2(0.84, 1.95)
 const REVIVE := 5
 const CAN_FUEL := 30.0
 const PUMP_RATE := 11.0
+const HURT_MAX := 9
+const HURT_LOOSE := 4
 const SLOT := Vector3(-0.41, 0.88, -0.2)
 const CAN_STAND := Vector3(-0.42, 1.12, -0.98)
 const SAVE_PATH := "user://einhand.cfg"
@@ -74,7 +76,8 @@ var _nitro_on := false
 var _fall := 0.0
 var _empty := 0.0
 var _awarded := 0
-var _hits := {}
+## Fehlende Schläge je Rad. Ab 5 ist es kaputt (rot), darunter locker (gelb), 0 ist heil.
+var hurt: Array[int] = [0, 0, 0, 0]
 var _head_lamp := SpotLight3D.new()
 var _cabin_lamp := OmniLight3D.new()
 var _bill := Node3D.new()
@@ -129,7 +132,13 @@ func _ready() -> void:
 	body.add_child(hand)
 	_head_lamp.position = Vector3(0, 0.9, -2.3)
 	_head_lamp.rotation.x = -0.07
-	_head_lamp.spot_angle = 38
+	_head_lamp.spot_angle = 40
+	_head_lamp.spot_attenuation = 0.7
+	_head_lamp.light_color = Color(1.0, 0.80, 0.52)
+	# Gras, Pfosten und Bäume werfen lange Schatten im Scheinwerferlicht.
+	_head_lamp.shadow_enabled = true
+	_head_lamp.shadow_bias = 0.06
+	_head_lamp.distance_fade_enabled = false
 	body.add_child(_head_lamp)
 	_cabin_lamp.position = Vector3(0, 1.42, -0.2)
 	_cabin_lamp.omni_range = 2.2
@@ -246,12 +255,15 @@ func _make_tools() -> void:
 		_stack_bills.append(m)
 	cam.add_child(_stack)
 	var n := Kit.new()
-	n.box(Vector3(0, 0.02, 0), Vector3(0.05, 0.11, 0.06), Color(0.8, 0.13, 0.12))
-	n.box(Vector3(0, -0.08, 0.01), Vector3(0.035, 0.12, 0.04), Color(0.65, 0.1, 0.1))
-	n.rod(Vector3(0, 0.05, -0.02), Vector3(0, 0.08, -0.15), 0.013, Color(0.85, 0.7, 0.25))
+	n.use(Kit.LEATHER, 0.0, 0.012)
+	n.box(Vector3(0, 0.02, 0), Vector3(0.045, 0.11, 0.06), Color(0.55, 0.07, 0.05))
+	n.box(Vector3(0, -0.08, 0.01), Vector3(0.034, 0.12, 0.04), Color(0.10, 0.10, 0.10))
+	n.use(Kit.CHROME, 0.15, 0.004)
+	n.tube(PackedVector3Array([Vector3(0, 0.045, -0.01), Vector3(0, 0.075, -0.06), Vector3(0, 0.08, -0.11), Vector3(0, 0.062, -0.155)]), PackedFloat32Array([0.016, 0.014, 0.012, 0.011]), Color(0.7, 0.7, 0.68), 14)
+	n.tube(PackedVector3Array([Vector3(0, -0.01, -0.03), Vector3(0, -0.06, -0.055), Vector3(0, -0.12, -0.03), Vector3(0, -0.14, 0.0)]), PackedFloat32Array([0.005, 0.005, 0.005, 0.005]), Color(0.6, 0.6, 0.58), 8)
 	n.node(_nozzle)
 	add_child(_nozzle)
-	var h := Kit.new()
+	var h := Kit.new().use(Kit.RUBBER)
 	h.cyl(Vector3(0, 0.5, 0), 0.018, 0.018, 1.0, 6, Color(0.05, 0.05, 0.06))
 	_hose.mesh = h.mesh()
 	add_child(_hose)
@@ -316,6 +328,7 @@ func _new_run(fixed_seed := -1) -> void:
 	money = 0
 	dist = 0.0
 	damage = [0, 0, 0, 0]
+	hurt = [0, 0, 0, 0]
 	cracks = 0
 	credit = 0.0
 	station = {}
@@ -332,7 +345,7 @@ func _new_run(fixed_seed := -1) -> void:
 	cockpit.clean_glass()
 	cockpit.glass.set_shader_parameter("crack", 0.0)
 	outside.apply(setup)
-	outside.show_damage(damage)
+	outside.show_damage(damage, hurt)
 	track.update(s, true)
 	ui.fade(0.0)
 
@@ -434,6 +447,7 @@ func _revive() -> void:
 	vel = Vector3.ZERO
 	steer = 0.0
 	damage = [0, 0, 0, 0]
+	hurt = [0, 0, 0, 0]
 	cracks = 0
 	_fall = 0.0
 	_empty = 0.0
@@ -441,7 +455,7 @@ func _revive() -> void:
 	handbrake_on = true
 	cockpit.clean_glass()
 	cockpit.glass.set_shader_parameter("crack", 0.0)
-	outside.show_damage(damage)
+	outside.show_damage(damage, hurt)
 	ui.close()
 	ui.fade(0.0)
 	state = State.DRIVE
@@ -690,7 +704,6 @@ func _try_exit(side: float) -> void:
 		return
 	out_side = side
 	Sfx.play("door_open")
-	_hits.clear()
 	if _in_garage():
 		state = State.GARAGE
 		garage_view = 1
@@ -787,11 +800,12 @@ func _drive(delta: float) -> void:
 	var vr := vel.dot(r)
 	_find_surface()
 	var grip: float = Parts.GRIP[surface][setup["wheels"]]
-	var broken := 0
+	var broken := 0.0
 	var pull := 0.0
 	for i in 4:
-		broken += 1 if damage[i] == 2 else 0
-		pull += [0.0, 0.012, 0.05][damage[i]] * (-1.0 if i % 2 == 0 else 1.0)
+		var bad := clampf(hurt[i] / float(HURT_MAX), 0.0, 1.0)
+		broken += bad
+		pull += 0.05 * pow(bad, 1.7) * (-1.0 if i % 2 == 0 else 1.0)
 	var top := TOP_SPEED * _part("engine", "top") * _part("wheels", "top") * (1.0 - broken * 0.18)
 	var power := 5.4 * _part("engine", "acc") * _part("wheels", "acc")
 	var accel := 0.0
@@ -994,7 +1008,8 @@ func _hurt_wheel(level: int) -> void:
 	# Vorderräder trifft es zuerst.
 	var i: int = ok[0] if randf() < 0.6 else ok[randi() % ok.size()]
 	damage[i] = level
-	outside.show_damage(damage)
+	hurt[i] = HURT_MAX if level == 2 else HURT_LOOSE
+	outside.show_damage(damage, hurt)
 
 
 # --- Was die Hand gerade tut ---
@@ -1043,7 +1058,7 @@ func _use_hand(delta: float) -> void:
 					act("ignite")
 					grabbed = ""
 		"handbrake":
-			_hb_pull = clampf(_hb_from.y + (_hb_from.x - mouse.y) / 85.0, 0.0, 1.0)
+			_hb_pull = clampf(_hb_from.y + (mouse.y - _hb_from.x) / 75.0, 0.0, 1.0)
 			var want := _hb_want
 			if _hb_pull > 0.7:
 				want = true
@@ -1257,20 +1272,29 @@ func _pose_pour(n: Node3D, tilt: float, feed: float, delta: float) -> void:
 func _item_node(kind: String) -> Node3D:
 	var node := Node3D.new()
 	var k := Kit.new()
+	k.use(Kit.PAINT, 0.0, 0.004)
 	match kind:
 		"money":
 			bill_mesh(k, 1.25)
 		"can":
-			k.box(Vector3.ZERO, Vector3(0.17, 0.2, 0.09), Color(0.82, 0.12, 0.1))
-			k.box(Vector3(0, 0.0, 0.0), Vector3(0.12, 0.14, 0.1), Color(0.68, 0.08, 0.08))
-			k.box(Vector3(-0.02, 0.125, 0), Vector3(0.09, 0.02, 0.03), Color(0.7, 0.1, 0.1))
-			k.cyl(Vector3(0.06, 0.12, 0), 0.018, 0.018, 0.05, 6, Color(0.1, 0.1, 0.12))
+			var red := Color(0.62, 0.10, 0.07)
+			k.use(Kit.PAINT, 0.42, 0.018)
+			k.box(Vector3.ZERO, Vector3(0.17, 0.2, 0.085), red)
+			k.use(Kit.PAINT, 0.3, 0.006)
+			for t: float in [-0.62, 0.62]:
+				k.box(Vector3(0, -0.005, 0), Vector3(0.018, 0.2, 0.094), red.darkened(0.2), Vector3(0, 0, t))
+			k.use(Kit.PAINT, 0.5, 0.006)
+			for z: float in [-0.024, 0.0, 0.024]:
+				k.tube(PackedVector3Array([Vector3(-0.07, 0.095, z), Vector3(-0.06, 0.128, z), Vector3(0.0, 0.132, z), Vector3(0.025, 0.098, z)]), PackedFloat32Array([0.006, 0.006, 0.006, 0.006]), red.darkened(0.15), 8)
+			k.use(Kit.METAL, 0.2, 0.003)
+			k.cyl(Vector3(0.06, 0.115, 0), 0.02, 0.018, 0.04, 14, Color(0.25, 0.24, 0.22))
+			k.cyl(Vector3(0.06, 0.142, 0), 0.013, 0.013, 0.03, 12, Color(0.12, 0.12, 0.12))
 		"weed":
 			var rng := RandomNumberGenerator.new()
 			for i in 42:
 				var a := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
 				var b := (a + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.55).normalized()
-				k.rod(a * 0.17, b * 0.17, 0.006, Color(0.66, 0.58, 0.4), 4)
+				k.use(Kit.WOOD).rod(a * 0.17, b * 0.17, 0.004, Color(0.50, 0.40, 0.24), 5)
 	k.node(node)
 	cockpit.add_child(node)
 	return node
@@ -1393,10 +1417,10 @@ func _present(delta: float) -> void:
 		weather.shelter(roofs)
 	var dark := 1.0 - weather.daylight
 	var strong: bool = setup["lamps"] != ""
-	_head_lamp.light_energy = clampf(dark * 1.4 - 0.1, 0.0, 1.0) * (5.0 if strong else 2.6)
-	_head_lamp.spot_range = 95.0 if strong else 50.0
+	_head_lamp.light_energy = clampf(dark * 1.4 - 0.1, 0.0, 1.0) * (30.0 if strong else 18.0)
+	_head_lamp.spot_range = 110.0 if strong else 72.0
 	_head_lamp.visible = _head_lamp.light_energy > 0.0
-	_cabin_lamp.light_energy = lerpf(0.75, 0.8, dark)
+	_cabin_lamp.light_energy = lerpf(1.1, 1.25, dark)
 	_cabin_lamp.light_color = Color(0.82, 0.88, 1.0).lerp(Color(1, 0.86, 0.66), dark)
 	_exit_flash = maxf(_exit_flash - delta, 0.0)
 	_shake = maxf(_shake - delta * 1.6, 0.0)
@@ -1415,7 +1439,7 @@ func _present(delta: float) -> void:
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
 		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, weather.daylight)})
-	ui.hud(state in [State.DRIVE, State.OUT, State.GARAGE, State.PAUSE], dist, money, handbrake_on)
+	ui.hud(state in [State.DRIVE, State.OUT, State.GARAGE, State.PAUSE], dist, money, handbrake_on, state == State.GARAGE)
 	if state == State.DEAD:
 		_dead_t += delta
 		ui.fade(clampf(_dead_t * 1.2, 0.0, 0.8))
@@ -1555,7 +1579,7 @@ func _hand_and_cursor(inside: bool) -> void:
 			"handbrake":
 				target = cockpit.handbrake.transform * Vector3(0, 0.055, -0.15)
 				hand.target_curl = 0.8
-				hint = "Ganz hochziehen" if _hb_pull < 0.7 and handbrake_on else ("Nach unten drücken zum Lösen" if handbrake_on else "Nach oben ziehen zum Anziehen")
+				hint = "Weiter zurückziehen" if _hb_pull < 0.7 and handbrake_on else ("Nach vorne schieben zum Lösen" if handbrake_on else "Nach hinten ziehen zum Anziehen")
 			"glass":
 				var uv := cockpit.glass_uv(r[0], r[1])
 				if uv.x >= 0.0:
@@ -1622,9 +1646,8 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 			out["wheel"] = i
 			out["pos"] = hit
 			if damage[i] > 0:
-				var left: int = _needed(i) - int(_hits.get(i, 0))
 				out["hint"] = "Rad kaputt, draufschlagen" if damage[i] == 2 else "Rad locker, draufschlagen"
-				out["count"] = str(left)
+				out["count"] = str(hurt[i])
 			else:
 				out["hint"] = "Rad in Ordnung"
 			return out
@@ -1638,10 +1661,6 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 		if side != null:
 			out["pos"] = side
 	return out
-
-
-func _needed(i: int) -> int:
-	return 9 if damage[i] == 2 else 4
 
 
 func _press_outside() -> void:
@@ -1661,14 +1680,14 @@ func _hit_wheel(i: int) -> void:
 	if damage[i] == 0:
 		return
 	Sfx.play("thud", 2.0, randf_range(0.85, 1.2))
-	_hits[i] = int(_hits.get(i, 0)) + 1
-	if _hits[i] >= _needed(i):
-		_hits.erase(i)
-		damage[i] = 0
-		outside.show_damage(damage)
-		Sfx.play("coin")
-		if damage.max() == 0:
-			shout("Alle Räder repariert", "Steig wieder ein und fahr weiter")
+	hurt[i] = maxi(hurt[i] - 1, 0)
+	damage[i] = 2 if hurt[i] > HURT_LOOSE else (1 if hurt[i] > 0 else 0)
+	outside.show_damage(damage, hurt)
+	if hurt[i] > 0:
+		return
+	Sfx.play("coin")
+	if damage.max() == 0:
+		shout("Alle Räder repariert", "Steig wieder ein und fahr weiter")
 
 
 func shout(title: String, text := "") -> void:
@@ -1783,12 +1802,14 @@ func _read_snapshot(t: Dictionary) -> void:
 		weather.set_weather(t["w"])
 		ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1])
 	cockpit.totals = Vector3(t["tot"][0], t["tot"][1], t["tot"][2])
-	var dmg: Array[int] = []
-	for d: float in t["dmg"]:
-		dmg.append(int(d))
-	if dmg != damage:
-		damage = dmg
-		outside.show_damage(damage)
+	var left: Array[int] = []
+	for d: float in t["hurt"]:
+		left.append(int(d))
+	if left != hurt:
+		hurt = left
+		for i in 4:
+			damage[i] = 2 if hurt[i] > HURT_LOOSE else (1 if hurt[i] > 0 else 0)
+		outside.show_damage(damage, hurt)
 	if int(t["crack"]) != cracks:
 		cracks = int(t["crack"])
 		cockpit.glass.set_shader_parameter("crack", float(cracks))

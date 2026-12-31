@@ -21,3 +21,18 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=1
 lights_and_shadows/directional_shadow/size=2048
+
+[shader_globals]
+
+sky_top={
+"type": "color",
+"value": Color(0.4, 0.55, 0.6, 1)
+}
+sky_horizon={
+"type": "color",
+"value": Color(0.84, 0.7, 0.53, 1)
+}
+wet={
+"type": "float",
+"value": 0.0
+}

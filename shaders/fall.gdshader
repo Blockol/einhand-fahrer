@@ -4,6 +4,7 @@ render_mode unshaded, shadows_disabled;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform mat4 roofs[5];
 uniform int roof_count = 0;
+global uniform vec4 sky_horizon : source_color;
 varying float hide;
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -15,6 +16,7 @@ void vertex() {
 }
 void fragment() {
 	if (hide > 0.01) { discard; }
-	ALBEDO = tint.rgb;
-	ALPHA = tint.a;
+	// Nachts dunkler, und direkt vor der Kamera fast durchsichtig.
+	ALBEDO = tint.rgb * mix(0.22, 1.0, clamp(dot(sky_horizon.rgb, vec3(1.2)), 0.0, 1.0));
+	ALPHA = tint.a * mix(0.12, 1.0, smoothstep(1.0, 7.0, -VERTEX.z));
 }

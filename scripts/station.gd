@@ -13,10 +13,26 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 	n.position = local
 	n.rotation.y = head
 	root.add_child(n)
+	var look := MeshInstance3D.new()
+	look.mesh = _mesh()
+	n.add_child(look)
+	_details(n, track, i, head)
+
+
+static var _cached: ArrayMesh
+
+
+static func _mesh() -> ArrayMesh:
+	if _cached == null:
+		_cached = Kit.baked("station", _build_mesh)
+	return _cached
+
+
+static func _build_mesh() -> ArrayMesh:
 	var k := Kit.new()
 	var g := Kit.new()
-	var wall := Color(0.86, 0.83, 0.77)
-	var orange := Color(0.85, 0.3, 0.1)
+	var wall := Color(0.68, 0.65, 0.58)
+	var orange := Color(0.70, 0.46, 0.27)
 	var concrete := Color(0.62, 0.62, 0.6)
 
 	var dark := Cars.DARK
@@ -25,7 +41,8 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 	rng.seed = 11
 
 	# --- Zapfsäule: roter Schrank mit Bildschirm, Geldschlitz, Hahnhalter und Leuchtaufsatz
-	var red := Color(0.55, 0.07, 0.06)
+	var red := Color(0.46, 0.06, 0.05)
+	k.use(Kit.PAINT, 0.36, 0.03)
 	var p := PUMP
 	k.box(p + Vector3(0, 0.08, 0), Vector3(1.3, 0.16, 2.9), concrete)
 	k.box(p + Vector3(0, 0.17, 0), Vector3(1.32, 0.03, 2.92), Color(0.75, 0.6, 0.12))
@@ -59,6 +76,7 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 		k.cyl(p + Vector3(-0.35, 0.75, z), 0.095, 0.095, 0.14, 8, dark)
 
 	# --- Dach auf Stützen mit Lichtband
+	k.use(Kit.PAINT, 0.42, 0.03)
 	for z: float in [-4.5, 4.5]:
 		k.box(p + Vector3(0.6, 2.2, z), Vector3(0.34, 4.4, 0.34), steel)
 		k.box(p + Vector3(0.6, 0.5, z), Vector3(0.5, 1.0, 0.5), Color(0.55, 0.12, 0.08))
@@ -72,6 +90,7 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 			k.box(p + Vector3(x, 4.34, z), Vector3(0.6, 0.08, 1.7), dark)
 			g.box(p + Vector3(x, 4.29, z), Vector3(0.42, 0.03, 1.5), Color(1.0, 0.95, 0.8))
 
+	k.use(Kit.PLASTER, 0.0, 0.03)
 	# --- Kiosk mit erleuchtetem Fenster und Regalen dahinter
 	var shop := Vector3(30, 0, 14)
 	k.box(shop + Vector3(0.6, 1.7, 0), Vector3(5.8, 3.4, 13), wall)
@@ -95,37 +114,31 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 	g.box(shop + Vector3(-3.54, 3.92, 0), Vector3(0.03, 0.05, 7.2), Color(1, 0.2, 0.12))
 	k.box(shop + Vector3(1.5, 4.0, -4), Vector3(1.6, 0.8, 1.6), steel)
 	k.cyl(shop + Vector3(1.5, 4.45, -4), 0.55, 0.55, 0.12, 10, dark)
-	_text(n, "TANKSTELLE", shop + Vector3(-3.56, 4.6, 0), -PI / 2, 0.0075, Color(1, 0.35, 0.25))
-	_text(n, "OFFEN", shop + Vector3(-3.66, 2.45, 1.1), -PI / 2, 0.003, Color(0.4, 1.0, 0.75))
+	k.use(Kit.PAINT, 0.4, 0.04)
 	# Eisbox, Mülltonne, Reifenstapel und Fässer
 	k.box(shop + Vector3(-4.0, 0.65, 4.6), Vector3(0.9, 1.3, 2.0), Color(0.72, 0.76, 0.78))
 	k.box(shop + Vector3(-4.46, 0.75, 4.6), Vector3(0.03, 0.8, 1.7), Color(0.16, 0.36, 0.5))
 	k.cyl(shop + Vector3(-4.1, 0.5, 1.9), 0.32, 0.36, 1.0, 8, Color(0.2, 0.28, 0.22))
+	k.use(Kit.RUBBER)
 	for t in 4:
 		k.cyl(shop + Vector3(-4.1 + rng.randf() * 0.1, 0.13 + t * 0.24, -1.6), 0.38, 0.38, 0.22, 10, Cars.TIRE)
 
+	k.use(Kit.METAL, 0.45, 0.02)
 	# --- Preismast an der Straße, weithin sichtbar
 	var mast := Vector3(12.6, 0, 26)
 	for z: float in [-0.9, 0.9]:
-		k.box(mast + Vector3(0, 3.6, z), Vector3(0.18, 7.2, 0.18), steel)
-	k.box(mast + Vector3(0, 6.6, 0), Vector3(0.36, 3.0, 2.8), dark)
-	for f: float in [-1.0, 1.0]:
-		var holder := f * 0.2
-		g.box(mast + Vector3(0, 7.7, 0), Vector3(0.42, 0.7, 2.6), Color(0.95, 0.2, 0.12))
-		g.box(mast + Vector3(holder, 6.55, 0), Vector3(0.03, 1.3, 2.5), Color(0.92, 0.86, 0.68))
+		k.box(mast + Vector3(z, 3.0, 0), Vector3(0.18, 6.0, 0.18), steel)
 	# Schilder quer zur Straße, damit man sie beim Heranfahren liest
 	k.box(mast + Vector3(0, 6.6, 0), Vector3(2.8, 3.0, 0.36), dark)
 	g.box(mast + Vector3(0, 7.7, 0), Vector3(2.6, 0.7, 0.42), Color(0.95, 0.2, 0.12))
 	g.box(mast + Vector3(0, 6.45, 0), Vector3(2.5, 1.5, 0.4), Color(0.92, 0.86, 0.68))
-	_text(n, "TANKEN", mast + Vector3(0, 7.7, 0.23), 0.0, 0.0042, Color.WHITE)
-	_text(n, "$1 = 60%", mast + Vector3(0, 6.75, 0.23), 0.0, 0.004, Color(0.12, 0.1, 0.1))
-	_text(n, "WERKSTATT", mast + Vector3(0, 6.1, 0.23), 0.0, 0.0031, Color(0.62, 0.12, 0.08))
 
+	k.use(Kit.PLASTER, 0.0, 0.03)
 	# --- Werkstatt, offen zur Anfahrt hin
 	var w := GARAGE_HALF.x
 	var d := GARAGE_HALF.y
 	var o := GARAGE
-	var plaster := Color(0.74, 0.72, 0.67)
+	var plaster := Color(0.62, 0.60, 0.55)
 	for s: float in [-1.0, 1.0]:
 		k.box(o + Vector3(s * w, 2.9, 0), Vector3(0.3, 3.2, d * 2), plaster)
 		k.box(o + Vector3(s * w, 0.65, 0), Vector3(0.34, 1.3, d * 2), orange)
@@ -145,14 +158,16 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 		k.box(o + Vector3(s * 0.78, 0.06, -0.1), Vector3(0.46, 0.03, 4.4), Color(0.3, 0.31, 0.33))
 	for t in 9:
 		k.cyl(o + Vector3(rng.randf_range(-4, 4), 0.049, rng.randf_range(-4, 4)), rng.randf_range(0.15, 0.5), 0.1, 0.004, 9, Color(0.27, 0.26, 0.26))
+	k.use(Kit.METAL, 0.4, 0.02)
 	# Aufgerolltes Tor und Schild
 	k.cyl(o + Vector3(0, 4.35, d - 0.2), 0.3, 0.3, w * 2 - 0.6, 10, Color(0.5, 0.52, 0.54), Vector3(0, 0, PI / 2))
 	k.box(o + Vector3(0, 5.45, d), Vector3(7.4, 1.3, 0.25), dark)
 	for y: float in [4.86, 6.04]:
 		g.box(o + Vector3(0, y, d + 0.14), Vector3(7.2, 0.05, 0.03), Color(1.0, 0.62, 0.15))
-	_text(n, "WERKSTATT", o + Vector3(0, 5.45, d + 0.15), 0.0, 0.0085, Color(1, 0.72, 0.22))
+	k.use(Kit.PAINT, 0.38, 0.015)
 	# Werkbank mit Schubladen, Lochwand und Werkzeug an der Rückwand
-	k.box(o + Vector3(1.8, 0.92, -d + 0.62), Vector3(5.0, 0.1, 0.8), Color(0.42, 0.28, 0.17))
+	k.use(Kit.WOOD, 0.0, 0.015).box(o + Vector3(1.8, 0.92, -d + 0.62), Vector3(5.0, 0.1, 0.8), Color(0.42, 0.28, 0.17))
+	k.use(Kit.PAINT, 0.38, 0.015)
 	for x in 5:
 		k.box(o + Vector3(-0.2 + x * 1.0, 0.46, -d + 0.62), Vector3(0.94, 0.84, 0.7), Color(0.5, 0.1, 0.08) if x % 2 == 0 else dark)
 		for y in 3:
@@ -165,11 +180,14 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 		k.box(o + Vector3(x, 2.55 - l, -d + 0.25), Vector3(0.09, 0.16, 0.05), [Color(0.7, 0.12, 0.1), Color(0.8, 0.6, 0.1), dark][t % 3])
 	k.box(o + Vector3(0.4, 1.08, -d + 0.6), Vector3(0.5, 0.24, 0.3), Color(0.6, 0.1, 0.08))
 	k.box(o + Vector3(3.2, 1.06, -d + 0.6), Vector3(0.3, 0.18, 0.4), steel)
+	k.use(Kit.PAINT, 0.5, 0.015)
 	# Reifenregal, Fässer, Schlauchtrommel
 	for y: float in [0.35, 1.25, 2.15]:
 		k.box(o + Vector3(w - 0.62, y, -1.6), Vector3(0.7, 0.05, 3.4), steel)
 		for t in 6:
+			k.use(Kit.RUBBER)
 			k.cyl(o + Vector3(w - 0.62, y + 0.39, -3.0 + t * 0.56), 0.34, 0.34, 0.24, 10, Cars.TIRE, Vector3(PI / 2, 0, 0))
+			k.use(Kit.PAINT, 0.5, 0.015)
 			k.cyl(o + Vector3(w - 0.62, y + 0.39, -3.0 + t * 0.56), 0.2, 0.2, 0.26, 6, Color(0.6, 0.64, 0.68), Vector3(PI / 2, 0, 0))
 	for t in 3:
 		var at := o + Vector3(-w + 0.75, 0.48, -4.1 + t * 0.85)
@@ -182,9 +200,26 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 	for x: float in [-2.4, 2.4]:
 		k.box(o + Vector3(x, 4.22, 0), Vector3(0.5, 0.12, 5.4), dark)
 		g.box(o + Vector3(x, 4.15, 0), Vector3(0.3, 0.04, 5.2), Color(1.0, 0.95, 0.82))
+	var m := ArrayMesh.new()
+	k.add_to(m, Kit.paint())
+	g.add_to(m, Kit.glow())
+	return m
+
+
+static func _details(n: Node3D, track: Track, i: int, head: float) -> void:
+	var p := PUMP
+	var o := GARAGE
+	var d := GARAGE_HALF.y
+	var w := GARAGE_HALF.x
+	var shop := Vector3(30, 0, 14)
+	var mast := Vector3(12.6, 0, 26)
+	_text(n, "TANKSTELLE", shop + Vector3(-3.56, 4.6, 0), -PI / 2, 0.0075, Color(1, 0.35, 0.25))
+	_text(n, "OFFEN", shop + Vector3(-3.66, 2.45, 1.1), -PI / 2, 0.003, Color(0.4, 1.0, 0.75))
+	_text(n, "TANKEN", mast + Vector3(0, 7.7, 0.23), 0.0, 0.0042, Color.WHITE)
+	_text(n, "$1 = 60%", mast + Vector3(0, 6.75, 0.23), 0.0, 0.004, Color(0.12, 0.1, 0.1))
+	_text(n, "WERKSTATT", mast + Vector3(0, 6.1, 0.23), 0.0, 0.0031, Color(0.62, 0.12, 0.08))
+	_text(n, "WERKSTATT", o + Vector3(0, 5.45, d + 0.15), 0.0, 0.0085, Color(1, 0.72, 0.22))
 	_text(n, "$1 = 60%\nGeld in den Schlitz\n↓", p + Vector3(-0.366, 1.42, -0.2), -PI / 2, 0.00052, Color(0.6, 1, 0.6))
-	k.node(n)
-	g.node(n, Vector3.ZERO, Kit.glow())
 	for l: Array in [[PUMP + Vector3(-1.5, 3.7, 0), 9.5, Color(1, 0.86, 0.66), 2.4], [GARAGE + Vector3(0, 3.7, 0.6), 11.0, Color(1, 0.9, 0.74), 3.2], [shop + Vector3(-5.5, 4.4, 0), 12.0, Color(1, 0.18, 0.1), 1.6]]:
 		var lamp := OmniLight3D.new()
 		lamp.position = l[0]

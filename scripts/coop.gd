@@ -260,7 +260,7 @@ func _snapshot() -> Dictionary:
 		var q: Quaternion = m["rot"]
 		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), m["grab"], m["out"], m["item"], m["hand"].visible, m["color"]]
 	return {"q": 1, "st": g.state, "s": _r(g.s), "lat": _r(g.lat), "rh": _r(g.head - g.track.heading(g.s)), "v": _r(g.vel.dot(Track.dir(g.head))), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y),
-		"steer": _r(g.steer), "gear": g.gear, "lev": _r(g._lever_pos), "gb": g.options["gearbox"], "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "gas": g.gas, "brk": g.brake, "fuel": _r(g.fuel), "money": g.money, "dist": _r(g.dist), "dmg": g.damage, "crack": g.cracks,
+		"steer": _r(g.steer), "gear": g.gear, "lev": _r(g._lever_pos), "gb": g.options["gearbox"], "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "gas": g.gas, "brk": g.brake, "fuel": _r(g.fuel), "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks,
 		"setup": g.setup, "credit": _r(g.credit), "w": g.weather.kind, "hour": _r(g.weather.hour), "tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "nitro": _r(g._nitro), "rpm": _r(g.rpm),
 		"swaps": g.track.swaps, "cars": cars, "items": items, "hands": hands, "why": g.death_text, "me": mates.keys().map(func(i: String) -> String: return i.right(6))}
 

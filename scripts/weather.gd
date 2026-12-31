@@ -20,6 +20,7 @@ var _snow := CPUParticles3D.new()
 var _timer := 60.0
 var _falling: Array[ShaderMaterial] = []
 var _fog := 0.005
+var _wet := 0.0
 var _top := DAY[0][0]
 var _hor := DAY[0][1]
 var _sun := DAY[0][2]
@@ -154,6 +155,10 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	_sky.set_shader_parameter("haze", 0.0 if kind == "clear" else 0.75)
 	_sky.set_shader_parameter("stars", (1.0 - daylight) * (1.0 if kind == "clear" else 0.0))
 	env.background_color = hor
+	RenderingServer.global_shader_parameter_set("sky_top", top)
+	RenderingServer.global_shader_parameter_set("sky_horizon", hor)
+	_wet = move_toward(_wet, 1.0 if kind == "rain" else 0.0, delta * (0.12 if kind == "rain" else 0.03))
+	RenderingServer.global_shader_parameter_set("wet", _wet)
 	env.fog_light_color = hor
 	var want: float = look[3] + {"clear": 0.0, "rain": 0.004, "snow": 0.004, "fog": 0.016}[kind] + amber * 0.002
 	if strong_lamps:
@@ -161,8 +166,8 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	_fog = lerpf(_fog, want, 1.0 - exp(-0.5 * delta))
 	env.fog_density = _fog
 	env.ambient_light_color = Color(0.22, 0.46, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
-	env.ambient_light_energy = lerpf(0.36, 0.42, daylight)
-	sun.light_energy = lerpf(0.10, 0.85, daylight) * dull
+	env.ambient_light_energy = lerpf(0.62, 0.46, daylight)
+	sun.light_energy = lerpf(0.16, 0.85, daylight) * dull
 	sun.light_color = Color(0.45, 0.75, 0.85).lerp(_sun.lerp(Color(1, 0.55, 0.28), amber), daylight)
 	Cars.night(1.0 - daylight, _fog)
 	return changed

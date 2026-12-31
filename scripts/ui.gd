@@ -136,10 +136,10 @@ func button(text: String, id: String, value: Variant = null, size := 24, col := 
 	return b
 
 
-func hud(show: bool, dist := 0.0, money := 0, brake := false) -> void:
+func hud(show: bool, dist := 0.0, money := 0, brake := false, garage := false) -> void:
 	_dist.visible = show
 	_money.visible = show
-	_brake.visible = show
+	_brake.visible = show and not garage
 	if show:
 		_dist.text = "%d M" % int(dist)
 		_money.text = "$%d" % money
