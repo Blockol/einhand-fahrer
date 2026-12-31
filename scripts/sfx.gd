@@ -13,6 +13,7 @@ const TAKES := {
 	"start": [["motorstart"], 0.0], "gear": [["gang"], 0.0], "brake_on": [["handbremse_1", "handbremse_2"], 0.0], "brake_off": [["handbremse_los"], -2.0],
 	"tires": [["reifen_1", "reifen_2", "reifen_3"], -7.0], "bill": [["geldschein"], -4.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
 	"radio_on": [["radio_an"], -4.0], "radio_off": [["radio_aus"], -4.0], "forest": [["nachtwald"], -18.0], "cricket": [["grille"], -22.0],
+	"gate_up": [["tor_auf"], 0.0], "gate_down": [["tor_zu"], 0.0],
 	"caw": [["kraehe_1", "kraehe_2", "kraehe_3", "kraehe_4"], -5.0], "wings": [["fluegel_1", "fluegel_2", "fluegel_3"], -3.0],
 }
 const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht", "pour": "eingiessen"}
@@ -188,6 +189,18 @@ static func play(sound: String, db := 0.0, pitch := 1.0) -> void:
 	if on_play.is_valid():
 		on_play.call(sound, db, pitch)
 	_me._start(sound, db, pitch)
+
+
+## Garagentor: jeder hört es selbst, je nach Abstand. from: schon zurückgelegter Teil der Bewegung.
+var _gate: AudioStreamPlayer
+
+
+func gate(up: bool, db: float, from: float) -> void:
+	if is_instance_valid(_gate):
+		_gate.queue_free()
+	_gate = _start("gate_up" if up else "gate_down", db, randf_range(0.97, 1.03))
+	if _gate and from > 0.1:
+		_gate.play(from * 3.4)
 
 
 ## Nur hier hörbar, wird nicht an Mitspieler geschickt.

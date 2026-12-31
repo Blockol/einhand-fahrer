@@ -872,6 +872,9 @@ func _try_exit(side: float) -> void:
 		_exit_flash = 2.0
 		ui.toast("Zieh die Handbremse, um auszusteigen")
 		return
+	if _in_garage(6.5) and not _in_garage():
+		ui.toast("Fahr noch ein Stück hinein", "Das Tor muss hinter dir zugehen können")
+		return
 	out_side = side
 	Sfx.play("door_open")
 	if _in_garage():
@@ -1140,6 +1143,13 @@ func _collide() -> void:
 		var push := Traffic.overlap(here, head, CAR_HALF, Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"])
 		if push != Vector2.ZERO:
 			_bounce(push, Vector3.ZERO, o["name"])
+	for st in track.stations:
+		if st["gate"] < 0.55 and absf(st["i"] * Track.STEP - s) < 60.0:
+			var turn := Basis(Vector3.UP, track.main.head[st["i"]])
+			var at: Vector3 = track.main.pos[st["i"]] + turn * Station.GATE
+			var push := Traffic.overlap(here, head, CAR_HALF, Vector2(at.x, at.z), track.main.head[st["i"]], Vector2(Station.GARAGE_HALF.x, 0.08))
+			if push != Vector2.ZERO:
+				_bounce(push, Vector3.ZERO, "das Garagentor")
 	for c in traffic.cars:
 		if absf(c["s"] - s) > 12.0:
 			continue
@@ -1651,13 +1661,45 @@ func _looking_at_pump() -> bool:
 	return absf(_yaw) > 0.45
 
 
-func _in_garage() -> bool:
+## back: wie weit hinten das Auto noch stehen darf. Erst ganz drinnen passt das Tor dahinter zu.
+func _in_garage(back := 2.7) -> bool:
 	for st in track.stations:
 		if absf(st["i"] * Track.STEP - s) < 60.0:
 			var g := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]]) * Station.GARAGE
 			var d := Basis(Vector3.UP, track.main.head[st["i"]]).inverse() * (pos - g)
-			return absf(d.x) < 4.6 and absf(d.z) < 4.5
+			return absf(d.x) < 4.6 and d.z > -4.5 and d.z < back
 	return false
+
+
+## Das Werkstatttor geht auf, wenn das Auto auf den Rastplatz kommt, und zu, solange jemand umbaut.
+## Jeder rechnet es selbst aus Ort und Aussteigen, beides ist bei allen gleich.
+func _update_gates(delta: float) -> void:
+	for st in track.stations:
+		if absf(st["i"] * Track.STEP - s) > 130.0:
+			continue
+		var frame := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]])
+		var here := frame.affine_inverse() * pos
+		var d := here - Station.GARAGE
+		var up: bool = st["up"]
+		var far := Vector2(d.x, d.z).length()
+		if far < 46.0 and here.x > 9.0:
+			up = true
+		elif far > 50.0 or here.x < 7.0:
+			up = false
+		# Zu nur, wenn das Auto ganz drinnen steht.
+		if state == State.GARAGE or coop.anyone_out():
+			if absf(d.x) < 4.6 and d.z > -4.5 and d.z < 2.75:
+				up = false
+		if absf(d.x) < 5.6 and absf(d.z - 4.82) < 2.05:
+			up = true
+		if up != st["up"]:
+			st["up"] = up
+			var gap := cam.global_position.distance_to(frame * Station.GATE)
+			sfx.gate(up, -clampf(gap - 5.0, 0.0, 60.0) * 0.2, st["gate"] if up else 1.0 - st["gate"])
+		st["gate"] = move_toward(st["gate"], 1.0 if up else 0.0, delta / 3.6)
+		var node: Variant = track.gates.get(st["i"])
+		if is_instance_valid(node):
+			Station.show_gate(node, st["gate"])
 
 
 func _find_station() -> void:
@@ -1736,6 +1778,7 @@ func _update_glass(delta: float) -> void:
 func _present(delta: float) -> void:
 	var inside := state in [State.DRIVE, State.DEAD, State.SHOP] or (state == State.PAUSE and _prev_state == State.DRIVE)
 	outside.visible = not inside
+	_update_gates(delta)
 	track.hide_rail(s, out_side if state == State.OUT else 0.0)
 	cockpit.visible = inside or (_warming and state != State.OUT)
 	var tilt := atan(track.slope(s) * cos(head - track.heading(s)))
@@ -1846,11 +1889,22 @@ func _camera(delta: float, inside: bool) -> void:
 		cam.global_transform = body.global_transform * Transform3D(Basis.from_euler(Vector3(_pitch, _yaw, 0)), Cockpit.EYE + jolt + bob)
 	elif state == State.GARAGE:
 		var spots := [[Vector3(-2.2, 2.5, -3.7), Vector3(0.3, 0.75, -0.7)], [Vector3(-4.4, 1.35, -0.3), Vector3(0, 0.95, 0.1)], [Vector3(-2.7, 1.8, 3.9), Vector3(0.1, 0.8, 0.7)]]
-		_glide(delta, spots[garage_view][0], spots[garage_view][1])
+		_glide(delta, _indoors(spots[garage_view][0]), spots[garage_view][1])
 	else:
 		# Schon vor der Windschutzscheibe schwenkt der Blick nach vorn, sodass sie dann genau unter der Hand liegt.
 		var nose := smoothstep(0.1, 0.3, n.x * out_side)
 		_glide(delta, Vector3(out_side * 3.1, 1.1, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95, -2.6), nose), Vector3(0, 0.75, n.x * 1.6 * -out_side).lerp(Vector3(out_side * 0.3, 0.65, 0.9), nose))
+
+
+## Hält die Kamera in der Werkstatt, sonst steht sie hinter Wand oder Tor.
+func _indoors(at: Vector3) -> Vector3:
+	for st in track.stations:
+		if absf(st["i"] * Track.STEP - s) < 60.0:
+			var room := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]]) * Transform3D(Basis.IDENTITY, Station.GARAGE)
+			var p := room.affine_inverse() * body.to_global(at)
+			p = Vector3(clampf(p.x, -4.9, 4.9), p.y, clampf(p.z, -4.5, 4.3))
+			return body.to_local(room * p)
+	return at
 
 
 func _holding(kind: String) -> bool:

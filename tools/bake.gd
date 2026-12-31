@@ -22,6 +22,8 @@ func _initialize() -> void:
 	t.free()
 	_save("station", Station._build_mesh())
 	_save("slots", Slots._build())
+	_save("gate_slat", Station._slat())
+	_save("gate_sill", Station._sill())
 	_save("slots_drawer", Slots._build_drawer())
 	_save("shop", Shop._build())
 	_save("kauz_body", Shop._man_body())

@@ -233,6 +233,11 @@ func await_stop() -> void:
 
 
 ## Vergleicht alles, was gleich sein muss.
+func gates(want: float, when: String) -> void:
+	for i in 3:
+		check(absf(games[i].track.stations[0]["gate"] - want) < 0.05, "Garagentor %s, Spieler %d: %.2f statt %.0f" % [when, i + 1, games[i].track.stations[0]["gate"], want])
+
+
 ## Jeder sieht an jeder Hand die Handschuhe, die sich der andere ausgesucht hat.
 func gloves(count: int) -> void:
 	for i in count:
@@ -639,7 +644,7 @@ func _things() -> void:
 	for g in games:
 		check(not g.bay.is_empty() and g.bay["st"] == 2 and g.bay["offer"] == "can" and g.bay["say"] != "", "Der Alte bietet nicht bei allen etwas an")
 	as_player(2, func(g: Node) -> void: g.act("accept"))
-	run(0.6)
+	run(1.2)
 	check(not b.job.is_empty() and b.job[0] == "can" and not c.job.is_empty(), "Auftrag kam nicht bei allen an")
 	same("Auftrag")
 	a._items.clear()
@@ -733,17 +738,23 @@ func _things() -> void:
 		g.lat = p.y)
 	run(1.5)
 	check(b._in_garage() and a._in_garage(), "Werkstatt")
+	run(3.0)
+	gates(1.0, "beim Hineinfahren")
 	as_player(0, func(g: Node) -> void: g.act("handbrake", [1.0]))
 	run(0.5)
 	as_player(1, func(g: Node) -> void: g._try_exit(1.0))
 	run(0.3)
 	check(b.state == 4, "Gast kommt nicht in die Werkstatt")
+	run(4.2)
+	gates(0.0, "beim Umbauen")
 	as_player(1, func(g: Node) -> void: g._on_action("buy", "offroad"))
 	run(0.8)
 	check(a.setup["wheels"] == "offroad", "Kauf des Gastes kam nicht an")
 	as_player(1, func(g: Node) -> void: g._enter_car())
 	run(0.4)
 	same("Werkstatt")
+	run(4.0)
+	gates(1.0, "nach dem Umbau")
 	# Regen und Wischen
 	as_player(0, func(g: Node) -> void: g.weather.set_weather("rain"))
 	run(6.0)

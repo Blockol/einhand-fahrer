@@ -76,6 +76,8 @@ var alt: Path
 var fork_at := -1
 var hazards: Array[Dictionary] = []
 var stations: Array[Dictionary] = []
+## Garagentore der gerade gebauten Rastplätze, nach Wegpunkt.
+var gates := {}
 ## Parkbuchten mit Automat. st: 0 bereit, 1 rollt, 2 gewonnen, 3 leer
 var bays: Array[Dictionary] = []
 ## Krähenschwärme {i, lat, up, hit} und Bäume, die umstürzen {i, side, t, down}
@@ -167,7 +169,7 @@ func _grow() -> void:
 		_lot_until = i + LOT + 8
 		_next_station = i + _rng.randi_range(230, 340)
 		lot = true
-		stations.append({"i": i + 8 + LOT / 2, "built": false})
+		stations.append({"i": i + 8 + LOT / 2, "built": false, "gate": 0.0, "up": false})
 	# Tunnel nur mit Abstand zu Rastplätzen und Weggabelungen.
 	if i >= _next_tunnel and i > _fork_free and not lot and i > _lot_until + 12:
 		var long := _rng.randi_range(26, 52)

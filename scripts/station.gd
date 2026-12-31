@@ -197,8 +197,12 @@ static func _build_mesh() -> ArrayMesh:
 	for t in 9:
 		k.cyl(o + Vector3(rng.randf_range(-4, 4), 0.049, rng.randf_range(-4, 4)), rng.randf_range(0.15, 0.5), 0.1, 0.004, 9, Color(0.27, 0.26, 0.26))
 	k.use(Kit.METAL, 0.4, 0.02)
-	# Aufgerolltes Tor und Schild
-	k.cyl(o + Vector3(0, 4.35, d - 0.2), 0.3, 0.3, w * 2 - 0.6, 10, Color(0.5, 0.52, 0.54), Vector3(0, 0, PI / 2))
+	# Rollkasten, in dem das Tor verschwindet, Führungsschienen, Motor und Schild
+	k.box(o + Vector3(0, 4.33, d - 0.32), Vector3(w * 2 - 0.3, 0.68, 0.62), Color(0.36, 0.37, 0.37))
+	k.box(o + Vector3(0, 3.985, d - 0.02), Vector3(w * 2 - 0.3, 0.05, 0.06), dark)
+	for s: float in [-1.0, 1.0]:
+		k.box(o + Vector3(s * (w - 0.2), 2.05, d - 0.18), Vector3(0.10, 4.1, 0.20), Color(0.40, 0.39, 0.37))
+	k.box(o + Vector3(w - 0.75, 4.3, d - 0.78), Vector3(0.5, 0.36, 0.34), Color(0.62, 0.45, 0.12))
 	k.box(o + Vector3(0, 5.45, d), Vector3(7.4, 1.3, 0.25), dark)
 	for y: float in [4.86, 6.04]:
 		g.box(o + Vector3(0, y, d + 0.14), Vector3(7.2, 0.05, 0.03), Color(1.0, 0.62, 0.15))
@@ -244,6 +248,59 @@ static func _build_mesh() -> ArrayMesh:
 	return m
 
 
+## Rolltor: einzelne Lamellen, die nach oben in den Kasten laufen. Ursprung mittig auf der Schwelle.
+const GATE := GARAGE + Vector3(0, 0, GARAGE_HALF.y - 0.18)
+const SLAT := 0.41
+const SLATS := 10
+
+
+static func _slat() -> ArrayMesh:
+	var k := Kit.new()
+	var wide := GARAGE_HALF.x * 2.0 - 0.5
+	k.use(Kit.PAINT, 0.55, 0.008)
+	k.box(Vector3(0, SLAT * 0.5, 0), Vector3(wide, SLAT - 0.012, 0.035), Color(0.30, 0.40, 0.41))
+	for y: float in [0.09, 0.205, 0.32]:
+		k.box(Vector3(0, y, 0), Vector3(wide, 0.045, 0.062), Color(0.34, 0.45, 0.46))
+	return k.mesh()
+
+
+static func _sill() -> ArrayMesh:
+	var k := Kit.new()
+	var wide := GARAGE_HALF.x * 2.0 - 0.5
+	k.use(Kit.RUBBER).box(Vector3(0, 0.025, 0), Vector3(wide, 0.05, 0.07), Color(0.05, 0.05, 0.05))
+	k.use(Kit.PAINT, 0.45, 0.004)
+	var n := 30
+	for i in n:
+		k.box(Vector3((i + 0.5) / n * wide - wide * 0.5, 0.12, 0), Vector3(wide / n, 0.14, 0.078), Color(0.74, 0.54, 0.10) if i % 2 == 0 else Color(0.09, 0.09, 0.09))
+	for s: float in [-1.0, 1.0]:
+		k.use(Kit.METAL, 0.3, 0.006).box(Vector3(s * 0.45, 0.33, 0.055), Vector3(0.24, 0.035, 0.035), Color(0.5, 0.49, 0.46))
+	return k.mesh()
+
+
+static func build_gate(parent: Node3D) -> Node3D:
+	var gate := Node3D.new()
+	gate.position = GATE
+	parent.add_child(gate)
+	for i in SLATS + 1:
+		var m := MeshInstance3D.new()
+		m.mesh = Kit.baked("gate_slat", _slat) if i < SLATS else Kit.baked("gate_sill", _sill)
+		gate.add_child(m)
+	show_gate(gate, 0.0)
+	return gate
+
+
+## open: 0 zu, 1 ganz im Kasten.
+static func show_gate(gate: Node3D, open: float) -> void:
+	var lift := smoothstep(0.0, 1.0, open) * 3.9
+	# In Bewegung klappert es ein wenig in den Schienen.
+	var shake := sin(lift * 46.0) * 0.006 if open > 0.0 and open < 1.0 else 0.0
+	for i in gate.get_child_count():
+		var slat := gate.get_child(i) as Node3D
+		var y := lift + (i * SLAT if i < SLATS else 0.0)
+		slat.position = Vector3(0, y, shake * (1.0 if i % 2 == 0 else -1.0))
+		slat.visible = i == SLATS or y < 4.22
+
+
 static func _details(n: Node3D, track: Track, i: int, head: float) -> void:
 	var p := PUMP
 	var o := GARAGE
@@ -251,6 +308,7 @@ static func _details(n: Node3D, track: Track, i: int, head: float) -> void:
 	var w := GARAGE_HALF.x
 	var shop := Vector3(30, 0, 14)
 	var mast := Vector3(12.6, 0, 26)
+	track.gates[i] = build_gate(n)
 	_text(n, "TANKSTELLE", shop + Vector3(-3.56, 4.6, 0), -PI / 2, 0.0075, Color(1, 0.35, 0.25))
 	_text(n, "OFFEN", shop + Vector3(-3.66, 2.45, 1.1), -PI / 2, 0.003, Color(0.4, 1.0, 0.75))
 	_text(n, "TANKEN", mast + Vector3(0, 7.7, 0.23), 0.0, 0.0042, Color.WHITE)
