@@ -1235,11 +1235,14 @@ func _build_wires(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
 
 
 func show_props(stage: Node3D) -> void:
-	var pond := MeshInstance3D.new()
-	pond.mesh = PlaneMesh.new()
-	pond.material_override = material("water")
-	pond.position = Vector3(0, 0.2, -8)
-	stage.add_child(pond)
+	# Nah an Lampen und weit weg davon: Das sind im Browser verschiedene Shader.
+	for at: Vector3 in [Vector3(0, 0.2, -8), Vector3(3, 0.2, -20), Vector3(22, 0.2, -40)]:
+		var pond := MeshInstance3D.new()
+		pond.mesh = PlaneMesh.new()
+		pond.scale = Vector3.ONE * (1.0 if at.z > -10.0 else 5.0)
+		pond.material_override = material("water")
+		pond.position = at
+		stage.add_child(pond)
 	var n := 0
 	for kind: String in PROPS:
 		var m := MeshInstance3D.new()

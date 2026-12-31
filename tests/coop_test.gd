@@ -131,7 +131,7 @@ func _run() -> void:
 		l.id = "spieler-00000%d" % i
 		lines.append(l)
 		g.coop.net = l
-		stats.append({"s": [], "shake": 0.0, "jerk": [], "last": []})
+		stats.append({"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "last": []})
 	Coop.fake_time = 1000.0
 	await _play()
 	var text := "leitung %d+%d ms, verlust %d%%, bilder %d/%d" % [delay, jitter, loss * 100, fps[0], fps[1]]
@@ -186,6 +186,7 @@ func _frame(i: int, _step: float) -> void:
 	if i == 0 and absf(g.vel.length() - v) > 2.0:
 		# Zusammenstoß: Das Tempo springt, die Gäste erfahren es erst nach der Laufzeit der Leitung.
 		bumped = Coop.fake_time
+	stats[i]["peak"] = maxf(stats[i]["peak"], g._shake)
 	if watch and Coop.fake_time > bumped + 1200.0 and delta < 0.05 and swaps == g.track.swaps.size():
 		var st: Dictionary = stats[i]
 		var step := Vector2(g.pos.x, g.pos.z) - old
@@ -344,7 +345,7 @@ func smooth(name: String, count := 3) -> void:
 			var want: float = stats[0]["shake"]
 			check(absf(st["shake"] - want) < 0.08 + want * 0.35, "%s, Spieler %d: Rütteln %.2f statt %.2f" % [name, i + 1, st["shake"], want])
 	for i in 3:
-		stats[i] = {"s": [], "shake": 0.0, "jerk": [], "last": []}
+		stats[i] = {"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "last": []}
 	print(line)
 
 
@@ -395,7 +396,7 @@ func _play() -> void:
 		as_player(2, func(g: Node) -> void: g._on_action("join", "TEST"))
 		run(3.0)
 		gloves(3)
-		# Umziehen während der Fahrt über das Pausenmenü
+		# Auch wer nach einer Rückkehr ins Hauptmenü andere trägt, kommt überall an
 		b.hand.style = 5
 		run(1.0)
 		gloves(3)
@@ -519,12 +520,14 @@ func _things() -> void:
 	for g in games:
 		g.track.obstacles.clear()
 	watch = true
+	for st in stats:
+		st["peak"] = 0.0
 	as_player(0, func(g: Node) -> void: g._crash(10.0, "Test"))
 	run(1.0)
 	watch = false
 	for i in 3:
-		check(stats[i]["shake"] > 0.05, "Unfall: Spieler %d spürt nichts" % (i + 1))
-		stats[i] = {"s": [], "shake": 0.0, "jerk": [], "last": []}
+		check(stats[i]["peak"] > 0.25, "Unfall: Spieler %d spürt nichts" % (i + 1))
+		stats[i] = {"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "last": []}
 	check(a.damage == ([2, 2, 0, 0] as Array[int]) and a.state != 5, "Aufprall von vorn: Räder %s statt vorne rot" % [a.damage])
 	same("Nach Unfall")
 	calm(0.5)
@@ -609,6 +612,14 @@ func _things() -> void:
 		if can.size() == 1:
 			id = float(can[0]["id"])
 			a.fuel = 50.0
+			as_player(2, func(g: Node) -> void: g._grab_item(g._item(id)))
+			run(0.5)
+			# Im Auto losgelassen bleibt er dort liegen, statt zum Automaten zurückzufliegen
+			a._item(id)["node"].position = Vector3(0.3, 0.9, -0.2)
+			as_player(2, func(g: Node) -> void: g._drop())
+			run(1.0)
+			for g in games:
+				check(not g._item(id).has("spot") and g._item(id)["node"].position.distance_to(Jobs.REST["can"]) < 0.1, "Kanister liegt nicht im Auto")
 			as_player(2, func(g: Node) -> void: g._grab_item(g._item(id)))
 			run(0.5)
 			as_player(2, func(g: Node) -> void:

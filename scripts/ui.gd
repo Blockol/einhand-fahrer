@@ -46,7 +46,7 @@ func _ready() -> void:
 	add_child(_black)
 	_setup_label(_dist, 40, Control.PRESET_CENTER_TOP, Vector2(-200, 14), Vector2(400, 50))
 	_setup_label(_money, 32, Control.PRESET_TOP_RIGHT, Vector2(-190, 14), Vector2(170, 46))
-	_money.add_theme_color_override("font_color", Color(0.55, 0.95, 0.5))
+	_money.add_theme_color_override("font_color", Color(0.80, 0.84, 0.62))
 	_setup_label(_brake, 24, Control.PRESET_BOTTOM_LEFT, Vector2(24, -60), Vector2(400, 40))
 	_brake.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_setup_label(_center_note, 60, Control.PRESET_CENTER, Vector2(-100, -190), Vector2(200, 80))
@@ -290,7 +290,7 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 		row.add_theme_constant_override("separation", 10)
 		v.add_child(row)
 		if room["room"] != "":
-			var info := label("Raum %s     %d/4 im Auto" % [room["room"], room["players"]], 22, Color(0.55, 0.95, 0.5))
+			var info := label("Raum %s     %d/4 im Auto" % [room["room"], room["players"]], 22, Color(0.80, 0.84, 0.62))
 			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(info)
 			row.add_child(button("Link kopieren", "copy", null, 18))
@@ -317,7 +317,7 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 	v.add_child(button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8)))
 
 
-## Eigene Handschuhe aussuchen: Jeder wählt für sich, auch wer nur mitfährt.
+## Eigene Handschuhe aussuchen, nur im Hauptmenü: Jeder wählt für sich, auch wer nur mitfährt.
 func _glove_row(options: Dictionary) -> void:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.14, 0.78), 18))
@@ -354,6 +354,10 @@ func _glove_row(options: Dictionary) -> void:
 		l.offset_top = -32
 		b.add_child(l)
 		grid.add_child(b)
+	_steer_row(v, options)
+
+
+func _steer_row(v: Control, options: Dictionary) -> void:
 	var title := _middle(label("", 18, Color(0.75, 0.76, 0.8)))
 	v.add_child(title)
 	var bar := HSlider.new()
@@ -598,8 +602,8 @@ func death(reason: String, dist: int, best: int, won: int, tickets: int, revive_
 
 func pause(options: Dictionary) -> void:
 	open()
-	_glove_row(options)
 	var v := _centered(420)
 	v.add_child(_middle(label("Pause", 44)))
 	v.add_child(button("Weiterfahren", "resume", null, 26))
+	_steer_row(v, options)
 	v.add_child(button("Zur Lobby", "lobby", null, 22, Color(0.88, 0.22, 0.18)))

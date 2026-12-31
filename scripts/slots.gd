@@ -10,6 +10,8 @@ const FRONT := -0.33
 const BUTTON := Vector3(FRONT - 0.03, 0.93, -0.29)
 const HANDLE := Vector3(FRONT - 0.05, 1.27, 0.0)
 const TRAY := Vector3(FRONT - 0.13, 1.27, 0.0)
+## Hierhin schwebt der Gewinn: vor die offene Klappe, zum Auto hin.
+const OUT := Vector3(FRONT - 0.47, 1.40, 0.0)
 const HALF := Vector2(0.42, 0.62)
 
 var _drawer := Node3D.new()
@@ -138,11 +140,11 @@ static func _icon(kind: String) -> ArrayMesh:
 	var k := Kit.new().use(Kit.PLASTER, 0.0, 0.0)
 	var bill := func(at: Vector3, turn: float, lift: float) -> void:
 		var tf := Transform3D(Basis(Vector3.RIGHT, turn), at + Vector3(-lift, 0, 0))
-		k.cyl_like(tf, Vector3(0.002, 0.075, 0.145), Color(0.13, 0.40, 0.15))
-		k.cyl_like(tf * Transform3D(Basis.IDENTITY, Vector3(-0.0015, 0, 0)), Vector3(0.002, 0.060, 0.130), Color(0.28, 0.66, 0.27))
+		k.cyl_like(tf, Vector3(0.002, 0.075, 0.145), Color(0.19, 0.25, 0.19))
+		k.cyl_like(tf * Transform3D(Basis.IDENTITY, Vector3(-0.0015, 0, 0)), Vector3(0.002, 0.060, 0.130), Color(0.60, 0.58, 0.43))
 		for z: float in [-0.042, 0.0, 0.042]:
-			k.cyl(tf * Vector3(-0.0035, 0, z), 0.015, 0.015, 0.002, 6, Color(0.13, 0.40, 0.15), Vector3(turn, 0, PI / 2))
-		k.cyl_like(tf * Transform3D(Basis.IDENTITY, Vector3(-0.005, 0, 0)), Vector3(0.002, 0.078, 0.014), Color(0.88, 0.84, 0.52))
+			k.cyl(tf * Vector3(-0.0035, 0, z), 0.015, 0.015, 0.002, 6, Color(0.19, 0.25, 0.19), Vector3(turn, 0, PI / 2))
+		k.cyl_like(tf * Transform3D(Basis.IDENTITY, Vector3(-0.005, 0, 0)), Vector3(0.002, 0.078, 0.014), Color(0.48, 0.31, 0.18))
 	match kind:
 		"money":
 			bill.call(Vector3.ZERO, 0.08, 0.0)

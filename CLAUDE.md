@@ -7,3 +7,7 @@
 - Ändert sich das Nachrichtenformat unverträglich, den Raum-Präfix in `web/net.js` erhöhen.
 - Nach Änderungen an Formen: `tools/bake.gd` ergänzen. Nach Änderungen an Shadern oder Materialien: `web/shader.json.gz` neu aufzeichnen (siehe README).
 - Aufträge des alten Kauzes: `tests/jobs_test.gd -- <seed>` spielt Eier, vertauschte Maus und Freddys Rennen bis zur Belohnung durch. Nach Änderungen am Verkehr oder an `scripts/jobs.gd` laufen lassen.
+
+## Ruckler durch Shader
+- Jedes neue Material muss in `_warm_up()` (scripts/game.gd) wirklich im Bild sein: nah und fern von Lampen, Tag und Nacht, einzeln und mehrfach. Sonst übersetzt der Browser den Shader mitten im Spiel (0,1 bis 0,4 s Hänger).
+- Materialien statisch festhalten. Mit dem letzten Objekt wirft Godot sonst den Shader weg und übersetzt ihn beim nächsten Mal neu.

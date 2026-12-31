@@ -255,6 +255,24 @@ func _warm_up() -> void:
 	var things: Array[Node3D] = []
 	for kind: String in ["money", "weed", "can", "crow", "dog", "radio", "parcel", "eggs", "note"]:
 		things.append(_item_node(kind))
+	# Nur was wirklich im Bild ist, wird vorbereitet. Geld kommt einzeln, mehrfach, in der Hand, innen und draußen vor.
+	for i in things.size():
+		things[i].position = Vector3(i * 0.16 - 0.64, 1.25, -0.5)
+	for i in 6:
+		var bill: Node3D = _bill.duplicate() if i % 3 == 0 else _item_node("money")
+		if bill.get_parent():
+			bill.get_parent().remove_child(bill)
+		bill.visible = true
+		(cockpit if i < 3 else stage).add_child(bill)
+		bill.position = Vector3(i * 0.2 - 0.2, 1.1, -0.5) if i < 3 else Vector3(i * 0.4 - 1.6, 0.9, -1.0)
+		things.append(bill)
+	var tool := _nozzle.duplicate() as Node3D
+	cockpit.add_child(tool)
+	tool.visible = true
+	tool.position = Vector3(0.2, 1.3, -0.5)
+	things.append(tool)
+	# Kaputte Räder leuchten draußen rot und gelb.
+	outside.show_damage([1, 2, 1, 2] as Array[int], [3, 9, 3, 9] as Array[int])
 	sfx.warm_up()
 	_warming = true
 	for icon in cockpit.wheel_icons:
@@ -278,26 +296,26 @@ func _warm_up() -> void:
 	for t in things:
 		t.queue_free()
 	stage.queue_free()
+	outside.show_damage(damage, hurt)
 	ui.loading(false)
 	print("BEREIT")
 
 
 func _make_tools() -> void:
-	var k := Kit.new()
-	bill_mesh(k, 1.0)
 	_front = Kit.front()
-	k.node(_bill, Vector3.ZERO, _front)
+	var one := MeshInstance3D.new()
+	one.mesh = Bill.mesh()
+	one.material_override = Bill.material(true)
+	_bill.add_child(one)
 	add_child(_bill)
 	# Geldstapel unten rechts: liegt immer vor der Kamera und nie in Gegenständen.
-	_stack_mat = Kit.front(true)
-	var one := Kit.new()
-	bill_mesh(one, 1.0)
-	var bill := one.mesh(_stack_mat)
+	_stack_mat = Bill.material(true, true)
 	for i in 9:
 		var m := MeshInstance3D.new()
-		m.mesh = bill
+		m.mesh = one.mesh
+		m.material_override = _stack_mat
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		m.position = Vector3(sin(i * 2.1) * 0.006, cos(i * 1.7) * 0.005, i * 0.0185)
+		m.position = Vector3(sin(i * 2.1) * 0.006, cos(i * 1.7) * 0.005, i * 0.0135)
 		m.rotation.z = sin(i * 3.3) * 0.09
 		_stack.add_child(m)
 		_stack_bills.append(m)
@@ -314,16 +332,8 @@ func _make_tools() -> void:
 	var h := Kit.new().use(Kit.RUBBER)
 	h.cyl(Vector3(0, 0.5, 0), 0.018, 0.018, 1.0, 6, Color(0.05, 0.05, 0.06))
 	_hose.mesh = h.mesh()
+	_hose.custom_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
 	add_child(_hose)
-
-
-static func bill_mesh(k: Kit, z: float) -> void:
-	k.box(Vector3.ZERO, Vector3(0.17, 0.09, 0.025) * z, Color(0.16, 0.5, 0.2))
-	for f: float in [-1.0, 1.0]:
-		k.box(Vector3(0, 0, 0.0128 * f) * z, Vector3(0.15, 0.072, 0.002) * z, Color(0.36, 0.76, 0.36))
-		for x: float in [-0.045, 0.0, 0.045]:
-			k.cyl(Vector3(x, 0, 0.0142 * f) * z, 0.017 * z, 0.017 * z, 0.002 * z, 6, Color(0.2, 0.52, 0.24), Vector3(PI / 2, 0, 0))
-	k.box(Vector3.ZERO, Vector3(0.016, 0.094, 0.032) * z, Color(0.92, 0.9, 0.6))
 
 
 # --- Spielstand und Menüs ---
@@ -431,10 +441,7 @@ func _on_action(id: String, value: Variant) -> void:
 			options["glove"] = value
 			hand.style = value
 			_store()
-			if state == State.PAUSE:
-				ui.pause(options)
-			else:
-				_show_lobby()
+			_show_lobby()
 		"start", "again":
 			_new_run()
 			state = State.SHOP
@@ -772,9 +779,11 @@ func apply(cmd: String, args: Array) -> void:
 			it["held"] = false
 			var from: Vector3 = it["node"].position
 			if it.has("home") and not bay.is_empty():
-				# Am Automaten losgelassen: zurück in den Spender.
-				it["spot"] = it["home"]
-				return
+				# Über dem Auto losgelassen, bleibt es dort. Sonst zurück an seinen Platz.
+				if not (it["kind"] in Jobs.REST and absf(from.x) < 0.95):
+					it["spot"] = it["home"]
+					return
+				it.erase("home")
 			if it["kind"] == "crow":
 				Sfx.play("caw", 0.0)
 				Sfx.play("wings", 0.0)
@@ -835,7 +844,7 @@ func apply(cmd: String, args: Array) -> void:
 					var win: Array = {"money": ["money"], "two": ["money", "money"], "can": ["can"]}[bay["win"]]
 					for n in win.size():
 						spawn_item(win[n])
-						var spot := Slots.TRAY + Vector3(-0.02 * n, 0.05 if win[n] == "money" else 0.09, (n - (win.size() - 1) * 0.5) * 0.3)
+						var spot := Slots.OUT + Vector3(0, 0, (n - (win.size() - 1) * 0.5) * 0.3)
 						_items[-1].merge({"spot": spot, "home": spot, "bay": bay["i"], "fly": false}, true)
 					shout("Gewonnen", {"money": "Ein Geldschein", "two": "Zwei Geldscheine", "can": "Ein voller Kanister"}[bay["win"]] + ". Greif zu")
 		"buy":
@@ -1332,7 +1341,7 @@ func _money_view(delta: float) -> void:
 	for i in _stack_bills.size():
 		_stack_bills[i].visible = i < maxi(left, 1)
 	var strong := lerpf(0.42, 1.0, o) if left > 0 else 0.16
-	_stack_mat.albedo_color = Color(0.72, 0.74, 0.72).lerp(Color.WHITE, o if left > 0 else 0.0)
+	_stack_mat.albedo_color = Color(0.52, 0.52, 0.50).lerp(Color(0.78, 0.78, 0.76), o if left > 0 else 0.0)
 	_stack_mat.albedo_color.a = strong
 	_bill.visible = held.get("kind", "") == "bill" or not _bill_move.is_empty()
 	if _bill_move.is_empty():
@@ -1485,8 +1494,14 @@ const REST_TURN := {"dog": Vector3(0, 2.6, 0), "radio": Vector3(0, 0.25, 0), "pa
 ## Liegt noch im Automaten, auf Tisch, Theke oder Ladefläche. Rechnet jeder für sich, damit in der Fahrt nichts zittert.
 func _lay(it: Dictionary) -> void:
 	var tf := body.global_transform.affine_inverse() * track.place_frame(it["bay"])
-	it["node"].position = tf * it["spot"]
-	var turn := Vector3(0, PI / 2, 0.25) if it["kind"] == "money" else Vector3(0, PI / 2 if it["kind"] == "dog" else -PI / 2, 0)
+	var spot: Vector3 = it["spot"]
+	if it.get("home", Vector3.ZERO).x == Slots.OUT.x:
+		# Der Gewinn kommt von selbst aus der Klappe und schwebt frei davor.
+		it["out"] = minf(it.get("out", 0.0) + get_process_delta_time() / 0.7, 1.0)
+		var t := smoothstep(0.0, 1.0, it["out"])
+		spot = Slots.TRAY.lerp(spot, t) + Vector3(0, sin(t * PI) * 0.10 + sin(Time.get_ticks_msec() * 0.0025 + it["id"]) * 0.012 * t, 0)
+	it["node"].position = tf * spot
+	var turn := Vector3(0, -PI / 2, 0.12) if it["kind"] == "money" else Vector3(0, PI / 2 if it["kind"] == "dog" else -PI / 2, 0)
 	it["node"].basis = tf.basis.orthonormalized() * Basis.from_euler(turn)
 
 
@@ -1509,7 +1524,9 @@ func _item_node(kind: String) -> Node3D:
 	k.use(Kit.PAINT, 0.0, 0.004)
 	match kind:
 		"money":
-			bill_mesh(k, 1.25)
+			node.add_child(Bill.node())
+			cockpit.add_child(node)
+			return node
 		"can":
 			var red := Color(0.62, 0.10, 0.07)
 			k.use(Kit.PAINT, 0.42, 0.018)
@@ -1831,9 +1848,9 @@ func _camera(delta: float, inside: bool) -> void:
 		var spots := [[Vector3(-2.2, 2.5, -3.7), Vector3(0.3, 0.75, -0.7)], [Vector3(-4.4, 1.35, -0.3), Vector3(0, 0.95, 0.1)], [Vector3(-2.7, 1.8, 3.9), Vector3(0.1, 0.8, 0.7)]]
 		_glide(delta, spots[garage_view][0], spots[garage_view][1])
 	else:
-		# Zur Motorhaube hin schwenkt der Blick nach vorn, damit man die Scheibe erreicht.
-		var nose := smoothstep(0.2, 0.75, n.x * out_side)
-		_glide(delta, Vector3(out_side * 3.1, 1.1, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 2.0, 1.85, -3.0), nose), Vector3(0, 0.75, n.x * 1.6 * -out_side).lerp(Vector3(0, 0.95, -0.75), nose))
+		# Schon vor der Windschutzscheibe schwenkt der Blick nach vorn, sodass sie dann genau unter der Hand liegt.
+		var nose := smoothstep(0.1, 0.3, n.x * out_side)
+		_glide(delta, Vector3(out_side * 3.1, 1.1, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95, -2.6), nose), Vector3(0, 0.75, n.x * 1.6 * -out_side).lerp(Vector3(out_side * 0.3, 0.65, 0.9), nose))
 
 
 func _holding(kind: String) -> bool:
@@ -1896,11 +1913,66 @@ func _tools() -> void:
 			_nozzle.global_transform = body.global_transform * Transform3D(h.basis.orthonormalized(), h.position + Vector3(0, 0, -0.04))
 	var a := frame * Vector3(-0.36, 0.45, 0.45)
 	var b := _nozzle.global_position - _nozzle.global_basis.y.normalized() * 0.1
-	var d := b - a
-	if d.length() > 0.05:
-		var up := d.normalized()
-		var side := up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
-		_hose.global_transform = Transform3D(Basis(side, d, side.cross(up)), a)
+	_lay_hose(a, b)
+
+
+## Der Schlauch hängt durch. Ist der Zapfhahn im Auto, liegt er über der Türkante und geht durchs offene Fenster.
+func _lay_hose(from: Vector3, to: Vector3) -> void:
+	var inv := body.global_transform.affine_inverse()
+	var a := inv * from
+	var b := inv * to
+	var side := signf(a.x)
+	var path := PackedVector3Array([a])
+	var depth := smoothstep(0.98, 0.70, b.x * side)
+	if depth > 0.0:
+		var z := clampf(lerpf(a.z, b.z, 0.6), -0.45, 0.45)
+		var out := Vector3(side * 0.90, 1.085, z)
+		var over := Vector3(side * 0.69, 1.085, lerpf(z, b.z, 0.15))
+		path.append(a.lerp(out, 0.45) + Vector3(0, -0.22, 0))
+		path.append(a.lerp(b, 0.7).lerp(out, depth))
+		path.append(a.lerp(b, 0.85).lerp(over, depth))
+	else:
+		path.append(a.lerp(b, 0.5) + Vector3(0, -0.25, 0))
+	path.append(b)
+	# Ecken abschneiden rundet den Weg, ohne dass er über das Ziel hinausschwingt.
+	var curve := path
+	for pass_ in 3:
+		var next := PackedVector3Array([curve[0]])
+		for i in curve.size() - 1:
+			next.append(curve[i].lerp(curve[i + 1], 0.25))
+			next.append(curve[i].lerp(curve[i + 1], 0.75))
+		next.append(curve[-1])
+		curve = next
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+	for i in curve.size():
+		var along := (curve[mini(i + 1, curve.size() - 1)] - curve[maxi(i - 1, 0)]).normalized()
+		var u := along.cross(Vector3.BACK).normalized()
+		var v := u.cross(along)
+		for q in 9:
+			var n := u * cos(TAU * q / 8.0) + v * sin(TAU * q / 8.0)
+			verts.append(curve[i] + n * 0.017)
+			normals.append(n)
+			colors.append(Color(0.05, 0.05, 0.06))
+			uvs.append(Vector2(Kit.RUBBER, 0.0))
+			if i < curve.size() - 1 and q < 8:
+				var k := i * 9 + q
+				index.append_array([k, k + 1, k + 9, k + 1, k + 10, k + 9])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = index
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	m.surface_set_material(0, Kit.paint())
+	_hose.mesh = m
+	_hose.global_transform = body.global_transform
 
 
 func _hand_and_cursor(inside: bool) -> void:

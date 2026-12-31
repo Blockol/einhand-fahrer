@@ -348,6 +348,7 @@ static func _shell(k: Kit, black: Color, grey: Color, chrome: Color, burl: Color
 		k.use(Kit.METAL, 0.3, 0.012).box(Vector3(s * 0.82, 1.015, -0.71), Vector3(0.12, 0.035, 0.05), Color(0.35, 0.36, 0.35))
 		# Sonnenblenden
 		k.use(Kit.PANEL, 1.0, 0.012).box(Vector3(s * 0.31, 1.535, -0.3), Vector3(0.5, 0.022, 0.17), CREAM, Vector3(-0.1, 0, 0))
+	_rear(k, chrome)
 	# Himmel, Dachholm und Lampe
 	# Naht auf dem Polster, Falze und Kleinkram auf dem Armaturenbrett
 	k.use(Kit.PLASTER, 0.0, 0.0)
@@ -396,6 +397,54 @@ static func _shell(k: Kit, black: Color, grey: Color, chrome: Color, burl: Color
 	k.use(Kit.LEATHER, 0.5, 0.015).box(KEY_POS + Vector3(0, 0.01, -0.03), Vector3(0.12, 0.1, 0.05), black)
 	k.use(Kit.CHROME, 0.1).cyl(KEY_POS, 0.03, 0.028, 0.02, 20, chrome, front)
 	k.cyl(KEY_POS + Vector3(0, 0, 0.008), 0.016, 0.016, 0.01, 16, Color(0.4, 0.38, 0.34), front)
+
+
+## Alles hinter den Vordersitzen: Säulen, hintere Türen, Rückbank, Kofferraum und Heckklappe.
+static func _rear(k: Kit, chrome: Color) -> void:
+	var cloth := Color(0.34, 0.40, 0.43)
+	k.use(Kit.CARPET)
+	k.box(Vector3(0, 0.25, 1.28), Vector3(1.6, 0.04, 1.3), Color(0.30, 0.32, 0.34))
+	k.use(Kit.FELT, 0.0, 0.03)
+	k.box(Vector3(0, 1.585, 1.24), Vector3(1.5, 0.05, 1.12), Color(0.29, 0.30, 0.30))
+	k.use(Kit.LEATHER, 0.5, 0.012)
+	for z: float in [0.74, 1.30]:
+		k.box(Vector3(0, 1.556, z), Vector3(1.26, 0.016, 0.045), SOOT.darkened(0.2))
+	for s: float in [-1.0, 1.0]:
+		k.use(Kit.PANEL, 0.9, 0.02).box(Vector3(s * 0.785, 0.64, 1.28), Vector3(0.05, 0.72, 1.20), PETROL)
+		k.use(Kit.PANEL, 1.0, 0.012).box(Vector3(s * 0.758, 0.765, 1.02), Vector3(0.014, 0.165, 0.50), CREAM)
+		k.use(Kit.PANEL, 0.8, 0.03).box(Vector3(s * 0.775, 0.985, 1.26), Vector3(0.085, 0.07, 1.30), PETROL)
+		k.box(Vector3(s * 0.765, 0.42, 1.27), Vector3(0.05, 0.26, 1.24), SOOT)
+		k.use(Kit.CHROME, 0.2, 0.003).box(Vector3(s * 0.755, 0.865, 1.02), Vector3(0.02, 0.006, 0.52), chrome)
+		k.box(Vector3(s * 0.742, 0.80, 0.86), Vector3(0.016, 0.016, 0.09), chrome)
+		# Türfuge
+		k.use(Kit.LEATHER, 0.5, 0.0).box(Vector3(s * 0.7585, 0.66, 0.715), Vector3(0.012, 0.68, 0.014), Color(0.04, 0.04, 0.045))
+		# B-, C- und D-Säule, dazu der Holm unter dem Dach
+		for d: Array in [[0.76, 0.74, 0.040], [1.33, 1.30, 0.036], [1.88, 1.72, 0.046]]:
+			k.use(Kit.PAINT, 0.45)
+			k.tube(PackedVector3Array([Vector3(s * 0.815, 0.98, d[0]), Vector3(s * 0.70, 1.56, d[1])]), PackedFloat32Array([d[2], d[2]]), PlayerCar.LACK.darkened(0.2), 12)
+			k.use(Kit.LEATHER, 0.5)
+			k.tube(PackedVector3Array([Vector3(s * 0.775, 0.98, d[0]), Vector3(s * 0.722, 1.27, (d[0] + d[1]) * 0.5), Vector3(s * 0.660, 1.56, d[1])]), PackedFloat32Array([d[2], d[2] * 0.9, d[2]]), SOOT.darkened(0.25), 12)
+		k.use(Kit.LEATHER, 0.5)
+		k.tube(PackedVector3Array([Vector3(s * 0.665, 1.552, -0.38), Vector3(s * 0.68, 1.556, 0.6), Vector3(s * 0.665, 1.552, 1.74)]), PackedFloat32Array([0.026, 0.028, 0.026]), SOOT.darkened(0.25), 10)
+		# Gurt an der B-Säule
+		k.use(Kit.CLOTH, 0.2, 0.0).box(Vector3(s * 0.715, 1.13, 0.735), Vector3(0.006, 0.62, 0.042), Color(0.16, 0.15, 0.14), Vector3(0, 0, s * 0.13))
+		k.use(Kit.CHROME, 0.2, 0.004).box(Vector3(s * 0.666, 1.44, 0.728), Vector3(0.012, 0.045, 0.062), chrome)
+		k.use(Kit.LEATHER, 0.4, 0.004).box(Vector3(s * 0.752, 0.84, 0.735), Vector3(0.018, 0.07, 0.05), Color(0.10, 0.09, 0.09))
+	# Rückbank mit Wülsten und Ledersaum
+	k.use(Kit.TWEED, 0.0, 0.06)
+	k.box(Vector3(0, 0.38, 1.05), Vector3(1.42, 0.20, 0.50), cloth)
+	k.box(Vector3(0, 0.72, 1.34), Vector3(1.42, 0.62, 0.15), cloth, Vector3(0.18, 0, 0))
+	for x in 14:
+		var at := -0.624 + x * 0.096
+		k.tube(PackedVector3Array([Vector3(at, 0.70, 1.265), Vector3(at, 0.52, 1.225), Vector3(at, 0.475, 1.16), Vector3(at, 0.47, 0.95), Vector3(at, 0.42, 0.81)]), PackedFloat32Array([0.045, 0.047, 0.045, 0.047, 0.04]), cloth.lightened(0.05), 8)
+	k.use(Kit.LEATHER, 0.5, 0.03).box(Vector3(0, 1.02, 1.395), Vector3(1.44, 0.09, 0.17), SOOT, Vector3(0.18, 0, 0))
+	# Kofferraum: Abdeckung, Decke und Kiste, dahinter die Heckklappe
+	k.use(Kit.PANEL, 1.0, 0.012).box(Vector3(0, 0.80, 1.67), Vector3(1.50, 0.03, 0.42), TAN.darkened(0.35))
+	k.use(Kit.WOOD, 0.6, 0.012).box(Vector3(-0.38, 0.90, 1.66), Vector3(0.42, 0.17, 0.27), Color(0.40, 0.27, 0.16), Vector3(0, 0.12, 0))
+	k.use(Kit.CLOTH, 0.3, 0.03).box(Vector3(0.34, 0.855, 1.66), Vector3(0.52, 0.08, 0.30), Color(0.42, 0.20, 0.13), Vector3(0, -0.08, 0))
+	k.use(Kit.PANEL, 0.9, 0.02).box(Vector3(0, 0.62, 1.905), Vector3(1.58, 0.72, 0.05), PETROL)
+	k.use(Kit.PANEL, 0.8, 0.03).box(Vector3(0, 0.985, 1.89), Vector3(1.58, 0.07, 0.085), PETROL)
+	k.use(Kit.LEATHER, 0.5, 0.02).box(Vector3(0, 1.553, 1.74), Vector3(1.34, 0.05, 0.08), SOOT.darkened(0.25))
 
 
 func _mirror(pos: Vector3, size: Vector2, yaw: float, part: Vector2) -> void:
