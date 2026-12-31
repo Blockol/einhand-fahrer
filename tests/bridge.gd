@@ -28,6 +28,6 @@ func _process(_d: float) -> void:
 		return
 	var e := Expression.new()
 	if e.parse(str(cmd), ["Track", "T", "JavaScriptBridge"]) != OK:
-		print("PARSE ", e.get_error_text())
+		print("PARSE ", e.get_error_text(), " in ", cmd)
 		return
 	print("RES ", cmd, " -> ", e.execute([Track, self, JavaScriptBridge], game))

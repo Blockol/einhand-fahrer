@@ -8,6 +8,12 @@ const RAW := "res://quellen/blend/cars/"
 
 func _initialize() -> void:
 	Kit.baking = true
+	# Nur die Formen der großen Ereignisse neu rechnen: -- neu
+	if "neu" in OS.get_cmdline_user_args():
+		_big()
+		print("GEBACKEN")
+		quit()
+		return
 	var dir := DirAccess.open(RAW)
 	if dir:
 		for f in dir.get_files():
@@ -46,6 +52,7 @@ func _initialize() -> void:
 		_save("boulder_%d" % n, RoadEvents._boulder(n))
 	for id: String in ["works_cone", "works_board", "works_sign", "works_pile", "cam_box", "ramp"]:
 		_save(id, RoadEvents._model(id))
+	_big()
 	for id: String in Cockpit.PIECES:
 		if id.ends_with("shell"):
 			_cabin(id, "van" if id.begins_with("van") else "wagon")
@@ -153,6 +160,18 @@ func _axles(id: String, d: Dictionary) -> void:
 		Cut.surface(m, s, key)
 	if m.get_surface_count() > 0:
 		_save("car_%s_axles" % id, m)
+
+
+func _big() -> void:
+	for id: String in Perils.PARTS:
+		if id != "works_sign":
+			_save(id, Perils.PARTS[id].call())
+	for n in 3:
+		_save("cow_body_%d" % n, Cow._body(n))
+		_save("cow_head_%d" % n, Cow._head(n))
+		_save("cow_tail_%d" % n, Cow._whip(n))
+		_save("cow_thigh_%d" % n, Cow._thigh(n))
+		_save("cow_shin_%d" % n, Cow._shin(n))
 
 
 func _car(id: String) -> void:

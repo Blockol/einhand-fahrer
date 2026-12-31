@@ -30,6 +30,7 @@ var hand := Hand.new()
 var slots := Slots.new()
 var shop := Shop.new()
 var events := RoadEvents.new()
+var perils := Perils.new()
 var goals := Goals.new(self)
 ## Fahrt auf der Strecke des Tages
 var daily := false
@@ -38,6 +39,9 @@ var _near_n := 0
 var _near_t := 0.0
 ## Sprung über eine Rampe: Höhe, Steigtempo, Nase und Absprungort. Nur fürs Auge, die Fahrt rechnet flach weiter und bleibt so bei allen gleich.
 var _hop := 0.0
+## Andenken auf dem Armaturenbrett, im Mehrspieler die des Hosts. _water: wie tief das Auto im Bach steht.
+var keeps: Array = []
+var _water := 0.0
 var _hop_v := 0.0
 var _hop_nose := 0.0
 var _hop_s := -1.0
@@ -56,7 +60,7 @@ var coop := Coop.new()
 var run_seed := 0
 var death_text := ""
 
-var save := {"best": 0, "tickets": 10, "unlocked": [], "goals": {"open": [], "next": 0}, "total": 0, "runs": 0, "day": "", "day_best": 0}
+var save := {"best": 0, "tickets": 10, "unlocked": [], "goals": {"open": [], "next": 0}, "total": 0, "runs": 0, "day": "", "day_best": 0, "keeps": []}
 var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0, "car": "wagon"}
 var setup := Parts.default_setup()
 
@@ -183,6 +187,8 @@ func _ready() -> void:
 	shop.visible = false
 	events.game = self
 	add_child(events)
+	perils.game = self
+	add_child(perils)
 	_truck.visible = false
 	add_child(_truck)
 	# Dieselbe Scheibe von außen, damit man Risse und Schmutz auch dort sieht.
@@ -324,6 +330,8 @@ func _warm_up() -> void:
 			n += 1
 	track.show_props(stage)
 	events.show_all(stage)
+	perils.show_all(stage)
+	cockpit.show_keeps([0, 1, 2, 3])
 	Station.build(stage, track, 40, Vector3(-18, 0, -30), 0.0)
 	var machine := Slots.new()
 	stage.add_child(machine)
@@ -498,6 +506,7 @@ func _new_run(fixed_seed := -1) -> void:
 	jobs_done = 0
 	jobs.reset()
 	events.reset()
+	perils.reset()
 	goals.reset()
 	_near_n = 0
 	_near_t = 0.0
@@ -505,6 +514,8 @@ func _new_run(fixed_seed := -1) -> void:
 	_hop_v = 0.0
 	_hop_nose = 0.0
 	_hop_s = -1.0
+	keeps = save["keeps"].duplicate()
+	cockpit.show_keeps(keeps)
 	_truck_at = -1
 	_awarded = 0
 	_nitro = 3.0
@@ -1079,6 +1090,15 @@ func apply(cmd: String, args: Array) -> void:
 				_hit_glass()
 			else:
 				_hit_wheel(clampi(int(args[0]), 0, 3))
+		"keep":
+			# Andenken vom Tisch nehmen: Alle im Auto bekommen es.
+			if perils.has_gift(bay) and not coop.guest:
+				bay["st"] = 3
+				coop.share("keep", [bay["gift"]], true)
+				keep(bay["gift"])
+				if not bay["gift"] in keeps:
+					keeps.append(bay["gift"])
+					cockpit.show_keeps(keeps)
 		"ring":
 			if not bay.is_empty() and bay["kind"] == "shop":
 				jobs.ring(bay)
@@ -1122,6 +1142,8 @@ func is_out() -> bool:
 func _horn() -> void:
 	var loud: bool = setup["horn"] != ""
 	Sfx.play("airhorn" if loud else "horn")
+	if not coop.guest:
+		perils.honk(loud)
 	for c in traffic.cars:
 		var d: float = c["s"] - s
 		if c["dir"] == 1 and d > 0.0 and d < (90.0 if loud else 45.0) and absf(c["lat"] - lat) < 2.5 and c["kind"] == "normal":
@@ -1256,6 +1278,9 @@ func _drive(delta: float, live := true) -> void:
 		swing = clampf(swing + (sin(s * 0.21) * 1.5 * (1.0 - catch * 0.8) + steer / MAX_STEER * 2.5) * wild * 2.4 * delta, -1.5, 1.5)
 	else:
 		swing = move_toward(swing * exp(-1.7 * delta), 0.0, 0.05 * delta)
+	if _water > 0.3 and absf(vf) > 15.0:
+		# Zu schnell ins Wasser: Das Auto schwimmt auf.
+		swing = clampf(swing + (sin(s * 0.33) + steer / MAX_STEER * 1.6) * (absf(vf) - 15.0) * 0.34 * delta, -1.1, 1.1)
 	if steer * swing < 0.0:
 		swing = move_toward(swing * exp(-4.0 * catch * delta), 0.0, 0.6 * catch * delta)
 	hold = lerpf(hold, 1.0, catch)
@@ -1304,6 +1329,8 @@ func _drive(delta: float, live := true) -> void:
 		slow += 5.0 if absf(vf) > 5.0 else 0.5
 	elif surface == "mud" and setup["wheels"] != "offroad":
 		slow += 2.2 if absf(vf) > 6.0 else 0.0
+	if _water > 0.0:
+		slow += _water * clampf((absf(vf) - 5.0) * 0.55, 0.0, 7.0)
 	vf = move_toward(vf, 0.0, slow * delta)
 	fuel = maxf(fuel - (absf(vf) * 0.018 + gas * 0.07 + 0.006) * _part("engine", "fuel") * _part("wheels", "fuel") * (0.65 if setup["tank"] != "" else 1.0) * delta, 0.0)
 
@@ -1338,6 +1365,7 @@ func _drive(delta: float, live := true) -> void:
 	# Böen drücken zur Seite. Sie hängen nur vom Ort ab, damit sie bei allen Spielern gleich sind.
 	if weather.kind in ["dust", "storm"] and not track.roofed(s):
 		pos += Track.side(track.heading(s)) * sin(s * 0.031) * sin(s * 0.0173 + 1.0) * (1.5 if weather.kind == "dust" else 0.8) * clampf(absf(vf) / 14.0, 0.0, 1.0) * delta
+	perils.sway(delta)
 	_guide(delta, vf)
 	_halt(delta)
 	if live:
@@ -1359,6 +1387,12 @@ func _find_surface() -> void:
 	if track.main.dirt[track.index(s)] > 0.5:
 		surface = "snow" if track.biome_at(s) == Track.Biome.SNOW else "trail"
 		_shake = maxf(_shake, vel.length() * 0.0035)
+	_water = perils.depth(s)
+	if _water > 0.3:
+		surface = "wet"
+	if track.main.mark[track.index(s)] == 2:
+		# Die alten Bohlen rütteln das Auto durch.
+		_shake = maxf(_shake, minf(vel.length() * 0.016, 0.4))
 	for h in track.hazards:
 		if absf(h["s"] - s) < h["len"] * 0.5 + 1.0 and absf(h["lat"] - lat) < h["wid"] + 0.3:
 			surface = h["kind"]
@@ -1422,6 +1456,11 @@ func _collide() -> void:
 		var push := Traffic.overlap(here, head, _half(), Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"])
 		if push != Vector2.ZERO:
 			_bounce(push, Vector3.ZERO, o["name"])
+	for o: Array in perils.solids():
+		var push := Traffic.overlap(here, head, _half(), Vector2(o[0].x, o[0].z), o[1], o[2])
+		if push != Vector2.ZERO:
+			_bounce(push, Vector3.ZERO, o[3])
+			perils.honk(false)
 	for st in track.stations:
 		if st["gate"] < 0.55 and absf(st["i"] * Track.STEP - s) < 60.0:
 			var turn := Basis(Vector3.UP, track.main.head[st["i"]])
@@ -2176,7 +2215,7 @@ func _present(delta: float) -> void:
 	body.rotation = Vector3(tilt + _hop_nose, head, 0)
 	if coop.guest:
 		weather.hour = fposmod(weather.hour, 24.0)
-	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest):
+	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest, track.mist(s)):
 		if state in [State.DRIVE, State.OUT] and not _warming:
 			ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1])
 	_tunnel = move_toward(_tunnel, 1.0 if track.roofed(s) else 0.0, delta * 1.6)
@@ -2210,6 +2249,7 @@ func _present(delta: float) -> void:
 	_show_bay()
 	if state != State.PAUSE or coop.hosting or coop.guest:
 		events.update(delta)
+		perils.update(delta)
 		goals.update()
 	_hand_and_cursor(inside)
 	_money_view(delta)
@@ -2306,6 +2346,10 @@ func _outside_view(beside := false) -> Array:
 		var nose := smoothstep(0.24, 0.44, n.x * out_side)
 		# Der Bus ist länger und höher, also steht man weiter weg und beugt sich höher über die Haube.
 		var big := _half().y - 1.95
+		# Liegt ein Andenken auf dem Tisch hinter einem, dreht man sich dorthin um, bis die Hand nach vorn oder hinten geht.
+		if perils.has_gift(bay) and out_side > 0.0 and not beside and absf(n.x) < 0.55:
+			var d := body.to_local(perils.gift_at(bay))
+			return [Vector3(1.22 + big * 0.1, 1.62, d.z + 0.05), d + Vector3(0, 0.02, 0)]
 		return [Vector3(out_side * (3.1 + big), 1.1 + big * 0.4, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95 + big * 0.7, -2.6 - big * 1.8), nose), Vector3(0, 0.75 + big * 0.3, n.x * (1.6 + big) * -out_side).lerp(Vector3(out_side * 0.3, 0.65 + big, 0.9 - big), nose)]
 
 
@@ -2498,6 +2542,8 @@ func _hand_and_cursor(inside: bool) -> void:
 		if not station.is_empty() and _looking_at_pump() and id in ["", "glass", "exit_r"]:
 			hint = "Zapfhahn" if _near(_nozzle, 90.0) else ""
 			target = r[0] + r[1] * 0.7
+		if perils.has_gift(bay) and _spot_near(perils.gift_at(bay), 130.0):
+			hint = "Steig rechts aus, um das Andenken zu holen"
 		for it in _items:
 			if _near(it["node"], 95.0) and _reachable(it):
 				hint = {"money": "Greifen und auf den Stapel unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen", "crow": "Packen und hinauswerfen", "dog": "Den Hund mitnehmen" if it.has("spot") else "Schraube", "radio": "Das alte Radio", "parcel": "Das Paket für den Alten", "eggs": "Rohe Eier: nicht anstoßen", "note": "Freddys Zettel: Fang ihn für den Alten", "ice": "Kühlbox mit Eis: Beeil dich", "photo": "Dein Blitzerfoto: Fang es für den Alten"}[it["kind"]]
@@ -2592,6 +2638,10 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 	var car := outside.spec()
 	var half := _half()
 	var out := {"wheel": -1, "glass": false, "door": false, "hint": "", "pos": r[0] + r[1] * 2.4, "count": ""}
+	if perils.has_gift(bay) and _spot_near(perils.gift_at(bay), 130.0):
+		out["hint"] = "Andenken mitnehmen"
+		out["pos"] = body.to_local(perils.gift_at(bay) + Vector3.UP * 0.12)
+		return out
 	for i in 4:
 		var w: Vector3 = car["wheels"][i]
 		if w.x * out_side < 0.0:
@@ -2633,6 +2683,10 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 func _press_outside() -> void:
 	if stepping():
 		return
+	if perils.has_gift(bay) and _spot_near(perils.gift_at(bay), 130.0):
+		hand.punch = 0.5
+		act("keep")
+		return
 	var hit := _pick_outside(_ray())
 	if hit["door"]:
 		_enter_car()
@@ -2673,6 +2727,19 @@ func _hit_wheel(i: int) -> void:
 
 
 ## Für die dauerhaften Ziele aller Mitfahrenden zählen. Nur Host oder allein.
+func keep(kind: int) -> void:
+	sfx.local("coin")
+	var text: Array = Perils.GIFTS[kind]
+	if kind in save["keeps"]:
+		save["tickets"] += 2
+		ui.toast(text[0], "So eins hast du schon. Dafür gibt es 2 Tickets")
+	else:
+		save["keeps"].append(kind)
+		ui.toast("Andenken gefunden: " + text[0], "%s. Es steht jetzt auf deinem Armaturenbrett (%d von %d)" % [text[1][0].to_upper() + text[1].substr(1), save["keeps"].size(), Perils.GIFTS.size()])
+	goals.count("keep")
+	_store()
+
+
 func tally(id: String, n := 1) -> void:
 	if coop.guest:
 		return
@@ -2992,6 +3059,8 @@ func _touch() -> void:
 	var here := Vector2(pos.x, pos.z)
 	for o in track.obstacles:
 		_push_off(Traffic.overlap(here, head, _half(), Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"]), Vector3.ZERO)
+	for o: Array in perils.solids():
+		_push_off(Traffic.overlap(here, head, _half(), Vector2(o[0].x, o[0].z), o[1], o[2]), Vector3.ZERO)
 	for c in traffic.cars:
 		if absf(c["s"] - s) < 12.0 and c["ghost"] <= 0.0:
 			_push_off(Traffic.overlap(here, head, _half(), Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"]), Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"])
@@ -3084,6 +3153,17 @@ func _read_world(t: Dictionary) -> void:
 			b["st"] = 0
 			b["say"] = ""
 			b["offer"] = ""
+	var mine: Array = t["keeps"].map(func(x: float) -> int: return int(x))
+	if mine != keeps:
+		keeps = mine
+		cockpit.show_keeps(keeps)
+	for d: Array in t["perils"]:
+		for f in track.perils:
+			if f["i"] == int(d[0]):
+				if f["t"] <= 0.0 or absf(f["t"] - d[1]) > 0.4:
+					f["t"] = maxf(float(d[1]), 0.001)
+				f["a"] = float(d[2])
+				f["drops"] = d[3]
 	jobs_done = int(t["jobs"])
 	job = [] if t["job"].is_empty() or not Jobs.JOBS.has(t["job"][0]) else [str(t["job"][0]), int(t["job"][1]), int(t["job"][2]), int(t["job"][3])]
 	for d: Array in t["falls"]:

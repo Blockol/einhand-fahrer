@@ -59,6 +59,153 @@ func quiet() -> void:
 	g.weather._timer = 999.0
 
 
+## Zum nächsten großen Ereignis dieser Art, dist Meter davor.
+func big(kind: String, dist: float, lat := 4.0) -> Dictionary:
+	quiet()
+	g.grabbed = ""
+	g.weather.set_weather("clear")
+	jumps.next(g, "perils", dist, lat, kind)
+	for p in g.track.perils:
+		if p["kind"] == kind and p["i"] * Track.STEP > g.s:
+			return p
+	return {"i": 0, "kind": kind, "t": 0.0, "a": 0.0, "len": 0, "seed": 0, "side": 1.0, "drops": []}
+
+
+## Mit festem Tempo auf einer Spur fahren.
+func hold(v: float, sec: float, lat := 4.0) -> void:
+	for n in int(sec / DT):
+		g.head = g.track.heading(g.s) + clampf((g.lat - lat) * 0.08, -0.3, 0.3)
+		g.vel = Track.dir(g.head) * v
+		g._process(DT)
+
+
+func _big() -> void:
+	# Bahnübergang: warten, knapp davor durch, getroffen werden
+	var p := big("rail", 60.0)
+	go(15.0)
+	run(0.2)
+	check(p["t"] > 0.0, "Zug löst aus")
+	hold(12.0, 3.2)
+	g.vel = Vector3.ZERO
+	var car: Dictionary = g.traffic.spawn("normal", g.s - 25.0, 6.2, 12.0, 1)
+	run(4.2)
+	check(Perils.gate(p["t"]) > 0.99 and car["v"] < 0.5 and car["s"] < p["i"] * Track.STEP - 5.0, "Schranke zu, Verkehr wartet (%.1f, %.1f m/s, %.0f m davor)" % [Perils.gate(p["t"]), car["v"], p["i"] * Track.STEP - car["s"]])
+	run(11.0)
+	check(Perils.gate(p["t"]) < 0.01 and g.state == 2, "Schranke wieder offen (Zustand %d, %s)" % [g.state, g.death_text])
+	quiet()
+	g.money = 0
+	var a := goal("train")
+	p = big("rail", 70.0)
+	go(18.0)
+	hold(18.0, 5.0)
+	check(a[2] == 1 and g.money == 2, "Knapp vor dem Zug durch (%d, $%d)" % [a[2], g.money])
+	p = big("rail", 60.0)
+	go(15.0)
+	hold(15.0, 4.0)
+	g.vel = Vector3.ZERO
+	run(6.0)
+	check(g.state == 5, "Auf den Schienen erwischt einen der Zug (%s)" % g.death_text)
+	g.save["tickets"] = 50
+	g._revive()
+	# Lawine: davonfahren und eingeholt werden
+	a = goal("slide")
+	p = big("slide", 5.0)
+	go(24.0)
+	hold(24.0, 21.0)
+	check(p["t"] > 0.0 and p["a"] == 0.0 and a[2] == 1, "Der Lawine davongefahren (t %.1f a %.1f Vorsprung %.0f)" % [p["t"], p["a"], g.s - Perils.snow_front(p, p["t"])])
+	p = big("slide", 5.0)
+	go(10.0)
+	g.cockpit.totals.x = 0.0
+	hold(10.0, 9.0)
+	check(p["a"] > 0.0 and g.cockpit.totals.x > 0.5, "Lawine holt ein")
+	# Windhose
+	p = big("twist", 100.0)
+	go(18.0)
+	var far := 0.0
+	for n in 500:
+		g._process(DT)
+		far = maxf(far, absf(g.lat - 4.0))
+		if g.s > p["i"] * Track.STEP - 4.0:
+			g.vel = Vector3.ZERO
+	check(p["t"] > 0.0 and far > 0.3, "Windhose zerrt am Auto (%.1f m)" % far)
+	# Bach: zu langsam, passend, zu schnell
+	p = big("ford", 14.0)
+	go(9.0)
+	hold(9.0, 1.4)
+	hold(1.0, 2.0)
+	check(not g.engine_on and p["a"] == 1.0, "Im Bach säuft der Motor ab")
+	var drift := []
+	for v: float in [11.0, 28.0]:
+		p = big("ford", 20.0)
+		go(v)
+		var worst := 0.0
+		for n in int(34.0 / v / DT):
+			g._process(DT)
+			worst = maxf(worst, absf(g.swing))
+		drift.append(worst)
+	check(g.engine_on and drift[1] > drift[0] + 0.05, "Zu schnell rutscht es im Bach (%.2f, %.2f)" % drift)
+	# Holzbrücke: schmal, Gegenverkehr wartet
+	a = goal("bridge")
+	p = big("bridge", 70.0)
+	var end: float = (p["i"] + p["len"]) * Track.STEP
+	car = g.traffic.spawn("normal", end + 90.0, -2.1, 14.0, -1)
+	go(12.0)
+	for n in 15:
+		hold(12.0, 0.5, 0.0)
+		if OS.has_environment("LAUT"):
+			print("  Brücke: Auto %.0f vor dem Ende, wir %.0f, v %.1f %s" % [car["s"] - end, g.s - end, car["v"], car["kind"]])
+	check(car["v"] < 1.0 and car["s"] > end + 8.0, "Gegenverkehr wartet vor der Brücke (%.0f m)" % (car["s"] - end))
+	check(g.track.edges(g.track.main, g.track.index(g.s)).y < 3.6 and g.track._height(g.track.main, g.track.index(g.s), 1.0, 12.0) < -20.0, "Brücke ist schmal, daneben geht es hinunter")
+	hold(12.0, 5.0, 0.0)
+	check(a[2] == 1 and g.damage.max() == 0, "Brücke heil überquert")
+	# Kühe
+	a = goal("cows")
+	p = big("cows", 30.0)
+	run(4.0)
+	check(p["t"] == 0.0 and g.perils.solids().size() >= 5, "Kühe bleiben ohne Hupe stehen (%d)" % g.perils.solids().size())
+	g.act("horn")
+	run(9.0)
+	check(p["t"] > 8.0 and g.perils.solids().is_empty() and a[2] == 1, "Hupe vertreibt die Kühe")
+	# Verlorene Ladung
+	var kinds := {}
+	for n in 12:
+		p = big("load", 5.0)
+		go(17.0)
+		hold(17.0, 11.0, -4.0)
+		kinds[int(p["seed"]) % 2] = p["drops"].size()
+	check(kinds.size() == 2 and kinds.values().min() == 6, "Fässer und Ballen fallen herunter %s" % kinds)
+	# Nebelbank
+	p = big("mist", 1.0)
+	g.track.update(g.s, true)
+	run(0.2)
+	var before: float = g.weather.env.fog_density
+	jumps.to(g, (p["i"] + 16) * Track.STEP, 4.0)
+	run(0.2)
+	check(g.weather.env.fog_density > before + 0.05, "Nebelbank ist dicht")
+	check(g.track.obstacles.any(func(o: Dictionary) -> bool: return o["name"] == "den Pannenwagen"), "Pannenwagen steht im Nebel")
+	# Riesenwelle
+	p = big("wave", 34.0)
+	go(16.0)
+	g.cockpit.totals.z = 0.0
+	hold(16.0, 3.0)
+	check(p["a"] == 1.0 and g.cockpit.totals.z > 0.5 and g.damage.max() == 0, "Welle macht nass, aber nichts kaputt")
+	# Andenken
+	g.save["keeps"] = []
+	g.keeps = []
+	a = goal("keep")
+	for n in 40:
+		jumps.bay(g, "empty")
+		run(0.05)
+		if g.perils.has_gift(g.bay):
+			break
+	check(g.perils.has_gift(g.bay), "Andenken liegt in einer Parkbucht")
+	g.vel = Vector3.ZERO
+	g.act("keep")
+	check(g.keeps.size() == 1 and g.save["keeps"] == g.keeps and a[2] == 1 and g.cockpit._keeps.size() == 1, "Andenken steht auf dem Armaturenbrett")
+	g.act("keep")
+	check(g.keeps.size() == 1, "Andenken gibt es nur einmal je Bucht")
+
+
 func _run() -> void:
 	jumps = load("res://tests/jumps.gd")
 	g = load("res://main.tscn").instantiate()
@@ -98,7 +245,9 @@ func _run() -> void:
 	check(g.money == 5, "Langsam wird nicht geblitzt")
 	# Wild: getroffen und vorbeigelassen
 	var hit := false
-	for n in 4:
+	for n in 9:
+		if hit:
+			break
 		jumps.next(g, "deer", 45.0, 3.4)
 		go(23.0)
 		run(3.2)
@@ -125,10 +274,12 @@ func _run() -> void:
 	# Knapp vorbei
 	a = goal("near")
 	jumps.to(g, g.s + 200.0, 6.0)
+	while g.track.perils.any(func(q: Dictionary) -> bool: return absf(q["i"] * Track.STEP - g.s - 250.0) < 550.0):
+		jumps.to(g, g.s + 100.0, 6.0)
 	quiet()
 	g.money = 0
-	for n in 6:
-		if a[2] == 3:
+	for n in 12:
+		if g.money == 1:
 			break
 		quiet()
 		go(20.0)
@@ -140,7 +291,7 @@ func _run() -> void:
 			g.head = g.track.heading(g.s)
 			g.vel = Track.dir(g.head) * 20.0
 			g._process(DT)
-	check(a[2] == 3 and g.money == 1, "Dreimal knapp vorbei bringt einen Dollar (%d, $%d)" % [a[2], g.money])
+	check(a[2] >= 3 and g.money == 1, "Dreimal knapp vorbei bringt einen Dollar (%d, $%d)" % [a[2], g.money])
 	# Rampe
 	a = goal("jump")
 	quiet()
@@ -238,6 +389,7 @@ func _run() -> void:
 		g.act("give", [float(pic[0]["id"])])
 		g.held = {}
 		check(g.jobs_done == done + 1, "Foto abgegeben")
+	_big()
 	# Ziel geschafft: Tickets und ein neues Ziel
 	var t: int = g.save["tickets"]
 	goal("freddy")

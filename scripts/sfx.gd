@@ -16,6 +16,8 @@ const TAKES := {
 	"timber": [["baum_1", "baum_2"], 0.0],
 	"rocks": [["stein_1", "stein_2"], 1.0], "hooves": [["hufe"], -6.0], "flash": [["blitzer"], -3.0], "airhorn": [["zughupe"], -5.0],
 	"thunder": [["donner_1", "donner_2", "donner_3"], -4.0],
+	"bell_rail": [["glocke"], -4.0], "trainhorn": [["zughorn"], -2.0], "train": [["zug"], 1.0], "avalanche": [["lawine"], -1.0], "twister": [["wirbel"], -2.0],
+	"moo": [["kuh_1", "kuh_2"], -4.0], "plank": [["bohle_1", "bohle_2", "bohle_3"], -3.0], "wave": [["welle"], 1.0], "plash": [["platsch"], 0.0], "barrel": [["fass_1", "fass_2"], -3.0],
 	"gate_up": [["tor_auf"], 0.0], "gate_down": [["tor_zu"], 0.0],
 	"caw": [["kraehe_1", "kraehe_2", "kraehe_3", "kraehe_4"], -5.0], "wings": [["fluegel_1", "fluegel_2", "fluegel_3"], -3.0],
 }

@@ -321,6 +321,9 @@ func _message(id: String, d: Dictionary) -> void:
 					game.goals.count(str(ev[1][0]), int(ev[1][1]))
 				"near":
 					game.ui.near(int(ev[1][0]))
+				"keep":
+					if int(ev[1][0]) in [0, 1, 2, 3]:
+						game.keep(int(ev[1][0]))
 				"flash":
 					game.ui.white()
 				"strike":
@@ -404,7 +407,7 @@ func _read_input(id: String, d: Dictionary) -> void:
 
 ## Befehle kommen aus fremden Browsern: nur Bekanntes mit passenden Zahlen zulassen.
 func _guest_command(id: String, cmd: String, args: Array) -> void:
-	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "press": 0, "pull": 1, "ring": 0, "accept": 0, "give": 1}
+	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "press": 0, "pull": 1, "keep": 0, "ring": 0, "accept": 0, "give": 1}
 	if game.state in [0, 1, 5, 6] or counts.get(cmd, -1) != args.size():
 		return
 	for i in args.size():
@@ -466,7 +469,7 @@ func _world_state() -> Dictionary:
 		var e: Vector3 = it["node"].rotation
 		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), _r(e.x), _r(e.y), _r(e.z), it.get("by", ""), _r(it["feed"]), [it["bay"], _r(it["spot"].x), _r(it["spot"].y), _r(it["spot"].z), it.has("home")] if it.has("spot") else null])
 	return {"world": 1, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
-		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "deer": g.track.deer.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
+		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "deer": g.track.deer.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "keeps": g.keeps, "perils": g.track.perils.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0 and f["t"] < 60.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"]), _r(f["a"]), f["drops"].map(func(d: Array) -> Array: return d.map(func(x: float) -> float: return _r(x)))]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
 
 
 ## Gäste: den eigenen Eintrag nicht doppelt zeichnen.

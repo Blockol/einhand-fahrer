@@ -63,7 +63,7 @@ func update(delta: float, ps: float, plat: float, pv: float) -> void:
 	for c: Dictionary in cars.duplicate():
 		_drive(c, delta, ps, plat, pv)
 		var d: float = c["s"] - ps
-		if d < -130.0 or d > (280.0 if c["kind"] == "freddy" else 520.0) or c["s"] > limit or (c["alt"] and track.alt == null):
+		if d < -130.0 or d > (280.0 if c["kind"] == "freddy" else 520.0) or c["s"] > limit or c.get("gone", false) or (c["alt"] and track.alt == null):
 			c["node"].queue_free()
 			cars.erase(c)
 
@@ -148,6 +148,11 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 				var to: float = (w["i"] * Track.STEP - c["s"]) * c["dir"]
 				if w["t"] > 0.0 and w["t"] < 3.6 and to > 4.0 and to < 45.0:
 					want = minf(want, 0.0 if to < 22.0 else 6.0)
+			var told := _perils(c, goal, want, ps)
+			goal = told.x
+			want = told.y
+			if c.get("gone", false):
+				return
 		# Um einen umgestürzten Baum herumfahren.
 		for f in track.falls:
 			var to: float = (f["i"] * Track.STEP - c["s"]) * c["dir"]
@@ -175,6 +180,56 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 		c["lat"] = move_toward(c["lat"], clampf(goal, -7.2, 7.2), minf(absf(goal - c["lat"]) * 1.6, 5.0 if c["kind"] == "freddy" else 3.6) * delta * clampf(c["v"] / 6.0, 0.0, 1.0))
 	c["s"] += c["v"] * c["dir"] * delta
 	_place(c)
+
+
+## Wie der Verkehr mit den großen Ereignissen umgeht: Wunschspur und Wunschtempo.
+func _perils(c: Dictionary, goal: float, want: float, ps: float) -> Vector2:
+	var s: float = c["s"]
+	var dir: int = c["dir"]
+	for p in track.perils:
+		var at: float = p["i"] * Track.STEP
+		var end: float = at + p["len"] * Track.STEP
+		if s < at - 110.0 or s > end + 110.0:
+			continue
+		var to: float = (at - s) * dir
+		match p["kind"]:
+			"rail":
+				if p["t"] > 0.0 and p["t"] < Perils.TRAIN_GONE + 1.6 and to > 7.5 and to < 60.0:
+					want = minf(want, 0.0 if to < 22.0 else 7.0)
+			"ford":
+				if absf(to) < 16.0:
+					want = minf(want, 8.0)
+			"cows":
+				if Perils.blocked(p) and to > 5.0 and to < 65.0:
+					want = minf(want, 0.0 if to < 20.0 else 8.0)
+			"bridge":
+				# Einspurig: Wer entgegenkommt, wartet, bis das Auto der Spieler durch ist.
+				var entry := at - s if dir == 1 else s - end
+				var busy := dir == -1 and ps > at - 150.0 and ps < end + 6.0
+				for o in cars:
+					if o != c and o["dir"] != dir and not o["alt"] and o["s"] > at - 24.0 and o["s"] < end + 24.0 and (dir == -1 or o["s"] < end):
+						busy = true
+				if entry > 12.0 and entry < 80.0 and busy:
+					want = minf(want, 0.0 if entry < 48.0 else 7.0)
+				elif entry < 26.0 and entry > -(end - at) - 8.0:
+					goal = 0.0
+					want = minf(want, 11.0)
+			"mist":
+				if s > at and s < end:
+					want = minf(want, 11.0)
+				var w := Perils.wreck(p)
+				if dir == 1 and w.x - s < 70.0 and w.x - s > -8.0:
+					goal = 2.1 if w.y > 4.0 else 6.2
+					c["goal"] = goal
+			"slide":
+				if p["t"] > 0.0 and p["t"] < Perils.SNOW_TIME and p["a"] <= 0.0:
+					var front := Perils.snow_front(p, p["t"])
+					# Wer in der Schneewolke steckt, ist nicht mehr zu sehen und verschwindet.
+					if s < front - 6.0 and s > front - 40.0:
+						c["gone"] = true
+					elif dir == 1 and s > front:
+						want = maxf(want, 21.0)
+	return Vector2(goal, want)
 
 
 ## Ist diese Spur vor dem Wagen frei? Auf der Gegenfahrbahn zählt auch, was von weit her entgegenkommt.

@@ -267,6 +267,39 @@ func _ready() -> void:
 	}
 
 
+## Andenken auf dem Armaturenbrett, jedes hat seinen festen Platz.
+const KEEP_AT := [Vector3(0.62, 0.985, -0.66), Vector3(0.40, 0.985, -0.70), Vector3(0.20, 0.985, -0.72), Vector3(-0.64, 0.985, -0.66)]
+var _keeps: Array[Node3D] = []
+var _keep_v := 0.0
+var _keep_a := Vector2.ZERO
+
+
+func show_keeps(list: Array) -> void:
+	for n in _keeps:
+		n.queue_free()
+	_keeps.clear()
+	for id: int in list:
+		var m := MeshInstance3D.new()
+		m.mesh = Kit.baked("keep_%d" % id, Perils._keep.bind(id))
+		m.position = KEEP_AT[id]
+		m.set_meta("id", id)
+		add_child(m)
+		_keeps.append(m)
+
+
+## Sie wippen mit, wenn das Auto bremst, lenkt oder rüttelt.
+func _wobble(delta: float, kmh: float, steer: float) -> void:
+	if _keeps.is_empty():
+		return
+	var push := clampf((kmh - _keep_v) / maxf(delta, 0.004) * 0.006, -0.22, 0.22)
+	_keep_v = kmh
+	_keep_a = _keep_a.lerp(Vector2(push, steer * kmh * 0.0006), 1.0 - exp(-6.0 * delta))
+	for m in _keeps:
+		var t: float = Time.get_ticks_msec() * 0.001 + m.get_meta("id") * 1.7
+		var hum := minf(kmh, 90.0) * 0.00035
+		m.rotation = Vector3(_keep_a.x + sin(t * 17.0) * hum, -signf(m.position.x) * 0.35, _keep_a.y + sin(t * 13.0) * hum)
+
+
 func _put(id: String, parent: Node3D) -> void:
 	var n := MeshInstance3D.new()
 	n.mesh = _mesh_of(id)
@@ -1063,6 +1096,7 @@ func update(delta: float, g: Dictionary) -> void:
 		_dirty = false
 		_tex.update(_img)
 	(wheel.get_node("Spin") as Node3D).rotation.z = -g["steer"]
+	_wobble(delta, g["kmh"], g["steer"])
 	var pos: float = g["lever"]
 	lever.rotation.x = lerpf(lever.rotation.x, lerpf(-0.55, 0.55, pos), 1.0 - exp(-16.0 * delta))
 	handbrake.rotation.x = lerpf(handbrake.rotation.x, g["pull"] * 0.85, 1.0 - exp(-24.0 * delta))

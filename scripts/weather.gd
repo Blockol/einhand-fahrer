@@ -73,6 +73,8 @@ func _ready() -> void:
 	dome.mesh = s
 	_sky = ShaderMaterial.new()
 	_sky.shader = load("res://shaders/sky.gdshader")
+	# Immer zuerst zeichnen, sonst übermalt der Himmel alles Durchsichtige vor ihm.
+	_sky.render_priority = -20
 	dome.material_override = _sky
 	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dome)
@@ -179,7 +181,8 @@ func shelter(boxes: Array[Transform3D]) -> void:
 
 
 ## Gibt true zurück, wenn sich das Wetter gerade geändert hat.
-func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: bool, follow := false) -> bool:
+## bank: Nebelbank an dieser Stelle der Straße, 0 bis 1.
+func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: bool, follow := false, bank := 0.0) -> bool:
 	hour = fmod(hour + delta * 24.0 / 480.0, 24.0)
 	position = pos
 	_rain.position = Vector3(0, 11, 0) + vel * 0.6
@@ -239,6 +242,10 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 		var sand := Color(0.70, 0.50, 0.30) * (0.10 + 0.90 * daylight)
 		top = top.lerp(sand * 0.92, 0.85 * _sand)
 		hor = hor.lerp(sand, 0.90 * _sand)
+	if bank > 0.0:
+		var milk := Color(0.62, 0.68, 0.68).lerp(_hor, 0.25) * (0.10 + 0.90 * daylight)
+		top = top.lerp(milk, 0.95 * bank)
+		hor = hor.lerp(milk, 0.92 * bank)
 	# Ein Blitz flackert zwei-, dreimal und taucht alles kurz in kaltes Licht.
 	_bolt_t += delta
 	var bolt := 0.0
@@ -254,7 +261,7 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	_sky.set_shader_parameter("horizon", hor)
 	_sky.set_shader_parameter("sun_dir", sun.global_basis.z)
 	_sky.set_shader_parameter("glow", _sun.lerp(Color(1, 0.55, 0.25), amber) * daylight * dull)
-	_sky.set_shader_parameter("haze", 0.75 * cloud)
+	_sky.set_shader_parameter("haze", maxf(0.75 * cloud, bank))
 	_sky.set_shader_parameter("stars", (1.0 - daylight) * (1.0 - cloud))
 	env.background_color = hor
 	RenderingServer.global_shader_parameter_set("sky_top", top)
@@ -266,10 +273,10 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	if strong_lamps:
 		want *= 0.72
 	_fog = lerpf(_fog, want, 1.0 - exp(-0.22 * delta))
-	env.fog_density = _fog
+	env.fog_density = _fog + bank * 0.06
 	env.ambient_light_color = Color(0.30, 0.38, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
 	env.ambient_light_energy = lerpf(0.66, 0.55, daylight) + bolt * 1.1
 	sun.light_energy = lerpf(0.16, 0.85, daylight) * dull * (0.75 if kind == "storm" else 1.0) + bolt * 0.9
 	sun.light_color = Color(0.58, 0.68, 0.90).lerp(_sun.lerp(Color(1, 0.55, 0.28), amber), daylight)
-	Cars.night(1.0 - daylight, _fog)
+	Cars.night(1.0 - daylight, _fog + bank * 0.06)
 	return changed

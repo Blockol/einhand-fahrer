@@ -290,11 +290,13 @@ func _track(a: Track, b: Track, tag: String) -> void:
 	var both := func(q: Dictionary) -> bool: return q.get("s", q.get("i", 0) * Track.STEP) > from and q.get("s", q.get("i", 0) * Track.STEP) < (n - 45) * Track.STEP
 	var hz := func(t: Track) -> Array: return t.hazards.filter(both).map(func(h: Dictionary) -> String: return "%s%d" % [h["kind"], int(h["s"])])
 	check(hz.call(a) == hz.call(b), tag + "Matsch, Eis und Geröll liegen anders")
-	var by := func(t: Track) -> Array: return t.bays.map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["st"], q["win"], roundf(q["pull"]), q["offer"], q["say"]])
+	var by := func(t: Track) -> Array: return t.bays.map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["gift"], q["st"], q["win"], roundf(q["pull"]), q["offer"], q["say"]])
 	check(by.call(a) == by.call(b), tag + "Parkbuchten %s statt %s" % [by.call(b), by.call(a)])
 
 
 	var fl := func(t: Track) -> Array: return t.falls.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["side"], q["down"]]) + t.flocks.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["lat"]])
+	var pe := func(t: Track) -> Array: return t.perils.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["side"], q["seed"], q["len"]])
+	check(pe.call(a) == pe.call(b), tag + "Große Ereignisse %s statt %s" % [pe.call(b), pe.call(a)])
 	check(fl.call(a) == fl.call(b), tag + "Bäume und Krähen %s statt %s" % [fl.call(b), fl.call(a)])
 
 
@@ -408,7 +410,7 @@ func _play() -> void:
 	check(a.engine_on and not a.handbrake_on, "Host hat Schlüssel und Handbremse nicht bekommen")
 	same("Start", 2)
 	gloves(2)
-	if part == 2:
+	if part >= 2:
 		as_player(2, func(g: Node) -> void: g._on_action("join", "TEST"))
 		run(3.0)
 		gloves(3)
@@ -418,8 +420,10 @@ func _play() -> void:
 		gloves(3)
 	else:
 		_drive()
-	if part != 1:
+	if part in [0, 2]:
 		_things()
+	if part in [0, 3]:
+		_perils()
 
 
 ## Fahren: alle Aufteilungen, Abzweigung, spät dazukommen, Naturweg, Untergründe
@@ -869,3 +873,66 @@ func _things() -> void:
 	same("Neue Runde", 2)
 	print("Daten: Host %.0f Nachrichten, im Schnitt %.0f Bytes" % [lines[0].count, float(lines[0].bytes) / maxi(lines[0].count, 1)])
 	await process_frame
+
+
+## Dritter Teil: die großen Ereignisse und die Andenken.
+func _perils() -> void:
+	var a := games[0]
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	# Große Ereignisse: gleicher Ablauf bei allen
+	for what: Array in [["rail", 60.0, 9.0], ["slide", 4.0, 10.0], ["twist", 90.0, 14.0], ["ford", 30.0, 12.0], ["bridge", 26.0, 12.0], ["cows", 40.0, 5.0], ["load", 4.0, 16.0], ["mist", 20.0, 12.0], ["wave", 34.0, 15.0]]:
+		heal()
+		as_player(0, func(g: Node) -> void:
+			g._item_timer = 99.0
+			jumps.next(g, "perils", what[1], 4.0, what[0]))
+		run(0.6)
+		a.traffic.clear()
+		a.traffic._special = 99.0
+		for n in 32:
+			as_player(0, func(g: Node) -> void:
+				if n < 24 or what[0] in ["slide", "load"]:
+					g.gear = "D"
+					g.head = g.track.heading(g.s) + clampf((g.lat - (0.0 if what[0] == "bridge" else 4.0)) * 0.08, -0.3, 0.3)
+					g.vel = Track.dir(g.head) * what[2]
+				else:
+					g.handbrake_on = true)
+			if what[0] == "cows" and n == 6:
+				as_player(1, func(g: Node) -> void: g.act("horn"))
+			run(0.1)
+		var state := []
+		for g in games:
+			for f in g.track.perils:
+				if f["kind"] == what[0] and absf(f["i"] * Track.STEP - g.s) < 130.0:
+					state.append([f["t"], f["a"], f["drops"].size()])
+					break
+		check(state.size() == 3, "%s fehlt bei jemandem %s" % [what[0], state])
+		if state.size() == 3 and not what[0] in ["ford", "bridge", "mist"]:
+			check(state[0][0] > 0.5, "%s hat nicht ausgelöst" % what[0])
+			for n in [1, 2]:
+				check(absf(state[n][0] - state[0][0]) < 0.45 and absf(state[n][1] - state[0][1]) < 0.1, "%s läuft verschieden %s" % [what[0], state])
+		heal()
+		a.handbrake_on = true
+		calm(1.2)
+		same("Ereignis " + what[0])
+		a.handbrake_on = false
+	check("bell_rail" in heard[1] and "avalanche" in heard[1] and "moo" in heard[1] and "wave" in heard[1], "Geräusche der großen Ereignisse fehlen beim Gast %s" % [heard[1]])
+	# Andenken: Ein Gast nimmt es, alle bekommen es.
+	for g in games:
+		g.save["keeps"] = []
+		g.keeps = []
+		g.cockpit.show_keeps([])
+	heal()
+	as_player(0, func(g: Node) -> void:
+		for n in 40:
+			jumps.bay(g, "empty")
+			if g.track.bays.any(func(q: Dictionary) -> bool: return g.perils.has_gift(q) and absf(q["i"] * Track.STEP - g.s) < 2.0):
+				break)
+	a.handbrake_on = true
+	calm(1.0)
+	check(a.perils.has_gift(a.bay), "Kein Andenken gefunden, %s, s %.0f lat %.1f v %.1f Zustand %d" % [a.bay, a.s, a.lat, a.vel.length(), a.state])
+	as_player(1, func(g: Node) -> void: g.act("keep"))
+	run(0.8)
+	for g in games:
+		check(g.keeps.size() == 1 and g.save["keeps"].size() == 1 and g.cockpit._keeps.size() == 1 and not g.perils.has_gift(g.bay), "Andenken fehlt bei jemandem %s %s" % [g.keeps, g.save["keeps"]])
+	same("Andenken")
+	a.handbrake_on = false
