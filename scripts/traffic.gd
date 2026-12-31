@@ -121,8 +121,15 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 			"race":
 				goal += sin(c["phase"] * 1.4) * 0.5
 			"freddy":
-				# Wechselt ab und zu die Spur, macht aber nie ganz zu.
-				goal = 2.1 if sin(c["phase"] * 0.55) > 0.0 else 6.2
+				# Schlängelt sich durch: nimmt die erste freie Spur, zur Not kurz die Gegenfahrbahn.
+				if not _free(c, c["goal"], ps, plat):
+					for lane: float in [2.1, 6.2, -2.1]:
+						if _free(c, lane, ps, plat):
+							c["goal"] = lane
+							break
+				elif c["goal"] < 0.0 and _free(c, 2.1, ps, plat):
+					c["goal"] = 2.1
+				goal = c["goal"]
 		# Um einen umgestürzten Baum herumfahren.
 		for f in track.falls:
 			var to: float = (f["i"] * Track.STEP - c["s"]) * c["dir"]
@@ -131,7 +138,7 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 				want = minf(want, 10.0)
 		# Hinter langsameren Autos und dem Spieler bremsen.
 		for o in cars:
-			if o != c and o["alt"] == c["alt"] and absf(o["lat"] - c["lat"]) < 2.1:
+			if o != c and not c.get("rush", false) and o["alt"] == c["alt"] and absf(o["lat"] - c["lat"]) < 2.1:
 				var gap: float = (o["s"] - c["s"]) * c["dir"]
 				if gap > 0.0 and gap < 8.0 + c["v"] * 1.1:
 					want = minf(want, maxf(o["v"] * o["dir"] * c["dir"], 0.0) * clampf((gap - 7.0) / 6.0, 0.0, 1.0))
@@ -147,9 +154,20 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 			want = 0.0 if dist < 10.0 else 6.0
 			c["goal"] = -6.2 if plat > -4.0 else -2.1
 		c["v"] = move_toward(c["v"], want, (11.0 if want < c["v"] else 3.5) * delta)
-		c["lat"] = move_toward(c["lat"], clampf(goal, -7.2, 7.2), minf(absf(goal - c["lat"]) * 1.6, 3.6) * delta * clampf(c["v"] / 6.0, 0.0, 1.0))
+		c["lat"] = move_toward(c["lat"], clampf(goal, -7.2, 7.2), minf(absf(goal - c["lat"]) * 1.6, 5.0 if c["kind"] == "freddy" else 3.6) * delta * clampf(c["v"] / 6.0, 0.0, 1.0))
 	c["s"] += c["v"] * c["dir"] * delta
 	_place(c)
+
+
+## Ist diese Spur vor dem Wagen frei? Auf der Gegenfahrbahn zählt auch, was von weit her entgegenkommt.
+func _free(c: Dictionary, lane: float, ps: float, plat: float) -> bool:
+	if absf(plat - lane) < 2.6 and ps - c["s"] > -7.0 and ps - c["s"] < 38.0:
+		return false
+	for o in cars:
+		var gap: float = o["s"] - c["s"]
+		if o != c and o["alt"] == c["alt"] and absf(o["lat"] - lane) < 2.5 and gap > -7.0 and gap < (38.0 if o["dir"] == 1 else 150.0):
+			return false
+	return true
 
 
 func _place(c: Dictionary) -> void:

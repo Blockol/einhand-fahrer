@@ -6,3 +6,4 @@
 - Vor größeren Veröffentlichungen auch andere Leitungen prüfen: `godot --headless --audio-driver Dummy --path . -s tests/coop_test.gd -- <seed> <ms> <schwankung> <verlust> <fps host> <fps gast> <hälfte 1|2>`, etwa `2 0 0 0 60 60`, `3 120 60 0.05 144 60`, `4 40 25 0.03 30 144`.
 - Ändert sich das Nachrichtenformat unverträglich, den Raum-Präfix in `web/net.js` erhöhen.
 - Nach Änderungen an Formen: `tools/bake.gd` ergänzen. Nach Änderungen an Shadern oder Materialien: `web/shader.json.gz` neu aufzeichnen (siehe README).
+- Aufträge des alten Kauzes: `tests/jobs_test.gd -- <seed>` spielt Eier, vertauschte Maus und Freddys Rennen bis zur Belohnung durch. Nach Änderungen am Verkehr oder an `scripts/jobs.gd` laufen lassen.
