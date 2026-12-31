@@ -199,7 +199,7 @@ func _hand_data() -> Array:
 			item = NOZZLE
 		"bill":
 			item = BILL
-	return [_r(h.position.x), _r(h.position.y), _r(h.position.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(h.target_curl), _r(h.target_flat), h.target_press, game.grabbed, game.is_out(), item, h.visible, game._mouth_open]
+	return [_r(h.position.x), _r(h.position.y), _r(h.position.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(h.target_curl), _r(h.target_flat), h.target_press, game.grabbed, game.is_out(), item, h.visible, game._mouth_open, h.style]
 
 
 static func _r(v: float) -> float:
@@ -349,7 +349,7 @@ func _message(id: String, d: Dictionary) -> void:
 
 
 func _read_hand(m: Dictionary, h: Array) -> void:
-	if h.size() < 15:
+	if h.size() < 16:
 		return
 	for i in 10:
 		if not h[i] is float or not is_finite(h[i]):
@@ -366,6 +366,8 @@ func _read_hand(m: Dictionary, h: Array) -> void:
 	m["item"] = int(h[12]) if h[12] is float else -1
 	m["hand"].visible = h[13] == true
 	m["mouth"] = h[14] == true
+	if h[15] is float and int(h[15]) != m["hand"].style:
+		m["hand"].style = int(h[15])
 
 
 func _read_input(id: String, d: Dictionary) -> void:
@@ -430,7 +432,7 @@ func _car_state() -> Dictionary:
 		var m: Dictionary = mates[id]
 		var p: Vector3 = m["pos"]
 		var q: Quaternion = m["rot"]
-		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["hand"].visible, m["mouth"], m["color"]]
+		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["hand"].visible, m["mouth"], m["hand"].style, m["color"]]
 	return {"car": 1, "run": g.run_seed, "n": g.track.main.pos.size(), "swaps": g.track.swaps, "t": g.stamp, "ack": _acks(), "s": _r(g.s), "lat": _r(g.lat), "rh": snappedf(g.head - g.track.heading(g.s), 0.0001), "v": _r(g.vel.dot(Track.dir(g.head))), "vr": _r(g.vel.dot(Track.side(g.head))), "swing": snappedf(g.swing, 0.001), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y), "fall": _r(g._fall), "shk": _r(g._shake),
 		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
 
@@ -463,7 +465,7 @@ func show_hands(own: String) -> void:
 		if id == own:
 			continue
 		var h: Array = hands[id]
-		_read_hand(_mate(id, int(h[15])), h)
+		_read_hand(_mate(id, int(h[16])), h)
 	for id: String in mates.keys():
 		if not hands.has(id):
 			mates[id]["hand"].queue_free()

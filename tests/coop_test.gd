@@ -232,6 +232,19 @@ func await_stop() -> void:
 
 
 ## Vergleicht alles, was gleich sein muss.
+## Jeder sieht an jeder Hand die Handschuhe, die sich der andere ausgesucht hat.
+func gloves(count: int) -> void:
+	for i in count:
+		var want := []
+		for k in count:
+			if k != i:
+				want.append(games[k].hand.style)
+		var got: Array = games[i].coop.mates.values().map(func(m: Dictionary) -> int: return m["hand"].style)
+		want.sort()
+		got.sort()
+		check(got == want, "Spieler %d sieht Handschuhe %s statt %s" % [i + 1, got, want])
+
+
 func same(when: String, count := 3) -> void:
 	var a := games[0]
 	for i in range(1, count):
@@ -362,6 +375,9 @@ func _play() -> void:
 	as_player(1, func(g: Node) -> void: g._on_action("join", "TEST"))
 	run(1.0, 2)
 	check(a.coop.players() == 2, "Beitreten")
+	a.hand.style = 1
+	b.hand.style = 4
+	c.hand.style = 2
 	as_player(0, func(g: Node) -> void: g._on_action("start", null))
 	run(0.5, 2)
 	as_player(0, func(g: Node) -> void: g._on_action("drive", null))
@@ -374,9 +390,15 @@ func _play() -> void:
 	run(0.4, 2)
 	check(a.engine_on and not a.handbrake_on, "Host hat Schlüssel und Handbremse nicht bekommen")
 	same("Start", 2)
+	gloves(2)
 	if part == 2:
 		as_player(2, func(g: Node) -> void: g._on_action("join", "TEST"))
 		run(3.0)
+		gloves(3)
+		# Umziehen während der Fahrt über das Pausenmenü
+		b.hand.style = 5
+		run(1.0)
+		gloves(3)
 	else:
 		_drive()
 	if part != 1:

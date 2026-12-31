@@ -47,7 +47,7 @@ var run_seed := 0
 var death_text := ""
 
 var save := {"best": 0, "tickets": 10, "unlocked": []}
-var options := {"gearbox": 0, "pedals": false, "code": ""}
+var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0}
 var setup := Parts.default_setup()
 
 var pos := Vector3.ZERO
@@ -161,7 +161,7 @@ func _ready() -> void:
 	add_child(_truck)
 	# Dieselbe Scheibe von außen, damit man Risse und Schmutz auch dort sieht.
 	var pane := cockpit.pane.duplicate() as MeshInstance3D
-	pane.position = Vector3(0, 0.022, -0.022)
+	pane.mesh = Cockpit.outer_pane()
 	outside.add_child(pane)
 	add_child(cam)
 	cam.near = 0.04
@@ -334,6 +334,9 @@ func _load() -> void:
 		for key: String in save:
 			save[key] = c.get_value("save", key, save[key])
 		options["gearbox"] = c.get_value("options", "gearbox", 0)
+		options["glove"] = clampi(int(c.get_value("options", "glove", 0)), 0, Hand.STYLES.size() - 1)
+		hand.style = options["glove"]
+		options["sens"] = clampf(float(c.get_value("options", "sens", 1.0)), 0.5, 1.6)
 
 
 func _store() -> void:
@@ -341,6 +344,8 @@ func _store() -> void:
 	for key: String in save:
 		c.set_value("save", key, save[key])
 	c.set_value("options", "gearbox", _my_gearbox if _my_gearbox >= 0 else options["gearbox"])
+	c.set_value("options", "glove", options["glove"])
+	c.set_value("options", "sens", options["sens"])
 	c.save(SAVE_PATH)
 
 
@@ -419,6 +424,17 @@ func _on_action(id: String, value: Variant) -> void:
 			options[id] = value
 			_store()
 			_show_lobby()
+		"sens":
+			options["sens"] = value
+			_store()
+		"glove":
+			options["glove"] = value
+			hand.style = value
+			_store()
+			if state == State.PAUSE:
+				ui.pause(options)
+			else:
+				_show_lobby()
 		"start", "again":
 			_new_run()
 			state = State.SHOP
@@ -573,7 +589,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_prev_state = state
 			state = State.PAUSE
 			_drop()
-			ui.pause()
+			ui.pause(options)
 		elif state == State.PAUSE:
 			_on_action("resume", null)
 
@@ -1009,7 +1025,7 @@ func _drive(delta: float, live := true) -> void:
 
 	if grabbed != "wheel" and not coop.grabbing("wheel"):
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
-	var angle := (steer / MAX_STEER) * 0.7 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
+	var angle := (steer / MAX_STEER) * 0.63 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
 	var max_turn := grip * hold * 11.5 / maxf(absf(vf), 1.0)
 	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
@@ -1206,7 +1222,7 @@ func _use_hand(delta: float) -> void:
 			var a := _wheel_angle()
 			var c := cam.unproject_position(cockpit.wheel.global_position)
 			if mouse.distance_to(c) > 22.0:
-				act("steer", [wrapf(a - _last_angle, -PI, PI)])
+				act("steer", [wrapf(a - _last_angle, -PI, PI) * options["sens"]])
 			_last_angle = a
 		"gas":
 			gas = 1.0
@@ -2040,8 +2056,9 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 				out["hint"] = "Rad in Ordnung"
 			return out
 	if cracks > 0:
-		var pane: Variant = AABB(Vector3(-0.72, 0.98, -1.0), Vector3(1.44, 0.6, 0.72)).intersects_ray(r[0], r[1])
-		if pane != null:
+		# Genau auf der Scheibe im Rahmen, nicht davor.
+		var pane: Variant = Plane(Cockpit.OUT_LOW, Cockpit.OUT_LOW + Vector3.RIGHT, Cockpit.OUT_TOP).intersects_ray(r[0], r[1])
+		if pane != null and absf(pane.x) < 0.72 and pane.y > 0.97 and pane.y < 1.53:
 			out["glass"] = true
 			out["pos"] = pane
 			out["hint"] = "Scheibe gesprungen, draufschlagen"

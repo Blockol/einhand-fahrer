@@ -251,6 +251,7 @@ func _middle(l: Label) -> Label:
 
 func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "") -> void:
 	open()
+	_glove_row(options)
 	var v := _centered(620)
 	if room["guest"]:
 		v.add_child(_middle(label("Raum %s" % options["code"], 46)))
@@ -314,6 +315,95 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 	start.custom_minimum_size.y = 76
 	v.add_child(start)
 	v.add_child(button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8)))
+
+
+## Eigene Handschuhe aussuchen: Jeder wählt für sich, auch wer nur mitfährt.
+func _glove_row(options: Dictionary) -> void:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.14, 0.78), 18))
+	p.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+	p.offset_right = -36
+	p.offset_left = -36
+	_screen.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	p.add_child(v)
+	v.add_child(_middle(label("DEINE HANDSCHUHE", 18, Color(0.75, 0.76, 0.8))))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	v.add_child(grid)
+	for i in Hand.STYLES.size():
+		var on: bool = options["glove"] == i
+		var b := button("", "glove", i, 16, Color(0.30, 0.31, 0.33, 0.85) if on else Color(0.20, 0.20, 0.21, 0.7), on)
+		b.custom_minimum_size = Vector2(160, 178)
+		var pic := TextureRect.new()
+		pic.texture = _glove_icon(i)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		pic.offset_top = 8
+		pic.offset_bottom = -34
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(pic)
+		var l := _middle(label(Hand.STYLES[i][0], 16))
+		l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		l.offset_top = -32
+		b.add_child(l)
+		grid.add_child(b)
+	var title := _middle(label("", 18, Color(0.75, 0.76, 0.8)))
+	v.add_child(title)
+	var bar := HSlider.new()
+	bar.min_value = 50
+	bar.max_value = 160
+	bar.step = 5
+	bar.value = options["sens"] * 100.0
+	bar.custom_minimum_size = Vector2(0, 34)
+	bar.focus_mode = Control.FOCUS_NONE
+	v.add_child(bar)
+	var show := func(x: float) -> void: title.text = "LENKEMPFINDLICHKEIT  %d %%" % int(x)
+	show.call(bar.value)
+	bar.value_changed.connect(func(x: float) -> void:
+		show.call(x)
+		action.emit("sens", x / 100.0))
+
+
+func _glove_icon(i: int) -> Texture2D:
+	var id := "glove%d" % i
+	if _icons.has(id):
+		return _icons[id]
+	var vp := SubViewport.new()
+	vp.size = Vector2i(220, 260)
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+	var h := Hand.new()
+	h.style = i
+	h.rotation = Vector3(0.1, 0.25, -0.12)
+	vp.add_child(h)
+	h.set_process(false)
+	h._process(0.0)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color.WHITE
+	env.ambient_light_energy = 0.6
+	var cam := Camera3D.new()
+	cam.environment = env
+	cam.fov = 24
+	cam.near = 0.02
+	vp.add_child(cam)
+	cam.look_at_from_position(Vector3(-0.01, 0.0, 0.66), Vector3(-0.016, 0.0, 0))
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-40, -35, 0)
+	sun.light_energy = 1.5
+	vp.add_child(sun)
+	_icons[id] = vp.get_texture()
+	return _icons[id]
 
 
 func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
@@ -506,8 +596,9 @@ func death(reason: String, dist: int, best: int, won: int, tickets: int, revive_
 	v.add_child(lob)
 
 
-func pause() -> void:
+func pause(options: Dictionary) -> void:
 	open()
+	_glove_row(options)
 	var v := _centered(420)
 	v.add_child(_middle(label("Pause", 44)))
 	v.add_child(button("Weiterfahren", "resume", null, 26))

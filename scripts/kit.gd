@@ -2,7 +2,7 @@ class_name Kit
 extends RefCounted
 ## Sammelt abgerundete Teile mit Farben und Oberflächen in einem einzigen Mesh.
 
-enum { PAINT, METAL, BURL, LEATHER, CLOTH, PLASTER, RUST, WOOD, CHROME, RUBBER, GLASS, MARKING, TWEED, FELT, CARPET, VINYL }
+enum { PAINT, METAL, BURL, LEATHER, CLOTH, PLASTER, RUST, WOOD, CHROME, RUBBER, GLASS, MARKING, TWEED, FELT, CARPET, VINYL, PANEL }
 
 static var _paint: ShaderMaterial
 static var _front: StandardMaterial3D

@@ -52,6 +52,7 @@ void fragment() {
 	else if (skin == 12) { fine = 2.0; scale = 2.6; relief = 1.1; rough = 0.97; }
 	else if (skin == 13) { fine = 3.0; scale = 1.7; relief = 0.7; rough = 0.97; }
 	else if (skin == 14) { fine = 4.0; scale = 2.2; relief = 1.4; rough = 1.0; }
+	else if (skin == 16) { fine = 0.0; scale = 3.0; relief = 0.22; rough = 0.66; gloss = 0.10; }
 	else if (skin == 15) { fine = 5.0; scale = 2.0; relief = 1.5; rough = 0.55; gloss = 0.12; }
 	vec3 bump = NORMAL;
 	vec3 tex;
@@ -75,14 +76,25 @@ void fragment() {
 	vec3 col = base * tex * 4.6;
 	if (skin == 2) { col = mix(vec3(0.050, 0.022, 0.010), vec3(0.330, 0.165, 0.062), clamp(tex.r * 2.3, 0.0, 1.0)) * base; }
 	else if (skin == 6) { col = rusty(tex) * base; }
-	if (skin >= 12) {
+	float mask = pick(vec3(uv * 0.33 + 0.37, 6.0)).r * 1.6 + (pick(vec3(uv * 1.35, 6.0)).r - 0.25) * 0.9;
+	if (skin == 16) {
+		// Altes, bemaltes Vinyl: ruhige Fläche mit scharf umrissenen Flecken, matten Wischern und blanken Kanten.
+		float n1 = pick(vec3(uv * 0.55 + 0.13, 6.0)).r + (pick(vec3(uv * 2.3 + 0.4, 6.0)).r - 0.25) * 0.35;
+		float n2 = pick(vec3(uv * 0.9 + 0.61, 6.0)).r;
+		col = base * (0.86 + tex.r * 0.62);
+		col *= 1.0 - wear * 0.34 * smoothstep(0.262, 0.274, n1);
+		col *= 1.0 - wear * 0.20 * smoothstep(0.30, 0.31, n2);
+		col = mix(col, col * 1.25 + 0.012, wear * 0.7 * smoothstep(0.20, 0.13, n2));
+		float rub = edge * smoothstep(0.35, 0.75, mask + edge * 0.35);
+		col = mix(col, base * 1.7 + vec3(0.030, 0.028, 0.022), rub * 0.55);
+		rough = mix(rough, 0.85, rub);
+	} else if (skin >= 12) {
 		// Unten im Fußraum und in den Ecken kommt weniger Licht an, dazu etwas Staub und Flecken.
 		col *= mix(0.45, 1.0, smoothstep(0.25, 0.80, opos.y));
 		col *= 0.90 + 0.45 * pick(vec3(uv * 0.9 + 0.2, 6.0)).r;
 	}
 	if (skin == 4) { col = base * mix(1.05, tex.r * 4.6, 0.28); }
 	if (skin == 10) { col = base * 0.6; }
-	float mask = pick(vec3(uv * 0.33 + 0.37, 6.0)).r * 1.6 + (pick(vec3(uv * 1.35, 6.0)).r - 0.25) * 0.9;
 	if (skin == 11 && mask < 0.30 + wear * 0.2) { discard; }
 	if (skin == 3 && wear > 0.0) {
 		// Abgewetztes Leder: helle, matte Stellen an Kanten und Griffen, dunkle Falten, etwas Staub.
@@ -93,7 +105,7 @@ void fragment() {
 		rough = mix(rough, 0.92, rub);
 		gloss *= 1.0 - rub;
 		col = mix(col, vec3(0.20, 0.165, 0.12), smoothstep(0.75, 1.0, onor.y) * 0.22 * smoothstep(0.15, 0.55, mask));
-	} else if (wear > 0.0 && skin != 11) {
+	} else if (wear > 0.0 && skin != 11 && skin != 16) {
 		// Abgeplatzter Lack: erst helle Grundierung, darunter Rost. Kanten zuerst, unten mehr Schmutz.
 		float t = 1.02 - wear * 0.75 - edge * (0.25 + wear * 0.3);
 		float chip = smoothstep(t - 0.035, t - 0.015, mask);

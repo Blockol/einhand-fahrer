@@ -1,12 +1,20 @@
 class_name Hand
 extends Node3D
-## Die eine Hand im abgenutzten Arbeitshandschuh. Die Finger krümmen, spreizen und legen sich flach an.
+## Eine Hand im Handschuh: weiches Netz mit Knochen für jeden Finger. Die Finger krümmen, spreizen und legen sich flach an.
 
-const PRESS := Color(1.45, 1.25, 0.95)
-const LEATHER := Color(0.72, 0.53, 0.34)
-const PATCH := Color(0.62, 0.42, 0.25)
-const CUFF := Color(0.42, 0.36, 0.29)
-const SEAM := Color(0.82, 0.72, 0.52)
+const PRESS := Color(1.4, 1.25, 1.0)
+## Auswahl im Startmenü: Name, Form, Farbton
+const STYLES := [
+	["Braunes Leder", "brown", Color(0.46, 0.335, 0.25)],
+	["Schwarzes Leder", "black", Color(0.50, 0.50, 0.52)],
+	["Graue Wolle", "wool", Color(0.52, 0.52, 0.54)],
+	["Helles Leder", "brown", Color(1.05, 0.98, 0.62)],
+	["Rote Wolle", "wool", Color(1.25, 0.24, 0.20)],
+	["Blaue Wolle", "wool", Color(0.28, 0.55, 0.80)],
+]
+## Finger: Ort, Spreizung, Länge des ersten Glieds. Gleiche Werte wie in tools/blender/gloves.py.
+const DEFS := [[-0.0295, 0.032, 0.13, 0.034], [-0.0105, 0.038, 0.035, 0.039], [0.0095, 0.037, -0.055, 0.036], [0.028, 0.029, -0.17, 0.028], [-0.033, -0.012, 0.78, 0.034]]
+const SLEEVE := Color(0.30, 0.35, 0.36)
 
 var curl := 0.1
 var target_curl := 0.1
@@ -16,88 +24,66 @@ var flat := 0.0
 var target_flat := 0.0
 var press := 0.0
 var target_press := 0.0
+## Farbe des Jackenärmels, daran erkennt man die Mitfahrer.
 var tint := Color.WHITE
-var _fingers: Array[Node3D] = []
-var _tips: Array[Node3D] = []
-var _roots: Array[Node3D] = []
-var _spread: Array[float] = []
+var style := 0:
+	set(v):
+		style = clampi(v, 0, STYLES.size() - 1)
+		if _skin:
+			_dress()
 var _model := Node3D.new()
+var _bones := Skeleton3D.new()
+var _skin: MeshInstance3D
+var _sleeve := MeshInstance3D.new()
 var _shown := 0.0
-var _mat: ShaderMaterial
+var _mat := ShaderMaterial.new()
 
 
 func _ready() -> void:
 	add_child(_model)
-	_mat = Kit.paint().duplicate()
-	_mat.set_shader_parameter("clip", 0.3)
-	_mat.set_shader_parameter("tone", tint)
-	# Handfläche liegt am Ursprung, Finger zeigen nach oben, der Handrücken zur Kamera.
-	var k := Kit.new().use(Kit.LEATHER, 0.55)
-	_limb(k, [[-0.05, 0.024, 0.0175], [-0.038, 0.0295, 0.0195], [-0.015, 0.0385, 0.021], [0.012, 0.042, 0.0195], [0.032, 0.0395, 0.0165], [0.044, 0.031, 0.011]], 20, LEATHER)
-	# Daumenballen
-	_limb(k, [[-0.03, 0.006, 0.006], [-0.022, 0.0145, 0.0145], [0.0, 0.0172, 0.017], [0.02, 0.0125, 0.0125], [0.028, 0.005, 0.005]], 14, LEATHER, Transform3D(Basis(Vector3.BACK, 0.5), Vector3(-0.026, -0.02, 0.002)))
-	# Verstärkung über den Knöcheln, zur Kamera hin
-	k.use(Kit.LEATHER, 0.8)
-	for d: Array in DEFS:
-		k.blob(Vector3(d[0], d[1] - 0.004, 0.0125), Vector3(0.0092, 0.0105, 0.0065), PATCH, 3, 14, 9, 0.0)
-	k.tube(PackedVector3Array([Vector3(-0.036, 0.012, 0.0125), Vector3(-0.018, 0.017, 0.0195), Vector3(0.002, 0.018, 0.021), Vector3(0.022, 0.015, 0.0175), Vector3(0.037, 0.009, 0.0105)]), PackedFloat32Array([0.0022, 0.0028, 0.0028, 0.0028, 0.0022]), PATCH.darkened(0.2), 8)
-	# Drei Ziernähte auf dem Handrücken
-	k.use(Kit.CLOTH, 0.0, 0.0)
-	for x: float in [-0.018, 0.0, 0.018]:
-		for n in 6:
-			var y := -0.022 + n * 0.0062
-			var z := 0.0212 * sqrt(maxf(1.0 - pow(x / 0.041, 2.0), 0.0)) + 0.0006
-			k.rod(Vector3(x * 0.92, y, z), Vector3(x * 0.95, y + 0.0038, z), 0.0008, SEAM, 5)
-	# Riemen am Handgelenk mit Schnalle, darunter Strickbund und Jackenärmel
-	k.use(Kit.LEATHER, 0.7)
-	_limb(k, [[-0.066, 0.0262, 0.0195], [-0.064, 0.0275, 0.0208], [-0.053, 0.0275, 0.0208], [-0.051, 0.0262, 0.0195]], 20, PATCH)
-	k.use(Kit.CHROME, 0.2, 0.0015).box(Vector3(0.004, -0.0585, 0.0215), Vector3(0.0135, 0.0125, 0.0025), Color(0.66, 0.60, 0.48))
-	k.use(Kit.LEATHER, 0.5).box(Vector3(0.004, -0.0585, 0.0226), Vector3(0.0085, 0.0075, 0.002), PATCH)
-	k.use(Kit.CLOTH)
-	_limb(k, [[-0.096, 0.0265, 0.0205], [-0.09, 0.0285, 0.0225], [-0.075, 0.0272, 0.021], [-0.062, 0.0245, 0.018]], 20, CUFF, Transform3D.IDENTITY, 10)
-	_limb(k, [[-0.150, 0.041, 0.034], [-0.120, 0.038, 0.031], [-0.094, 0.0345, 0.028], [-0.089, 0.0315, 0.0252], [-0.092, 0.024, 0.018]], 20, Color(0.38, 0.44, 0.40))
-	_show(k, _model)
-	for d: Array in DEFS:
-		_finger(Vector3(d[0], d[1], 0), d[2], d[3], d[4])
-	_finger(Vector3(-0.033, -0.012, 0.002), 0.78, 0.034, 0.0122)
+	_model.add_child(_bones)
+	_bones.add_bone("hand")
+	for i in 5:
+		var d: Array = DEFS[i]
+		var a := _bones.add_bone("f%d" % i)
+		_bones.set_bone_parent(a, 0)
+		_bones.set_bone_rest(a, Transform3D(Basis(Vector3.BACK, d[2]), Vector3(d[0], d[1], 0)))
+		var b := _bones.add_bone("t%d" % i)
+		_bones.set_bone_parent(b, a)
+		_bones.set_bone_rest(b, Transform3D(Basis.IDENTITY, Vector3(0, d[3], 0)))
+	_bones.reset_bone_poses()
+	_mat.shader = load("res://shaders/glove.gdshader")
+	_skin = MeshInstance3D.new()
+	_skin.material_override = _mat
+	_skin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Gekrümmte Finger ragen über die Ruheform hinaus.
+	_skin.custom_aabb = AABB(Vector3(-0.2, -0.2, -0.2), Vector3(0.4, 0.4, 0.4))
+	_bones.add_child(_skin)
+	_skin.skin = _bones.create_skin_from_rest_transforms()
+	_skin.skeleton = NodePath("..")
+	var cloth := Kit.paint().duplicate() as ShaderMaterial
+	cloth.set_shader_parameter("clip", 0.3)
+	cloth.set_shader_parameter("tone", tint)
+	var k := Kit.new().use(Kit.CLOTH)
+	_limb(k, [[-0.170, 0.044, 0.037], [-0.135, 0.040, 0.033], [-0.106, 0.0345, 0.0290], [-0.100, 0.0320, 0.0262], [-0.102, 0.024, 0.018]], 24, SLEEVE)
+	_sleeve.mesh = k.mesh()
+	_sleeve.material_override = cloth
+	_sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_model.add_child(_sleeve)
+	_dress()
 
 
-## Finger: Ort, Spreizung, Länge des ersten Glieds, Dicke
-const DEFS := [[-0.0295, 0.032, 0.13, 0.034, 0.0102], [-0.0105, 0.038, 0.035, 0.039, 0.0106], [0.0095, 0.037, -0.055, 0.036, 0.0102], [0.028, 0.029, -0.17, 0.028, 0.009]]
-
-
-func _finger(pos: Vector3, spread: float, length: float, r: float) -> void:
-	var root := Node3D.new()
-	root.position = pos
-	root.rotation.z = spread
-	_model.add_child(root)
-	var bend := Node3D.new()
-	root.add_child(bend)
-	var k := Kit.new().use(Kit.LEATHER, 0.45)
-	_limb(k, [[-r * 1.1, r * 0.7, r * 0.7], [-r * 0.3, r * 1.08, r * 1.05], [length * 0.45, r * 0.95, r * 0.93], [length, r * 1.03, r], [length + r * 0.6, r * 0.75, r * 0.72]], 14, LEATHER)
-	_show(k, bend)
-	var tip := Node3D.new()
-	tip.position.y = length
-	bend.add_child(tip)
-	var l := length * 0.88
-	k = Kit.new().use(Kit.LEATHER, 0.45)
-	_limb(k, [[-r * 0.8, r * 0.6, r * 0.6], [0.0, r * 1.0, r * 0.98], [l * 0.42, r * 0.92, r * 0.88]], 14, LEATHER)
-	# Dunkle, aufgesetzte Fingerkuppe mit Naht
-	k.use(Kit.LEATHER, 0.8)
-	_limb(k, [[l * 0.36, r * 0.94, r * 0.9], [l * 0.40, r * 1.0, r * 0.96], [l * 0.75, r * 0.95, r * 0.9], [l, r * 0.80, r * 0.74], [l + r * 0.42, r * 0.42, r * 0.38]], 14, PATCH)
-	k.use(Kit.CLOTH, 0.0, 0.0)
-	k.ring(Vector3(0, l * 0.39, 0), r * 0.96, 0.0007, SEAM, Basis(Vector3.RIGHT, PI / 2), 18, 4)
-	_show(k, tip)
-	_roots.append(root)
-	_spread.append(spread)
-	_fingers.append(bend)
-	_tips.append(tip)
-
-
-func _show(k: Kit, parent: Node3D) -> void:
-	var n := k.node(parent)
-	n.material_override = _mat
-	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+func _dress() -> void:
+	var id: String = STYLES[style][1]
+	_skin.mesh = load("res://models/glove_%s.res" % id)
+	_mat.set_shader_parameter("albedo_map", load("res://art/glove_%s.webp" % id))
+	_mat.set_shader_parameter("height_map", load("res://art/glove_%s_h.webp" % id))
+	_mat.set_shader_parameter("fuzz", 1.0 if id == "wool" else 0.0)
+	_mat.set_shader_parameter("relief", 0.8 if id == "wool" else 1.0)
+	_mat.set_shader_parameter("tone", STYLES[style][2] * Color.WHITE.lerp(PRESS, press))
+	# Der kurze schwarze Handschuh endet am Handgelenk, dort beginnt gleich der Ärmel.
+	_sleeve.position.y = 0.040 if id == "black" else 0.0
+	_sleeve.scale = Vector3(0.88, 1.0, 0.88) if id == "black" else Vector3.ONE
 
 
 ## Ringe [Höhe, halbe Breite, halbe Dicke] zu einem weichen Glied verbinden. ribs strickt Rippen hinein.
@@ -152,12 +138,13 @@ func _process(delta: float) -> void:
 	punch = maxf(punch - delta * 5.0, 0.0)
 	if absf(press - _shown) > 0.004:
 		_shown = press
-		_mat.set_shader_parameter("tone", tint * Color.WHITE.lerp(PRESS, press))
+		_mat.set_shader_parameter("tone", STYLES[style][2] * Color.WHITE.lerp(PRESS, press))
 	_model.position.z = -sin(punch * PI) * 0.12
 	# Auf der Scheibe drückt sich die Hand platt und wird dadurch breiter.
 	_model.scale = Vector3(1.0 + flat * 0.14, 1.0 + flat * 0.05, 1.0 - flat * 0.35)
 	for i in 5:
-		var c := curl if i < 4 else curl * 0.45
-		_roots[i].rotation.z = _spread[i] * (1.0 + flat * (1.5 if i < 4 else 0.35))
-		_fingers[i].rotation.x = -c * 1.5
-		_tips[i].rotation.x = -c * 1.7 - 0.08 * (1.0 - flat)
+		# Jeder Finger krümmt sich etwas anders, sonst wirkt die Hand wie eine Puppe.
+		var c: float = (curl + 0.05 * (1.0 - flat)) * [0.88, 0.98, 1.05, 1.12, 0.45][i]
+		var turn: float = DEFS[i][2] * (1.0 + flat * (1.5 if i < 4 else 0.35))
+		_bones.set_bone_pose_rotation(1 + i * 2, (Basis(Vector3.BACK, turn) * Basis(Vector3.RIGHT, -c * 1.45)).get_rotation_quaternion())
+		_bones.set_bone_pose_rotation(2 + i * 2, Quaternion(Vector3.RIGHT, -c * 1.65 - 0.10 * (1.0 - flat)))
