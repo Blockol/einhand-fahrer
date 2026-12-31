@@ -1,0 +1,50 @@
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled, fog_disabled;
+// wiped speichert je Stelle, wie viel Belag beim letzten Wischen schon gefallen war (r Schnee, g Schlamm, b Regen).
+uniform sampler2D wiped : filter_linear, repeat_disable;
+uniform vec3 total = vec3(0.0);
+uniform float light = 1.0;
+uniform float crack = 0.0;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float cover(float amount, float n) { return smoothstep(1.0 - amount * 1.25, 1.25 - amount * 1.25, n); }
+float drops(vec2 uv, float amount) {
+	vec2 cell = floor(uv);
+	vec2 o = vec2(hash(cell), hash(cell + 7.3)) * 0.6 + 0.2;
+	float d = length((fract(uv) - o) * vec2(1.0, 0.8));
+	float r = 0.05 + 0.13 * hash(cell + 3.1);
+	return hash(cell + 1.7) < amount ? smoothstep(r, r - 0.03, d) * (0.4 + 0.6 * smoothstep(r * 0.3, r, d)) : 0.0;
+}
+float cracks(vec2 uv, vec2 c) {
+	vec2 d = uv - c;
+	float r = length(d);
+	float a = atan(d.y, d.x);
+	float ray = abs(fract(a * 2.2 + noise(uv * 9.0) * 0.7) - 0.5);
+	float ring = abs(fract(r * 9.0 + noise(vec2(a * 3.0, 1.0)) * 0.8) - 0.5);
+	return max(smoothstep(0.05, 0.0, ray * r * 2.2), smoothstep(0.06, 0.0, ring) * 0.6) * smoothstep(0.75, 0.1, r);
+}
+void fragment() {
+	vec3 left = clamp(total - texture(wiped, UV).rgb, 0.0, 1.0);
+	vec2 p = UV * vec2(2.4, 1.0);
+	float fine = noise(p * 70.0) * 0.55 + noise(p * 28.0) * 0.3 + noise(p * 7.0) * 0.15;
+	float snow = cover(left.r, fine) * 0.94;
+	float mud = cover(left.g * 0.85, noise(p * 13.0) * 0.65 + noise(p * 45.0) * 0.35) * 0.96;
+	float rain = drops(p * 17.0, left.b * 0.8) + drops(p * 31.0 + 4.0, left.b * 0.6) * 0.7;
+	vec3 col = vec3(0.7, 0.83, 0.92) * light;
+	float a = clamp(rain, 0.0, 1.0) * 0.5 + 0.02;
+	col = mix(col, vec3(0.86, 0.9, 0.95) * light * (0.85 + 0.15 * noise(p * 50.0)), snow);
+	a = max(a, snow);
+	col = mix(col, vec3(0.24, 0.15, 0.08) * light, mud);
+	a = max(a, mud);
+	float c = 0.0;
+	if (crack > 0.0) { c = cracks(p, vec2(0.65, 0.45)); }
+	if (crack > 1.0) { c = max(c, cracks(p, vec2(1.8, 0.6))); }
+	ALBEDO = mix(col, vec3(0.9, 0.95, 1.0) * light, c);
+	ALPHA = max(a, c * 0.75);
+}

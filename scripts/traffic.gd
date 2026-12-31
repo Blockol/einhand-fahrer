@@ -1,0 +1,220 @@
+class_name Traffic
+extends Node3D
+## Verkehr mit unterschiedlichen Fahrweisen. Jedes Auto lebt in Streckenkoordinaten (s, lat).
+
+const MAX_CARS := 15
+
+var cars: Array[Dictionary] = []
+var track: Track
+var density := 1.0
+var _timer := 1.0
+var _ids := 0
+var _special := 9.0
+var _rng := RandomNumberGenerator.new()
+
+
+func setup(t: Track) -> void:
+	track = t
+	_rng.randomize()
+
+
+func clear() -> void:
+	for c in cars:
+		c["node"].queue_free()
+	cars.clear()
+
+
+func spawn(kind: String, s: float, lat: float, v: float, dir: int, type := "") -> Dictionary:
+	if type == "":
+		type = ["hatch", "hatch", "sedan", "sedan", "suv", "pickup", "van", "truck", "police", "monster"][_rng.randi() % 10]
+	var node := MeshInstance3D.new()
+	var variant := _rng.randi() % 4
+	node.mesh = Cars.traffic(type, variant)
+	_ids += 1
+	add_child(node)
+	var on_alt := track.alt != null and s > track.fork_at * Track.STEP and _rng.randf() < 0.5
+	var c := {"id": _ids, "variant": variant, "kind": kind, "type": type, "s": s, "lat": lat, "goal": lat, "v": v, "cruise": v, "dir": dir, "node": node, "phase": _rng.randf() * TAU, "stun": 0.0, "ghost": 0.0, "spin": 0.0, "push": 0.0, "alt": on_alt, "half": Cars.TYPES[type]["half"], "pos": Vector3.ZERO, "head": 0.0, "honk": 0.0}
+	cars.append(c)
+	_place(c)
+	return c
+
+
+func update(delta: float, ps: float, plat: float, pv: float) -> void:
+	_timer -= delta
+	_special -= delta
+	var limit := track.main.pos.size() * Track.STEP - 30.0
+	if _timer <= 0.0 and cars.size() < MAX_CARS:
+		_timer = _rng.randf_range(1.2, 3.4) / density
+		if _rng.randf() < 0.62:
+			_try(func() -> void: spawn("normal", ps + 420.0, [-2.1, -6.2][_rng.randi() % 2], _rng.randf_range(13, 20), -1), ps + 420.0, limit)
+		elif pv > 8.0:
+			_try(func() -> void: spawn("normal", ps + 380.0, [2.1, 6.2][_rng.randi() % 2], _rng.randf_range(9, 14), 1), ps + 380.0, limit)
+	if _special <= 0.0 and cars.size() < MAX_CARS + 3 and pv > 8.0:
+		_special = _rng.randf_range(9, 20) / density
+		special(["wrong", "overtake", "race", "cross", "drunk", "drunk_own"][_rng.randi() % 6], ps, plat, pv)
+	for c: Dictionary in cars.duplicate():
+		_drive(c, delta, ps, plat, pv)
+		var d: float = c["s"] - ps
+		if d < -130.0 or d > 520.0 or c["s"] > limit or (c["alt"] and track.alt == null):
+			c["node"].queue_free()
+			cars.erase(c)
+
+
+func _try(f: Callable, s: float, limit: float) -> void:
+	if s >= limit:
+		return
+	for c in cars:
+		if absf(c["s"] - s) < 14.0:
+			return
+	f.call()
+
+
+func special(kind: String, ps: float, plat: float, pv: float) -> void:
+	var ahead := ps + 330.0
+	match kind:
+		"wrong":
+			spawn("wrong", ahead, [2.1, 6.2][_rng.randi() % 2], 17.0, -1)
+		"overtake":
+			spawn("overtake", ps - 90.0, 2.1 if plat > 4.0 else 6.2, pv + 9.0, 1)
+		"race":
+			spawn("race", ps - 100.0, -2.1, pv + 13.0, 1, "sedan")
+			spawn("race", ps - 108.0, 2.1 if plat > 4.0 else 6.2, pv + 14.0, 1, "hatch")
+		"cross":
+			spawn("cross", ps + 260.0, -6.2, 15.0, -1)
+		"drunk":
+			spawn("drunk", ahead, -2.1, 14.0, -1)
+		"drunk_own":
+			spawn("drunk", ps + 220.0, 4.0, 9.0, 1)
+
+
+func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> void:
+	c["phase"] += delta
+	c["ghost"] = maxf(c["ghost"] - delta, 0.0)
+	c["honk"] = maxf(c["honk"] - delta, 0.0)
+	if c["stun"] > 0.0:
+		c["stun"] -= delta
+		if c["stun"] <= 0.0:
+			# Nach einem Unfall kurz durchlässig, damit sich niemand festfährt.
+			c["ghost"] = 4.0
+		c["v"] = move_toward(c["v"], 0.0, 9.0 * delta)
+		c["spin"] = lerpf(c["spin"], c["push"], 1.0 - exp(-3.0 * delta))
+	else:
+		c["spin"] = lerpf(c["spin"], 0.0, 1.0 - exp(-2.0 * delta))
+		var want: float = c["cruise"]
+		var goal: float = c["goal"]
+		var dist: float = (ps - c["s"]) * c["dir"]
+		match c["kind"]:
+			"cross":
+				# Zieht kurz vor dem Spieler auf dessen Fahrbahn.
+				if dist < 95.0:
+					goal = 4.0
+			"drunk":
+				goal += sin(c["phase"] * 0.9) * 3.4 + sin(c["phase"] * 2.3) * 0.7
+				want *= 1.0 + sin(c["phase"] * 0.6) * 0.25
+			"race":
+				goal += sin(c["phase"] * 1.4) * 0.5
+		# Hinter langsameren Autos und dem Spieler bremsen.
+		for o in cars:
+			if o != c and o["alt"] == c["alt"] and absf(o["lat"] - c["lat"]) < 2.1:
+				var gap: float = (o["s"] - c["s"]) * c["dir"]
+				if gap > 0.0 and gap < 8.0 + c["v"] * 1.1:
+					want = minf(want, maxf(o["v"] * o["dir"] * c["dir"], 0.0) * clampf((gap - 7.0) / 6.0, 0.0, 1.0))
+		if c["dir"] == 1 and absf(plat - c["lat"]) < 2.1 and dist > 0.0 and dist < 9.0 + c["v"] * 1.2:
+			want = minf(want, pv * clampf((dist - 6.5) / 5.0, 0.0, 1.0))
+			if c["honk"] == 0.0 and pv < 4.0:
+				c["honk"] = 6.0
+				Sfx.play("horn", -14.0, _rng.randf_range(0.8, 1.3))
+			# Steht der Spieler, daran vorbeifahren.
+			if pv < 6.0 and c["kind"] == "normal":
+				c["goal"] = 2.1 if plat > 4.0 else 6.2
+		elif c["dir"] == -1 and absf(plat - c["lat"]) < 2.2 and dist > 0.0 and dist < 30.0 and pv < 3.0:
+			want = 0.0 if dist < 10.0 else 6.0
+			c["goal"] = -6.2 if plat > -4.0 else -2.1
+		c["v"] = move_toward(c["v"], want, (11.0 if want < c["v"] else 3.5) * delta)
+		c["lat"] = move_toward(c["lat"], clampf(goal, -7.2, 7.2), minf(absf(goal - c["lat"]) * 1.6, 3.6) * delta * clampf(c["v"] / 6.0, 0.0, 1.0))
+	c["s"] += c["v"] * c["dir"] * delta
+	_place(c)
+
+
+func _place(c: Dictionary) -> void:
+	var s: float = c["s"]
+	var old: float = c["lat"]
+	c["pos"] = track.at(s, old, c["alt"])
+	var h := track.heading(s, c["alt"])
+	if c["dir"] < 0:
+		h += PI
+	var lean := clampf((c.get("last", old) - old) * 0.6 * c["dir"], -0.3, 0.3)
+	c["last"] = lerpf(c.get("last", old), old, 0.1)
+	c["head"] = h + c["spin"] + lean
+	var node: MeshInstance3D = c["node"]
+	node.position = c["pos"]
+	node.rotation = Vector3(atan(track.slope(s)) * c["dir"], c["head"], 0)
+
+
+## Gast: Fahrzeuge aus dem Stand des Hosts nachführen.
+func follow(list: Array, delta: float, fresh: bool) -> void:
+	var known := {}
+	for c in cars:
+		known[c["id"]] = c
+	for d: Array in list:
+		var id := int(d[0])
+		if not Cars.TYPES.has(d[1]):
+			continue
+		if not known.has(id):
+			var node := MeshInstance3D.new()
+			node.mesh = Cars.traffic(d[1], int(d[2]))
+			add_child(node)
+			known[id] = {"id": id, "node": node, "s": d[3], "lat": d[4], "rel": d[5]}
+			cars.append(known[id])
+		var c: Dictionary = known[id]
+		if fresh:
+			c["goal_s"] = d[3]
+			c["goal_lat"] = d[4]
+			c["goal_rel"] = d[5]
+			c["alt"] = d[6] == true
+			c["dir"] = int(d[7])
+			c["v"] = d[8]
+			c["seen"] = true
+	for c: Dictionary in cars.duplicate():
+		if fresh and not c.get("seen", false):
+			c["node"].queue_free()
+			cars.erase(c)
+			continue
+		if fresh:
+			c["seen"] = false
+		var k := 1.0 - exp(-9.0 * delta)
+		c["goal_s"] += c["v"] * c["dir"] * delta
+		c["s"] = lerpf(c["s"] + c["v"] * c["dir"] * delta, c["goal_s"], k)
+		c["lat"] = lerpf(c["lat"], c["goal_lat"], k)
+		c["rel"] = lerp_angle(c["rel"], c["goal_rel"], k)
+		c["node"].position = track.at(c["s"], c["lat"], c["alt"])
+		c["node"].rotation = Vector3(atan(track.slope(c["s"])) * c["dir"], track.heading(c["s"], c["alt"]) + c["rel"], 0)
+
+
+func swap_paths() -> void:
+	for c in cars:
+		if c["s"] > track.fork_at * Track.STEP:
+			c["alt"] = not c["alt"]
+
+
+## Überlappung zweier gedrehter Rechtecke. Rückgabe: Verschiebung für A oder null.
+static func overlap(pa: Vector2, ha: float, a: Vector2, pb: Vector2, hb: float, b: Vector2) -> Vector2:
+	var d := pa - pb
+	if d.length() > a.length() + b.length():
+		return Vector2.ZERO
+	var best := INF
+	var out := Vector2.ZERO
+	var axes: Array[Vector2] = []
+	for h: float in [ha, hb]:
+		axes.append(Vector2(cos(h), -sin(h)))
+		axes.append(Vector2(sin(h), cos(h)))
+	for n in axes:
+		var ra := absf(axes[0].dot(n)) * a.x + absf(axes[1].dot(n)) * a.y
+		var rb := absf(axes[2].dot(n)) * b.x + absf(axes[3].dot(n)) * b.y
+		var depth := ra + rb - absf(d.dot(n))
+		if depth <= 0.0:
+			return Vector2.ZERO
+		if depth < best:
+			best = depth
+			out = n * (depth if d.dot(n) > 0.0 else -depth)
+	return out

@@ -1,0 +1,468 @@
+class_name UI
+extends CanvasLayer
+## Anzeigen und Menüs. Meldet Knopfdrücke über das Signal action.
+
+signal action(id: String, value: Variant)
+
+static var _font: FontVariation
+
+var dot := Panel.new()
+var _hint := Label.new()
+var _dist := Label.new()
+var _money := Label.new()
+var _toast := VBoxContainer.new()
+var _toast_box: PanelContainer
+var _toast_time := 0.0
+var _brake := Label.new()
+var _screen: Control
+var _black := ColorRect.new()
+var _icons := {}
+var _center_note := Label.new()
+
+
+static func font() -> FontVariation:
+	if _font == null:
+		_font = FontVariation.new()
+		_font.base_font = load("res://fonts/Montserrat.ttf")
+		_font.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 850}
+	return _font
+
+
+func _ready() -> void:
+	_black.color = Color(0, 0, 0, 0)
+	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_black)
+	_setup_label(_dist, 40, Control.PRESET_CENTER_TOP, Vector2(-200, 14), Vector2(400, 50))
+	_setup_label(_money, 32, Control.PRESET_TOP_RIGHT, Vector2(-190, 14), Vector2(170, 46))
+	_money.add_theme_color_override("font_color", Color(0.55, 0.95, 0.5))
+	_setup_label(_brake, 24, Control.PRESET_BOTTOM_RIGHT, Vector2(-420, -60), Vector2(400, 40))
+	_brake.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_setup_label(_center_note, 60, Control.PRESET_CENTER, Vector2(-100, -190), Vector2(200, 80))
+	_toast_box = PanelContainer.new()
+	_toast_box.add_theme_stylebox_override("panel", box(Color(0.1, 0.11, 0.14, 0.62), 10))
+	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_box.add_child(_toast)
+	_toast_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var row := VBoxContainer.new()
+	row.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	row.offset_top = 74
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_toast_box)
+	add_child(row)
+	for size: int in [24, 17]:
+		var l := label("", size)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_toast.add_child(l)
+	_toast_box.visible = false
+	_hint.add_theme_font_override("font", font())
+	_hint.add_theme_font_size_override("font_size", 19)
+	_hint.add_theme_stylebox_override("normal", box(Color(0.1, 0.11, 0.14, 0.6), 5))
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hint)
+	var s := box(Color.WHITE, 0)
+	s.set_corner_radius_all(6)
+	dot.add_theme_stylebox_override("panel", s)
+	dot.size = Vector2(10, 10)
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dot)
+
+
+func _setup_label(l: Label, size: int, preset: int, offset: Vector2, dims: Vector2) -> void:
+	l.add_theme_font_override("font", font())
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", Color(1, 0.97, 0.88))
+	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.45))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.set_anchors_preset(preset)
+	l.offset_left = offset.x
+	l.offset_top = offset.y
+	l.offset_right = offset.x + dims.x
+	l.offset_bottom = offset.y + dims.y
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+
+
+static func box(col: Color, margin: int, border := Color.TRANSPARENT) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = col
+	s.set_content_margin_all(margin)
+	if border.a > 0.0:
+		s.border_color = border
+		s.set_border_width_all(3)
+	return s
+
+
+static func label(text: String, size: int, col := Color(1, 0.97, 0.88)) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", font())
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+func button(text: String, id: String, value: Variant = null, size := 24, col := Color(0.12, 0.13, 0.16, 0.8), selected := false, text_col := Color(1, 0.97, 0.88)) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_override("font", font())
+	b.add_theme_font_size_override("font_size", size)
+	for c: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		b.add_theme_color_override(c, text_col)
+	b.add_theme_color_override("font_disabled_color", Color(0.7, 0.7, 0.72))
+	var edge := Color(0.85, 0.86, 0.9) if selected else Color.TRANSPARENT
+	b.add_theme_stylebox_override("normal", box(col, 14, edge))
+	b.add_theme_stylebox_override("hover", box(col.lightened(0.12), 14, edge))
+	b.add_theme_stylebox_override("pressed", box(col.darkened(0.15), 14, edge))
+	b.add_theme_stylebox_override("disabled", box(Color(col, 0.4), 14, edge))
+	b.pressed.connect(func() -> void:
+		Sfx.play("click")
+		action.emit(id, value))
+	return b
+
+
+func hud(show: bool, dist := 0.0, money := 0, brake := false) -> void:
+	_dist.visible = show
+	_money.visible = show
+	_brake.visible = show
+	if show:
+		_dist.text = "%d M" % int(dist)
+		_money.text = "$%d" % money
+		_brake.text = "Handbremse angezogen" if brake else "Handbremse gelöst"
+		_brake.add_theme_color_override("font_color", Color(1, 0.3, 0.25) if brake else Color(0.75, 0.78, 0.8, 0.7))
+
+
+func cursor(pos: Vector2, hint: String, visible_dot: bool) -> void:
+	dot.visible = visible_dot
+	dot.position = pos - dot.size * 0.5
+	_hint.visible = hint != "" and visible_dot
+	_hint.text = hint
+	_hint.reset_size()
+	var view := get_viewport().get_visible_rect().size
+	_hint.position = Vector2(minf(pos.x + 26, view.x - _hint.size.x - 8), minf(pos.y + 16, view.y - _hint.size.y - 8))
+
+
+func toast(title: String, text := "", time := 5.0) -> void:
+	(_toast.get_child(0) as Label).text = title
+	(_toast.get_child(1) as Label).text = text
+	_toast.get_child(1).visible = text != ""
+	_toast_box.visible = true
+	_toast_time = time
+
+
+func note(text: String) -> void:
+	_center_note.text = text
+
+
+func fade(amount: float) -> void:
+	_black.color.a = amount
+
+
+func _process(delta: float) -> void:
+	_toast_time -= delta
+	if _toast_time <= 0.0:
+		_toast_box.visible = false
+
+
+func close() -> void:
+	if _screen:
+		_screen.queue_free()
+		_screen = null
+
+
+func open() -> Control:
+	close()
+	_screen = Control.new()
+	_screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_screen)
+	move_child(dot, -1)
+	return _screen
+
+
+func _centered(width: float) -> VBoxContainer:
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_screen.add_child(c)
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.14, 0.78), 30))
+	c.add_child(p)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size.x = width
+	v.add_theme_constant_override("separation", 14)
+	p.add_child(v)
+	return v
+
+
+func _middle(l: Label) -> Label:
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return l
+
+
+func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "") -> void:
+	open()
+	var v := _centered(620)
+	if room["guest"]:
+		v.add_child(_middle(label("Raum %s" % options["code"], 46)))
+		v.add_child(_middle(label(message if message != "" else "Du bist drin. Warte, bis der Host losfährt.", 20)))
+		v.add_child(button("Raum verlassen", "leave_room", null, 22, Color(0.88, 0.22, 0.18)))
+		return
+	v.add_child(label("NEUE FAHRT", 18, Color(0.75, 0.76, 0.8)))
+	v.add_child(label("Einhand-Fahrer", 46))
+	v.add_child(label("Bestweite %d m     Tickets %d" % [save["best"], save["tickets"]], 20, Color(1, 0.82, 0.3)))
+	v.add_child(HSeparator.new())
+	v.add_child(_middle(label("GETRIEBE", 18, Color(0.75, 0.76, 0.8))))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	for i in 3:
+		var b := button(["Automatik", "Manuell", "Manuell\n+ Kupplung"][i], "gearbox", i, 21, Color(0.06, 0.06, 0.07, 0.9) if options["gearbox"] == i else Color(0.25, 0.25, 0.26, 0.8), options["gearbox"] == i)
+		b.custom_minimum_size = Vector2(200, 84)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	v.add_child(_middle(label(["Nur Gas und Bremse", "Ganghebel nach oben und unten ziehen", "Zum Schalten zusätzlich Umschalttaste halten"][options["gearbox"]], 17)))
+	v.add_child(_middle(label("FUSSPEDALE", 18, Color(0.75, 0.76, 0.8))))
+	row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	for i in 2:
+		var on: bool = options["pedals"] == (i == 1)
+		var b := button(["Aus", "An"][i], "pedals", i == 1, 21, Color(0.06, 0.06, 0.07, 0.9) if on else Color(0.25, 0.25, 0.26, 0.8), on)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	v.add_child(_middle(label("W ist Gas, S ist Bremse. Zählt nicht für die Bestweite." if options["pedals"] else "Alles mit einer Hand", 17)))
+	if message != "":
+		v.add_child(_middle(label(message, 18, Color(1, 0.82, 0.3))))
+	if room["net"]:
+		v.add_child(_middle(label("ZUSAMMEN FAHREN: EIN AUTO, BIS ZU 4 HÄNDE", 18, Color(0.75, 0.76, 0.8))))
+		row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		v.add_child(row)
+		if room["room"] != "":
+			var info := label("Raum %s     %d/4 im Auto" % [room["room"], room["players"]], 22, Color(0.55, 0.95, 0.5))
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(info)
+			row.add_child(button("Link kopieren", "copy", null, 18))
+			row.add_child(button("Schließen", "leave_room", null, 18))
+		else:
+			var make := button("Raum erstellen", "host", null, 20)
+			make.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(make)
+			var code := LineEdit.new()
+			code.placeholder_text = "CODE"
+			code.text = options["code"]
+			code.max_length = 4
+			code.alignment = HORIZONTAL_ALIGNMENT_CENTER
+			code.custom_minimum_size.x = 130
+			code.add_theme_font_override("font", font())
+			code.add_theme_font_size_override("font_size", 22)
+			row.add_child(code)
+			var go := button("Beitreten", "", null, 20)
+			go.pressed.connect(func() -> void: action.emit("join", code.text))
+			row.add_child(go)
+	var start := button("START", "start", null, 32, Color(0.1, 0.1, 0.11, 0.95))
+	start.custom_minimum_size.y = 76
+	v.add_child(start)
+	v.add_child(button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8)))
+
+
+func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
+	open()
+	var v := _centered(1180)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var title := label("Teile freischalten" if unlock_mode else "Vor der Fahrt", 40)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(label("Tickets: %d" % save["tickets"], 30, Color(1, 0.82, 0.3)))
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	v.add_child(grid)
+	for id: String in Parts.ITEMS:
+		var it: Dictionary = Parts.ITEMS[id]
+		if it["price"] == 0 or (unlock_mode and not it.has("unlock")):
+			continue
+		var card := VBoxContainer.new()
+		card.custom_minimum_size = Vector2(228, 0)
+		grid.add_child(card)
+		card.add_child(_icon_rect(id, 128))
+		card.add_child(_middle(label(it["name"], 20)))
+		var t := _middle(label(it["text"], 13, Color(0.9, 0.88, 0.8)))
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t.custom_minimum_size.y = 56
+		card.add_child(t)
+		var locked: bool = it.has("unlock") and not save["unlocked"].has(id)
+		var b: Button
+		if unlock_mode:
+			b = button("%d Tickets" % it["unlock"] if locked else "Frei", "unlock", id, 18, Color(0.98, 0.7, 0.16), false, Color(0.18, 0.1, 0))
+			b.disabled = not locked or save["tickets"] < it["unlock"]
+		elif locked:
+			b = button("GESPERRT", "", null, 18)
+			b.disabled = true
+		else:
+			var has: bool = setup[it["slot"]] == id
+			b = button("EINGEBAUT" if has else "%d Tickets" % Parts.TICKET_PRICE, "prebuy", id, 18, Color(0.98, 0.7, 0.16), false, Color(0.18, 0.1, 0))
+			b.disabled = has or save["tickets"] < Parts.TICKET_PRICE
+		card.add_child(b)
+	v.add_child(button("Zurück" if unlock_mode else "LOSFAHREN", "lobby" if unlock_mode else "drive", null, 26, Color(0.06, 0.06, 0.07, 0.95)))
+
+
+func _icon_rect(id: String, size: int) -> TextureRect:
+	var r := TextureRect.new()
+	r.texture = icon(id)
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.custom_minimum_size = Vector2(size, size)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
+
+
+## Rendert jedes Teil einmal in ein eigenes kleines Bild.
+func icon(id: String) -> Texture2D:
+	if _icons.has(id):
+		return _icons[id]
+	var vp := SubViewport.new()
+	vp.size = Vector2i(200, 200)
+	vp.own_world_3d = true
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+	var mi := MeshInstance3D.new()
+	mi.mesh = Parts.model(id)
+	vp.add_child(mi)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color.WHITE
+	env.ambient_light_energy = 0.45
+	var cam := Camera3D.new()
+	cam.environment = env
+	cam.fov = 30
+	vp.add_child(cam)
+	var aabb := mi.get_aabb()
+	var dist := aabb.size.length() * 1.95
+	var from := Vector3(-1.0, 0.45, 0.45) if Parts.ITEMS[id]["slot"] == "wheels" else (Vector3(-0.8, 0.5, 0.9) if id == "nitro" else Vector3(-0.8, 0.65, -0.9))
+	cam.look_at_from_position(aabb.get_center() + from.normalized() * dist, aabb.get_center())
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-45, -120, 0)
+	sun.light_energy = 0.7
+	vp.add_child(sun)
+	_icons[id] = vp.get_texture()
+	return _icons[id]
+
+
+func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected: String) -> void:
+	open()
+	var bar := HBoxContainer.new()
+	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bar.offset_top = 80
+	bar.add_theme_constant_override("separation", 10)
+	_screen.add_child(bar)
+	for id: String in Parts.ITEMS:
+		var it: Dictionary = Parts.ITEMS[id]
+		if it["view"] != view:
+			continue
+		var b := button("", "select", id, 20, Color(0.3, 0.3, 0.31, 0.62), id == selected)
+		b.custom_minimum_size = Vector2(130, 160)
+		bar.add_child(b)
+		var r := _icon_rect(id, 110)
+		r.position = Vector2(10, 8)
+		b.add_child(r)
+		var locked: bool = it.has("unlock") and not save["unlocked"].has(id)
+		var p := _middle(label("EINGEBAUT" if setup[it["slot"]] == id else ("GESPERRT" if locked else "$%d" % it["price"]), 16))
+		p.position = Vector2(0, 124)
+		p.size = Vector2(130, 30)
+		b.add_child(p)
+	var item: Dictionary = Parts.ITEMS[selected]
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.15, 0.75), 20))
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	panel.offset_left = -20
+	panel.offset_right = -20
+	panel.offset_top = 80
+	_screen.add_child(panel)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size.x = 330
+	panel.add_child(v)
+	v.add_child(label(item["cat"], 15, Color(0.75, 0.76, 0.8)))
+	v.add_child(label(item["name"], 28))
+	var t := label(item["text"], 16)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(t)
+	for s: Array in item["stats"]:
+		var row := HBoxContainer.new()
+		var a := label(s[0], 16)
+		a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(a)
+		row.add_child(label(s[1], 16, Color.WHITE))
+		v.add_child(row)
+	var locked: bool = item.has("unlock") and not save["unlocked"].has(selected)
+	var have: bool = setup[item["slot"]] == selected
+	var buy := button("Eingebaut" if have else ("In der Lobby freischalten" if locked else ("EINBAUEN" if item["price"] == 0 else "KAUFEN  $%d" % item["price"])), "buy", selected, 26, Color(0.98, 0.7, 0.16), false, Color(0.18, 0.1, 0))
+	buy.disabled = have or locked or money < item["price"]
+	_place(buy, Control.PRESET_CENTER_BOTTOM, Vector2(-170, -120), Vector2(340, 90))
+	_place(button("← Einsteigen", "enter", null, 22), Control.PRESET_BOTTOM_LEFT, Vector2(20, -80), Vector2(230, 56))
+	if view > 0:
+		_place(button("%s\n←" % ["Vorn", "Seite"][view - 1], "view", view - 1, 24), Control.PRESET_CENTER_LEFT, Vector2(20, -55), Vector2(130, 110))
+	if view < 2:
+		_place(button("%s\n→" % ["Seite", "Heck"][view], "view", view + 1, 24), Control.PRESET_CENTER_RIGHT, Vector2(-150, -55), Vector2(130, 110))
+
+
+func _place(c: Control, preset: int, offset: Vector2, dims: Vector2) -> void:
+	c.set_anchors_preset(preset)
+	c.offset_left = offset.x
+	c.offset_top = offset.y
+	c.offset_right = offset.x + dims.x
+	c.offset_bottom = offset.y + dims.y
+	_screen.add_child(c)
+
+
+func death(reason: String, dist: int, best: int, won: int, tickets: int, revive_price: int, guest := false) -> void:
+	open()
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_screen.add_child(c)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size.x = 640
+	v.add_theme_constant_override("separation", 12)
+	c.add_child(v)
+	v.add_child(_middle(label("DU BIST GESTORBEN", 72, Color(1, 0.28, 0.23))))
+	v.add_child(_middle(label(reason, 27, Color(0.75, 0.76, 0.82))))
+	v.add_child(_middle(label("%d m" % dist, 46, Color(0.75, 0.76, 0.82))))
+	v.add_child(_middle(label("Bestweite: %d m" % best, 19)))
+	if won > 0:
+		v.add_child(_middle(label("+%d %s" % [won, "Ticket" if won == 1 else "Tickets"], 26, Color(1, 0.82, 0.3))))
+	if guest:
+		v.add_child(_middle(label("Der Host entscheidet, wie es weitergeht", 20)))
+		v.add_child(button("RAUM VERLASSEN", "leave_room", null, 24, Color(0.88, 0.22, 0.18)))
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	v.add_child(row)
+	var again := button("NOCHMAL", "again", null, 24, Color(0.16, 0.17, 0.2))
+	var revive := button("WEITERFAHREN  %d Tickets" % revive_price, "revive", null, 20, Color(0.28, 0.82, 0.4), false, Color(0.03, 0.2, 0.06))
+	revive.disabled = tickets < revive_price
+	for b: Button in [again, revive]:
+		b.custom_minimum_size.y = 70
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	var lob := button("ZUR LOBBY", "lobby", null, 24, Color(0.88, 0.22, 0.18))
+	lob.custom_minimum_size.y = 70
+	v.add_child(lob)
+
+
+func pause() -> void:
+	open()
+	var v := _centered(420)
+	v.add_child(_middle(label("Pause", 44)))
+	v.add_child(button("Weiterfahren", "resume", null, 26))
+	v.add_child(button("Zur Lobby", "lobby", null, 22, Color(0.88, 0.22, 0.18)))
