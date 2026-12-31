@@ -74,6 +74,12 @@ var mouse := Vector2(800, 500)
 var credit := 0.0
 var station: Dictionary = {}
 var out_side := -1.0
+## Ein- und Aussteigen: Fortschritt 0 bis 1, unter 0 läuft nichts. _step_from: Kamera beim Losgehen, bezogen auf das Auto.
+const STEP_TIME := 1.45
+var _step := -1.0
+var _step_out := true
+var _step_from := Transform3D.IDENTITY
+var _shut := false
 var garage_view := 1
 var garage_pick := "stock"
 
@@ -241,7 +247,7 @@ func _warm_up() -> void:
 		other.apply(look)
 		other.position = Vector3(5.0 if n % 2 else -5.0, 0.2, -4.0)
 		n += 1
-	for id: String in ["shell", "van_shell", "van_wheel", "van_flap"]:
+	for id: String in ["shell", "van_shell", "van_wheel", "van_flap", "van_hull", "van_trim", "van_door_l", "van_door_r"]:
 		var cab := MeshInstance3D.new()
 		cab.mesh = Cockpit._mesh_of(id)
 		cab.position = Vector3(0, 1.0, -2.0)
@@ -290,9 +296,14 @@ func _warm_up() -> void:
 	for icon in cockpit.wheel_icons:
 		icon.visible = true
 	# Jede Ansicht bei Tag und bei Nacht, denn das Licht verändert die nötigen Shader.
-	for i in 14:
+	for i in 18:
 		state = [State.LOBBY, State.DRIVE, State.OUT][(i / 2) % 3]
-		weather.hour = 10.0 if i < 7 else 22.0
+		weather.hour = 10.0 if i < 7 or i in [14, 15] else 22.0
+		# Zuletzt Innenraum und Karosserie zusammen, wie beim Aussteigen.
+		if i >= 14:
+			state = State.OUT
+			_step = 0.5
+			_step_from = Transform3D(Basis.IDENTITY, Cockpit.EYE)
 		# Draußen leuchtet keine Innenlampe, das ist wieder ein eigener Shader.
 		stage.visible = state != State.OUT
 		stage.global_transform = cam.global_transform * Transform3D(Basis.IDENTITY, Vector3(0, -1.0, -4))
@@ -302,6 +313,7 @@ func _warm_up() -> void:
 			weather.set_weather("snow")
 		await get_tree().process_frame
 	_warming = false
+	_step = -1.0
 	state = State.LOBBY
 	weather.hour = 10.0
 	weather.set_weather("clear")
@@ -590,11 +602,14 @@ func _revive() -> void:
 
 
 func _show_garage() -> void:
+	# Das Menü kommt erst, wenn man draußen steht.
+	if stepping():
+		return
 	var preview := setup.duplicate()
 	preview[Parts.ITEMS[garage_pick]["slot"]] = garage_pick
 	outside.apply(preview)
 	outside.set_hood(garage_view == 0)
-	ui.garage(setup, save, money, garage_view, garage_pick)
+	ui.garage(setup, save, money, garage_view, garage_pick, out_side > 0.0)
 
 
 func _enter_car() -> void:
@@ -603,7 +618,89 @@ func _enter_car() -> void:
 	ui.close()
 	ui.note("")
 	state = State.DRIVE
-	Sfx.play("door_close")
+	_yaw = 0.0
+	_pitch = -0.36
+	_begin_step(false)
+
+
+func _begin_step(leaving: bool) -> void:
+	_step = 0.0
+	_step_out = leaving
+	_step_from = body.global_transform.affine_inverse() * cam.global_transform
+	_shut = false
+	_drop()
+	# Aus der Lage der Hand lesen die Mitspieler ab, welche Tür aufgeht.
+	hand.position = Vector3(out_side * 0.70, 0.80, -0.30)
+	Sfx.play("door_open")
+
+
+func stepping() -> bool:
+	return _step >= 0.0
+
+
+## Wie weit eine Tür in diesem Teil des Ein- oder Aussteigens offen steht.
+static func door_open(t: float) -> float:
+	return smoothstep(0.0, 0.30, t) - smoothstep(0.70, 0.95, t)
+
+
+## Türen und Fortschritt. Steigt ein Mitfahrer ein oder aus, geht seine Tür bei allen auf und zu.
+func _update_step(delta: float) -> void:
+	if stepping():
+		if state not in [State.DRIVE, State.OUT, State.GARAGE]:
+			_step = -1.0
+		else:
+			_step += delta / STEP_TIME
+			if _step > 0.86 and not _shut:
+				_shut = true
+				Sfx.play("door_close")
+			if _step >= 1.0:
+				_step = -1.0
+				if state == State.GARAGE:
+					_show_garage()
+	var open := Vector2.ZERO
+	if stepping():
+		open[0 if out_side < 0.0 else 1] = door_open(_step)
+	for m: Dictionary in coop.mates.values():
+		if m["step"] >= 0.0:
+			m["step"] += delta / STEP_TIME
+			var i := 0 if m["side"] < 0.0 else 1
+			open[i] = maxf(open[i], door_open(m["step"]))
+			if m["step"] >= 1.0:
+				m["step"] = -1.0
+	cockpit.swing(open)
+	outside.swing(open)
+
+
+## Weg der Kamera: vom Sitz zur Tür, seitlich hinaus mit Blick nach vorn ins Auto, dann zurücktreten. Beim Einsteigen rückwärts.
+func _step_camera() -> void:
+	var half := _half()
+	var van := half.y > 2.0
+	var goal: Array = _outside_view(true)
+	var keys := [[Vector3(out_side * 0.42, 1.27, 0.12 if van else 0.30), Vector3(out_side * 0.30, 0.82, -0.75)],
+		[Vector3(out_side * (half.x + 0.34), 1.30, -0.12 if van else 0.14), Vector3(out_side * 0.05, 0.74, -0.70)]]
+	if not _step_out and absf(_step_from.origin.z) > 1.3:
+		# Wer vorn oder am Heck steht, geht erst neben die Tür, sonst liefe man durch sie hindurch.
+		keys.append([Vector3(out_side * (half.x + 1.9), 1.5, 0.1), Vector3(0, 0.8, -0.4)])
+	var here := [_step_from.origin, _step_from.origin - _step_from.basis.orthonormalized().z * 1.3]
+	if _step_out:
+		keys.push_front(here)
+		keys.append(goal)
+	else:
+		var seat := Basis.from_euler(Vector3(_pitch, _yaw, 0))
+		keys.push_front([Cockpit.EYE, Cockpit.EYE - seat.z * 1.3])
+		keys.append(here)
+		keys.reverse()
+	var at := smoothstep(0.0, 1.0, _step) * (keys.size() - 1)
+	var i := mini(int(at), keys.size() - 2)
+	var f := at - i
+	var point: Array[Vector3] = []
+	for k in 2:
+		var b: Vector3 = keys[i][k]
+		var c: Vector3 = keys[i + 1][k]
+		var a: Vector3 = keys[i - 1][k] if i > 0 else b
+		var d: Vector3 = keys[i + 2][k] if i + 2 < keys.size() else c
+		point.append(b.cubic_interpolate(c, a, d, f))
+	cam.global_transform = body.global_transform * Transform3D(Basis.IDENTITY, point[0]).looking_at(point[1])
 
 
 func _die(reason: String) -> void:
@@ -636,6 +733,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			_drop()
 	elif event.is_action_pressed("ui_cancel"):
+		if stepping():
+			return
 		if state in [State.DRIVE, State.OUT]:
 			_prev_state = state
 			state = State.PAUSE
@@ -672,6 +771,8 @@ func _spot_near(at: Vector3, radius: float) -> bool:
 
 
 func _press() -> void:
+	if stepping():
+		return
 	if money > 0 and _bill_move.is_empty() and _at_stack():
 		held = {"kind": "bill"}
 		Sfx.play("bill")
@@ -920,12 +1021,11 @@ func _try_exit(side: float) -> void:
 		ui.toast("Fahr noch ein Stück hinein", "Das Tor muss hinter dir zugehen können")
 		return
 	out_side = side
-	Sfx.play("door_open")
+	_begin_step(true)
 	if _in_garage():
 		state = State.GARAGE
 		garage_view = 1
 		garage_pick = setup["wheels"]
-		_show_garage()
 	else:
 		state = State.OUT
 
@@ -1107,6 +1207,7 @@ func _drive(delta: float, live := true) -> void:
 	vr = move_toward(vel.dot(r), 0.0, grip * loose * 12.0 * delta)
 	vel = f * vf + r * vr
 	pos += vel * delta
+	_guide(delta, vf)
 	if live:
 		outside.roll(vf * delta / 0.33)
 
@@ -1751,6 +1852,32 @@ func _update_gates(delta: float) -> void:
 			Station.show_gate(node, st["gate"])
 
 
+## Führt das Auto vor und in der Werkstatt sanft auf die Mittellinie, damit man nicht an den Seitenwänden hängen bleibt.
+func _guide(delta: float, speed: float) -> void:
+	if absf(speed) < 0.3:
+		return
+	for st in track.stations:
+		if absf(st["i"] * Track.STEP - s) > 60.0:
+			continue
+		var frame := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]])
+		var d := frame.affine_inverse() * pos - Station.GARAGE
+		if d.z < -5.5 or d.z > 13.0 or absf(d.x) > 6.5:
+			continue
+		var tilt := wrapf(head - track.main.head[st["i"]], -PI, PI)
+		# Vorwärts wie rückwärts hinein.
+		var back := absf(tilt) > PI / 2
+		if back:
+			tilt = wrapf(tilt - PI, -PI, PI)
+		if absf(tilt) > 0.95:
+			continue
+		var power := (1.0 - smoothstep(5.5, 13.0, d.z)) * minf(absf(speed) / 3.0, 1.0)
+		var want := clampf(d.x * 0.24, -0.5, 0.5) * signf(speed) * (-1.0 if back else 1.0)
+		head += (want - tilt) * (1.0 - exp(-3.2 * power * delta))
+		vel = Track.dir(head) * speed + Track.side(head) * vel.dot(Track.side(head))
+		pos -= frame.basis.x * d.x * (1.0 - exp(-0.7 * power * delta))
+		return
+
+
 func _find_station() -> void:
 	station = {}
 	for st in track.stations:
@@ -1826,10 +1953,14 @@ func _update_glass(delta: float) -> void:
 
 func _present(delta: float) -> void:
 	var inside := state in [State.DRIVE, State.DEAD, State.SHOP] or (state == State.PAUSE and _prev_state == State.DRIVE)
-	outside.visible = not inside
+	_update_step(delta)
+	# Beim Ein- und Aussteigen sind Innenraum und Karosserie zusammen zu sehen, sobald die Kamera durch die Tür ist.
+	var beyond := stepping() and absf((body.global_transform.affine_inverse() * cam.global_position).x) > _half().x - 0.04
+	outside.visible = beyond if stepping() else not inside
+	cockpit.show_hull(_warming or not outside.visible)
 	_update_gates(delta)
-	track.hide_rail(s, out_side if state == State.OUT else 0.0)
-	cockpit.visible = inside or (_warming and state != State.OUT)
+	track.hide_rail(s, out_side if state == State.OUT or beyond and not _in_garage() else 0.0)
+	cockpit.visible = inside or stepping() or (_warming and state != State.OUT)
 	var tilt := atan(track.slope(s) * cos(head - track.heading(s)))
 	if _fall > 0.0:
 		tilt = -minf(_fall * 0.5, 0.8)
@@ -1916,6 +2047,8 @@ func _camera(delta: float, inside: bool) -> void:
 		var high := 9.5 * tan(deg_to_rad(cam.fov) * 0.5)
 		cam.h_offset = (1.0 - 2.0 * 262.0 / view.x) * high * view.x / view.y
 		cam.v_offset = -0.18 * high
+	elif stepping():
+		_step_camera()
 	elif inside:
 		var yaw := 0.0
 		var pitch := -0.36
@@ -1943,17 +2076,27 @@ func _camera(delta: float, inside: bool) -> void:
 		_pitch = lerpf(_pitch, pitch, 1.0 - exp(-7.0 * delta))
 		var bob := Vector3(0, sin(Time.get_ticks_msec() * 0.02) * 0.0012 * minf(vel.length() / 10.0, 1.0), 0)
 		cam.global_transform = body.global_transform * Transform3D(Basis.from_euler(Vector3(_pitch, _yaw, 0)), Cockpit.EYE + jolt + bob)
-	elif state == State.GARAGE:
+	else:
+		var goal := _outside_view()
+		_glide(delta, goal[0], goal[1])
+
+
+## Kamera draußen: Ort und Blickziel, bezogen auf das Auto.
+func _outside_view(beside := false) -> Array:
+	var n := (mouse / get_viewport().get_visible_rect().size * 2.0 - Vector2.ONE).clampf(-1.0, 1.0) if not beside else Vector2.ZERO
+	if state == State.GARAGE:
 		var spots := [[Vector3(-2.2, 2.5, -3.7), Vector3(0.3, 0.75, -0.7)], [Vector3(-4.4, 1.35, -0.3), Vector3(0, 0.95, 0.1)], [Vector3(-2.7, 1.8, 3.9), Vector3(0.1, 0.8, 0.7)]]
 		if _half().y > 2.0:
 			spots = [[Vector3(-2.5, 2.6, -4.3), Vector3(0.3, 0.85, -1.0)], [Vector3(-4.7, 1.5, -0.3), Vector3(0, 1.1, 0.1)], [Vector3(-3.1, 2.1, 4.3), Vector3(0.1, 0.95, 0.9)]]
-		_glide(delta, _indoors(spots[garage_view][0]), spots[garage_view][1])
+		# Man steht auf der Seite, auf der man ausgestiegen ist.
+		var flip := Vector3(-out_side, 1, 1)
+		return [_indoors(spots[garage_view][0] * flip), spots[garage_view][1] * flip]
 	else:
 		# Schon vor der Windschutzscheibe schwenkt der Blick nach vorn, sodass sie dann genau unter der Hand liegt.
 		var nose := smoothstep(0.1, 0.3, n.x * out_side)
 		# Der Bus ist länger und höher, also steht man weiter weg und beugt sich höher über die Haube.
 		var big := _half().y - 1.95
-		_glide(delta, Vector3(out_side * (3.1 + big), 1.1 + big * 0.4, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95 + big * 0.7, -2.6 - big * 1.8), nose), Vector3(0, 0.75 + big * 0.3, n.x * (1.6 + big) * -out_side).lerp(Vector3(out_side * 0.3, 0.65 + big, 0.9 - big), nose))
+		return [Vector3(out_side * (3.1 + big), 1.1 + big * 0.4, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95 + big * 0.7, -2.6 - big * 1.8), nose), Vector3(0, 0.75 + big * 0.3, n.x * (1.6 + big) * -out_side).lerp(Vector3(out_side * 0.3, 0.65 + big, 0.9 - big), nose)]
 
 
 ## Hält die Kamera in der Werkstatt, sonst steht sie hinter Wand oder Tor.
@@ -1962,7 +2105,7 @@ func _indoors(at: Vector3) -> Vector3:
 		if absf(st["i"] * Track.STEP - s) < 60.0:
 			var room := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]]) * Transform3D(Basis.IDENTITY, Station.GARAGE)
 			var p := room.affine_inverse() * body.to_global(at)
-			p = Vector3(clampf(p.x, -4.9, 4.9), p.y, clampf(p.z, -4.5, 4.3))
+			p = Vector3(clampf(p.x, -4.9, 3.8), p.y, clampf(p.z, -4.5, 4.3))
 			return body.to_local(room * p)
 	return at
 
@@ -2094,6 +2237,16 @@ func _hand_and_cursor(inside: bool) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if menu else Input.MOUSE_MODE_HIDDEN
 	hand.visible = not menu
 	if menu:
+		ui.cursor(mouse, "", false)
+		return
+	if stepping():
+		# Die Hand liegt am Türgriff und schwingt mit, danach ist sie weg.
+		var side := 0 if out_side < 0.0 else 1
+		hand.visible = absf(cam.global_position.distance_to(body.global_position + Vector3.UP)) < 1.1
+		var grip := cockpit.doors[side].transform * (Vector3(out_side * 0.70, 0.80, -0.30) - cockpit.doors[side].position)
+		hand.position = hand.position.lerp(grip, 1.0 - exp(-14.0 * get_process_delta_time()))
+		hand.target_curl = 0.8
+		hand.scale = Vector3.ONE * 1.55
 		ui.cursor(mouse, "", false)
 		return
 	var r := _ray()
@@ -2265,6 +2418,8 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 
 
 func _press_outside() -> void:
+	if stepping():
+		return
 	var hit := _pick_outside(_ray())
 	if hit["door"]:
 		_enter_car()

@@ -14,11 +14,18 @@ const CARS := {
 	"van": {"name": "Einsatzbus", "text": "Etwas robuster", "unlock": 4000, "half": Vector2(0.95, 2.3), "soft": 0.78, "body": "car_bus", "hood": "car_bus_hood",
 		"wheels": [Vector3(-0.83, 0.365, -1.45), Vector3(0.83, 0.365, -1.45), Vector3(-0.83, 0.365, 1.4), Vector3(0.83, 0.365, 1.4)], "wheel": "car_bus_wheel", "size": 1.106,
 		"hinge": Vector3(0, 1.165, -1.405), "shut": -0.085, "low": Vector3(0, 1.2245, -1.3685), "top": Vector3(0, 1.8465, -0.8775), "pane": Vector2(0.817, 0.722), "tall": 2.0,
-		"lights": Vector3(0.665, 0.745, -2.42), "tails": Vector3(0.8, 0.95, 2.42), "label": Vector3(0.948, 0.86, -0.62), "door": Vector2(-1.1, 0.7),
+		"lights": Vector3(0.665, 0.745, -2.42), "tails": Vector3(0.8, 0.95, 2.42), "label": Vector3(0.948, 0.86, -0.52), "door": Vector2(-1.1, 0.7),
 		"parts": {"engine": Vector3(0, 0.55, -1.78), "wipers": Vector3(0, 1.21, -1.42), "plow": Vector3(0, 0.05, -2.72), "lamps": Vector3(0, 2.0, -0.2), "nitro": Vector3(0, 1.30, 2.34)}, "engine": 0.86, "wiper": -0.176},
 }
 
+const SWING := 1.15
+## Umriss der Türen als (z, y), hinten am weitesten. Der erste Punkt liegt am Scharnier.
+const DOORS := {"wagon": [Vector2(-0.77, 0.36), Vector2(0.30, 0.36), Vector2(0.30, 1.46), Vector2(-0.25, 1.46), Vector2(-0.77, 0.98)],
+	"van": [Vector2(-1.06, 0.42), Vector2(0.05, 0.42), Vector2(0.05, 1.84), Vector2(-0.74, 1.84), Vector2(-1.06, 1.12)]}
 var kind := ""
+var _doors: Array[Node3D] = []
+var _door_meshes: Array[MeshInstance3D] = []
+var _liner := MeshInstance3D.new()
 var wheels: Array[MeshInstance3D] = []
 var _shell := MeshInstance3D.new()
 var _lid := MeshInstance3D.new()
@@ -33,7 +40,7 @@ var _worn: StandardMaterial3D
 
 
 func _ready() -> void:
-	for n: Node3D in [_shell, _shine, _hood, _pane]:
+	for n: Node3D in [_shell, _liner, _shine, _hood, _pane]:
 		add_child(n)
 	_hood.add_child(_lid)
 	for i in 4:
@@ -50,7 +57,13 @@ func _ready() -> void:
 		l.pixel_size = 0.0028
 		l.rotation.y = s * PI / 2
 		l.outline_size = 12
-		add_child(l)
+		var d := Node3D.new()
+		add_child(d)
+		_doors.append(d)
+		var m := MeshInstance3D.new()
+		d.add_child(m)
+		_door_meshes.append(m)
+		d.add_child(l)
 		door_labels.append(l)
 	for slot: String in ["engine", "wipers", "plow", "lamps", "nitro"]:
 		var m := MeshInstance3D.new()
@@ -62,6 +75,20 @@ func _ready() -> void:
 ## Werte des gewählten Autos.
 func spec() -> Dictionary:
 	return CARS[kind if kind != "" else "wagon"]
+
+
+static func hinge(id: String, i: int) -> Vector3:
+	return Vector3([-1.0, 1.0][i] * (CARS[id]["half"].x - 0.015), 0, DOORS[id][0].x)
+
+
+func swing(open: Vector2) -> void:
+	_liner.visible = open != Vector2.ZERO
+	for i in 2:
+		_doors[i].rotation.y = open[i] * [-1.0, 1.0][i] * SWING
+
+
+static func door_mesh(id: String, i: int) -> ArrayMesh:
+	return _once(CARS[id]["body"] + ["_door_l", "_door_r"][i])
 
 
 func set_glass(mat: Material) -> void:
@@ -82,6 +109,13 @@ func _build(id: String) -> void:
 	kind = id
 	var c := spec()
 	_shell.mesh = _once(c["body"])
+	_liner.mesh = _once(c["body"] + "_liner")
+	_liner.visible = false
+	for i in 2:
+		_doors[i].position = hinge(id, i)
+		_door_meshes[i].position = -hinge(id, i)
+		_door_meshes[i].mesh = door_mesh(id, i)
+		door_labels[i].position = c["label"] * Vector3([-1.0, 1.0][i], 1, 1) - hinge(id, i)
 	_lid.mesh = _once(c["hood"])
 	_hood.position = c["hinge"]
 	set_hood(false)
@@ -95,7 +129,6 @@ func _build(id: String) -> void:
 	for i in 4:
 		wheels[i].position = c["wheels"][i]
 		wheels[i].scale = Vector3.ONE * c["size"]
-		door_labels[i / 2].position = c["label"] * (flip if i < 2 else Vector3.ONE)
 	for slot: String in _parts:
 		_parts[slot].position = c["parts"][slot]
 	_parts["wipers"].rotation.x = c["wiper"]

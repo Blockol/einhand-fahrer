@@ -3,6 +3,7 @@ extends Node3D
 ## Innenraum: sichtbare Teile, anklickbare Bereiche und die Windschutzscheibe.
 
 const WHEEL_POS := Vector3(-0.4, 0.9, -0.43)
+## Aus den beiden Hüllen macht tools/bake.gd zusätzlich hull, trim, door_l und door_r.
 const PIECES := ["van_shell", "van_flap", "van_wheel", "shell", "flap", "wheel", "lever", "handbrake", "brake", "gas", "nitro", "key", "slider", "needle"]
 const EYE := Vector3(0, 1.3, 0.42)
 const MASK := Vector2i(120, 50)
@@ -75,7 +76,10 @@ var _icon_mats: Array[StandardMaterial3D] = []
 
 var car := "wagon"
 var _look := {}
+## Drehpunkte der Türen, links und rechts. Außen und innen schwingen sie gemeinsam.
+var doors: Array[Node3D] = []
 var _lid := MeshInstance3D.new()
+var _outer: Array[Node3D] = []
 
 
 ## Tauscht die Verkleidung. Alles zum Anfassen bleibt an derselben Stelle, so fährt sich jedes Auto mit denselben Griffen.
@@ -87,8 +91,36 @@ func set_car(kind: String) -> void:
 	for id: String in _look:
 		_look[id].mesh = _mesh_of(("van_" if van else "") + id)
 	_lid.mesh = _hood(car)
+	_hang()
 	for l in exit_labels:
 		l.modulate = Color(0.86, 0.85, 0.80) if van else Color(0.80, 0.78, 0.70)
+
+
+func _hang() -> void:
+	for i in 2:
+		var at := PlayerCar.hinge(car, i)
+		doors[i].position = at
+		_look[["door_l", "door_r"][i]].position = -at
+		if exit_labels.size() > i:
+			exit_labels[i].position = Vector3([-1.0, 1.0][i] * 0.744, 0.80, -0.36) - at
+
+
+## open: links und rechts, 0 zu bis 1 offen.
+func swing(open: Vector2) -> void:
+	for i in 2:
+		doors[i].rotation.y = open[i] * [-1.0, 1.0][i] * PlayerCar.SWING
+
+
+## Alles, was von außen die Karosserie zeigt, muss innen so lange weg.
+func show_hull(on: bool) -> void:
+	if _look["hull"].visible == on:
+		return
+	_look["hull"].visible = on
+	# Die Türkante des Kombis ist innen breiter als das Blech unter den Fenstern.
+	scale.x = 1.0 if on or car == "van" else 0.955
+	_lid.visible = on
+	for q in _outer:
+		q.visible = on
 
 
 static func _mesh_of(id: String) -> ArrayMesh:
@@ -101,6 +133,14 @@ static func _hood(kind: String) -> ArrayMesh:
 
 func _ready() -> void:
 	_put("shell", self)
+	_put("hull", self)
+	_put("trim", self)
+	for i in 2:
+		var d := Node3D.new()
+		add_child(d)
+		doors.append(d)
+		_put(["door_l", "door_r"][i], d)
+	_hang()
 	var lid := _lid
 	lid.mesh = _hood(car)
 	lid.position = Vector3(0, 0.955, -0.9)
@@ -146,9 +186,10 @@ func _ready() -> void:
 	gear_label.rotation.x = -1.1
 
 	for s: float in [-1.0, 1.0]:
-		var l := _label("AUSGANG", Vector3(s * 0.744, 0.80, -0.36), 36, Color(0.80, 0.78, 0.70), self)
+		var l := _label("AUSGANG", Vector3.ZERO, 36, Color(0.80, 0.78, 0.70), doors[0 if s < 0.0 else 1])
 		l.rotation.y = -s * PI / 2
 		exit_labels.append(l)
+	_hang()
 
 	_icon_mats = [_flat(Color(0.95, 0.65, 0.12)), _flat(Color(1.0, 0.16, 0.12))]
 	var ring := Kit.new().use(Kit.PLASTER, 0.0, 0.0)
@@ -173,8 +214,11 @@ func _ready() -> void:
 	_dome = _flat(Color.WHITE)
 	var bulb := Kit.new()
 	bulb.box(Vector3(0, 1.532, -0.2), Vector3(0.26, 0.012, 0.09), Color.WHITE)
-	bulb.node(self).material_override = _dome
+	var bulb_node := bulb.node(self)
+	bulb_node.material_override = _dome
+	_outer.append(bulb_node)
 	_build_glass()
+	_outer.append(pane)
 	_build_stream()
 	_mirror(Vector3(-0.943, 1.05, -0.652), Vector2(0.19, 0.105), 0.25, Vector2(1.0, 0.62))
 	_mirror(Vector3(0.943, 1.05, -0.652), Vector2(0.19, 0.105), -0.25, Vector2(0.38, 0.0))
@@ -212,7 +256,7 @@ func _put(id: String, parent: Node3D) -> void:
 	var n := MeshInstance3D.new()
 	n.mesh = _mesh_of(id)
 	parent.add_child(n)
-	if id in ["shell", "flap", "wheel"]:
+	if id in ["shell", "flap", "wheel", "hull", "trim", "door_l", "door_r"]:
 		_look[id] = n
 
 
@@ -363,32 +407,6 @@ static func _shell(k: Kit, black: Color, grey: Color, chrome: Color, burl: Color
 		for e: float in [-1.0, 1.0]:
 			k.box(Vector3(s * 0.45 + e * 0.232, 0.68, 0.55), Vector3(0.055, 0.68, 0.19), SOOT, Vector3(0.16, 0, 0))
 			k.box(Vector3(s * 0.45 + e * 0.236, 0.385, 0.2), Vector3(0.05, 0.2, 0.62), SOOT)
-		# Türen: Stoff oben, Holzleiste, Armlehne aus Leder, Chromgriff, Kurbel
-		k.use(Kit.PANEL, 0.9, 0.02).box(Vector3(s * 0.785, 0.64, -0.2), Vector3(0.05, 0.72, 1.72), PETROL)
-		# Eingesetztes Feld aus fleckigem Creme mit Prägelinie
-		k.use(Kit.PANEL, 1.0, 0.012).box(Vector3(s * 0.758, 0.765, -0.2), Vector3(0.014, 0.165, 1.44), CREAM)
-		k.use(Kit.PANEL, 0.0, 0.0).box(Vector3(s * 0.7505, 0.712, -0.2), Vector3(0.002, 0.0035, 1.40), CREAM.darkened(0.45))
-		# Lautsprecher und Ziernaht
-		k.use(Kit.LEATHER, 0.3, 0.004).cyl(Vector3(s * 0.752, 0.44, -0.66), 0.088, 0.092, 0.02, 32, Color(0.12, 0.11, 0.10), Vector3(0, 0, PI / 2))
-		k.use(Kit.CHROME, 0.25, 0.0).ring(Vector3(s * 0.741, 0.44, -0.66), 0.088, 0.005, chrome, Basis(Vector3.UP, PI / 2), 32, 8)
-		for r: float in [0.022, 0.040, 0.058, 0.074]:
-			k.use(Kit.METAL, 0.3, 0.0).ring(Vector3(s * 0.741, 0.44, -0.66), r, 0.0028, Color(0.30, 0.29, 0.27), Basis(Vector3.UP, PI / 2), 28, 6)
-		k.use(Kit.PLASTER, 0.0, 0.0)
-		for n in 72:
-			k.box(Vector3(s * 0.7317, 0.972, -0.98 + n * 0.0215), Vector3(0.002, 0.0022, 0.011), Color(0.36, 0.45, 0.47))
-		k.use(Kit.LEATHER, 0.5, 0.03)
-		k.use(Kit.PANEL, 0.8, 0.03)
-		k.box(Vector3(s * 0.775, 0.985, -0.2), Vector3(0.085, 0.07, 1.62), PETROL)
-		k.box(Vector3(s * 0.765, 0.42, -0.2), Vector3(0.05, 0.26, 1.6), SOOT)
-		k.box(Vector3(s * 0.73, 0.645, -0.12), Vector3(0.09, 0.055, 0.62), SOOT)
-		k.use(Kit.PANEL, 0.9, 0.006).box(Vector3(s * 0.762, 0.905, -0.2), Vector3(0.014, 0.05, 1.5), PETROL.darkened(0.18))
-		k.use(Kit.CHROME, 0.2, 0.003)
-		k.box(Vector3(s * 0.762, 0.865, -0.2), Vector3(0.02, 0.006, 1.5), chrome)
-		k.box(Vector3(s * 0.755, 0.80, -0.5), Vector3(0.012, 0.045, 0.12), chrome)
-		k.box(Vector3(s * 0.742, 0.80, -0.49), Vector3(0.016, 0.016, 0.09), chrome)
-		k.rod(Vector3(s * 0.75, 0.55, -0.55), Vector3(s * 0.735, 0.62, -0.62), 0.007, chrome, 10)
-		k.cyl(Vector3(s * 0.75, 0.55, -0.55), 0.018, 0.018, 0.02, 16, chrome, Vector3(0, 0, PI / 2))
-		k.use(Kit.LEATHER, 0.5).blob(Vector3(s * 0.715, 0.62, -0.62), Vector3(0.018, 0.012, 0.012), black, 1, 12, 8, 0.0)
 		# A-Säulen
 		var low := Vector3(s * W_LOW.x, W_LOW.y - 0.03, W_LOW.z)
 		var top := Vector3(s * W_TOP.x, W_TOP.y + 0.01, W_TOP.z)
@@ -455,10 +473,83 @@ static func _shell(k: Kit, black: Color, grey: Color, chrome: Color, burl: Color
 	k.cyl(KEY_POS + Vector3(0, 0, 0.008), 0.016, 0.016, 0.01, 16, Color(0.4, 0.38, 0.34), front)
 
 
+## Türverkleidung einer Seite. tools/bake.gd schneidet sie am Türumriss: der hintere Teil bleibt am Auto.
+static func _door(k: Kit, s: float, van: bool) -> void:
+	if van:
+		_van_door(k, s)
+		return
+	var black := SOOT
+	var chrome := Color(0.50, 0.51, 0.51)
+	# Türen: Stoff oben, Holzleiste, Armlehne aus Leder, Chromgriff, Kurbel
+	k.use(Kit.PANEL, 0.9, 0.02).box(Vector3(s * 0.785, 0.64, -0.2), Vector3(0.05, 0.72, 1.72), PETROL)
+	# Eingesetztes Feld aus fleckigem Creme mit Prägelinie
+	k.use(Kit.PANEL, 1.0, 0.012).box(Vector3(s * 0.758, 0.765, -0.2), Vector3(0.014, 0.165, 1.44), CREAM)
+	k.use(Kit.PANEL, 0.0, 0.0).box(Vector3(s * 0.7505, 0.712, -0.2), Vector3(0.002, 0.0035, 1.40), CREAM.darkened(0.45))
+	# Lautsprecher und Ziernaht
+	k.use(Kit.LEATHER, 0.3, 0.004).cyl(Vector3(s * 0.752, 0.44, -0.66), 0.088, 0.092, 0.02, 32, Color(0.12, 0.11, 0.10), Vector3(0, 0, PI / 2))
+	k.use(Kit.CHROME, 0.25, 0.0).ring(Vector3(s * 0.741, 0.44, -0.66), 0.088, 0.005, chrome, Basis(Vector3.UP, PI / 2), 32, 8)
+	for r: float in [0.022, 0.040, 0.058, 0.074]:
+		k.use(Kit.METAL, 0.3, 0.0).ring(Vector3(s * 0.741, 0.44, -0.66), r, 0.0028, Color(0.30, 0.29, 0.27), Basis(Vector3.UP, PI / 2), 28, 6)
+	k.use(Kit.PLASTER, 0.0, 0.0)
+	for n in 72:
+		k.box(Vector3(s * 0.7317, 0.972, -0.98 + n * 0.0215), Vector3(0.002, 0.0022, 0.011), Color(0.36, 0.45, 0.47))
+	k.use(Kit.LEATHER, 0.5, 0.03)
+	k.use(Kit.PANEL, 0.8, 0.03)
+	k.box(Vector3(s * 0.775, 0.985, -0.2), Vector3(0.085, 0.07, 1.62), PETROL)
+	k.box(Vector3(s * 0.765, 0.42, -0.2), Vector3(0.05, 0.26, 1.6), SOOT)
+	k.box(Vector3(s * 0.73, 0.645, -0.12), Vector3(0.09, 0.055, 0.62), SOOT)
+	k.use(Kit.PANEL, 0.9, 0.006).box(Vector3(s * 0.762, 0.905, -0.2), Vector3(0.014, 0.05, 1.5), PETROL.darkened(0.18))
+	k.use(Kit.CHROME, 0.2, 0.003)
+	k.box(Vector3(s * 0.762, 0.865, -0.2), Vector3(0.02, 0.006, 1.5), chrome)
+	k.box(Vector3(s * 0.755, 0.80, -0.5), Vector3(0.012, 0.045, 0.12), chrome)
+	k.box(Vector3(s * 0.742, 0.80, -0.49), Vector3(0.016, 0.016, 0.09), chrome)
+	k.rod(Vector3(s * 0.75, 0.55, -0.55), Vector3(s * 0.735, 0.62, -0.62), 0.007, chrome, 10)
+	k.cyl(Vector3(s * 0.75, 0.55, -0.55), 0.018, 0.018, 0.02, 16, chrome, Vector3(0, 0, PI / 2))
+	k.use(Kit.LEATHER, 0.5).blob(Vector3(s * 0.715, 0.62, -0.62), Vector3(0.018, 0.012, 0.012), black, 1, 12, 8, 0.0)
+
+
+static func _van_door(k: Kit, s: float) -> void:
+	var across := Vector3(0, 0, PI / 2)
+	var chrome := Color(0.52, 0.53, 0.53)
+	# Tür: silbernes Riffelblech in brauner Holzkante, oben und unten schwarz
+	k.use(Kit.METAL, 0.45, 0.02).box(Vector3(s * 0.785, 0.64, -0.2), Vector3(0.05, 0.72, 1.72), SILVER.darkened(0.2))
+	k.use(Kit.METAL, 0.40, 0.0)
+	for y in 11:
+		for z in 34:
+			var at := Vector3(s * 0.7595, 0.505 + y * 0.0365, -0.915 + z * 0.0425 + (0.02125 if y % 2 else 0.0))
+			if absf(at.y - 0.80) > 0.045 or absf(at.z + 0.36) > 0.16:
+				k.cyl(at, 0.0195, 0.0145, 0.006, 6, SILVER, Vector3(0, 0, s * PI / 2))
+	k.use(Kit.PANEL, 0.5, 0.006)
+	k.box(Vector3(s * 0.758, 0.925, -0.2), Vector3(0.022, 0.024, 1.52), TRIM)
+	k.box(Vector3(s * 0.758, 0.472, -0.2), Vector3(0.022, 0.020, 1.52), TRIM)
+	k.box(Vector3(s * 0.758, 0.70, 0.548), Vector3(0.022, 0.47, 0.022), TRIM)
+	k.use(Kit.LEATHER, 0.45, 0.03)
+	k.box(Vector3(s * 0.775, 0.985, -0.2), Vector3(0.085, 0.07, 1.62), COAL)
+	k.use(Kit.RUBBER, 0.1, 0.02).box(Vector3(s * 0.765, 0.37, -0.2), Vector3(0.05, 0.17, 1.6), COAL.darkened(0.3))
+	# Feld für das Wort AUSGANG, Türgriff, Kurbel und Lautsprecher
+	k.use(Kit.LEATHER, 0.4, 0.006).box(Vector3(s * 0.7545, 0.80, -0.36), Vector3(0.012, 0.066, 0.27), COAL.darkened(0.2))
+	k.use(Kit.CHROME, 0.15, 0.003)
+	for d: Array in [[0.845, -0.70, Vector2(-0.035, 0.105)], [0.66, -0.44, Vector2(0.045, -0.12)]]:
+		var hub := Vector3(s * 0.750, d[0], d[1])
+		k.cyl(hub, 0.024, 0.024, 0.012, 20, chrome, across)
+		k.cyl(hub - Vector3(s * 0.012, 0, 0), 0.013, 0.013, 0.02, 16, chrome, across)
+		k.rod(hub - Vector3(s * 0.020, 0, 0), hub + Vector3(-s * 0.026, d[2].x, d[2].y), 0.0065, chrome, 10)
+		k.use(Kit.LEATHER, 0.3, 0.003).blob(hub + Vector3(-s * 0.034, d[2].x, d[2].y), Vector3(0.017, 0.011, 0.011), COAL.darkened(0.3), 1, 12, 8, 0.0)
+		k.use(Kit.CHROME, 0.15, 0.003)
+	k.use(Kit.CLOTH, 0.0, 0.03).box(Vector3(s * 0.728, 0.625, -0.19), Vector3(0.085, 0.085, 0.42), VELOUR.lightened(0.10))
+	# Ausstellfenster: senkrechter Steg wie auf dem Bild
+	k.use(Kit.RUBBER, 0.0, 0.0).tube(PackedVector3Array([Vector3(s * 0.785, 0.99, -0.50), Vector3(s * 0.725, 1.55, -0.30)]), PackedFloat32Array([0.011, 0.011]), Color(0.05, 0.05, 0.052), 8)
+
+
+static func door_mesh(s: float, van: bool) -> ArrayMesh:
+	var k := Kit.new()
+	_door(k, s, van)
+	return k.mesh()
+
+
 ## Der Einsatzbus von innen. Griffe, Schlitze und Instrumente sitzen genau wie im Kombi.
 static func _van_shell(k: Kit) -> void:
 	var front := Vector3(PI / 2, 0, 0)
-	var across := Vector3(0, 0, PI / 2)
 	var chrome := Color(0.52, 0.53, 0.53)
 	var hole := Color(0.022, 0.022, 0.024)
 	var ivory := Color(0.74, 0.68, 0.52)
@@ -539,32 +630,6 @@ static func _van_shell(k: Kit) -> void:
 			k.box(Vector3(s * 0.45 + e * 0.205, 0.69, 0.545), Vector3(0.080, 0.66, 0.17), VELOUR.lightened(0.12), Vector3(0.16, 0, 0))
 		k.box(Vector3(s * 0.45, 0.42, -0.105), Vector3(0.36, 0.13, 0.08), VELOUR.lightened(0.12))
 		k.box(Vector3(s * 0.45, 1.06, 0.605), Vector3(0.40, 0.13, 0.15), VELOUR.lightened(0.12), Vector3(0.16, 0, 0))
-		# Tür: silbernes Riffelblech in brauner Holzkante, oben und unten schwarz
-		k.use(Kit.METAL, 0.45, 0.02).box(Vector3(s * 0.785, 0.64, -0.2), Vector3(0.05, 0.72, 1.72), SILVER.darkened(0.2))
-		k.use(Kit.METAL, 0.40, 0.0)
-		for y in 11:
-			for z in 34:
-				var at := Vector3(s * 0.7595, 0.505 + y * 0.0365, -0.915 + z * 0.0425 + (0.02125 if y % 2 else 0.0))
-				if absf(at.y - 0.80) > 0.045 or absf(at.z + 0.36) > 0.16:
-					k.cyl(at, 0.0195, 0.0145, 0.006, 6, SILVER, Vector3(0, 0, s * PI / 2))
-		k.use(Kit.PANEL, 0.5, 0.006)
-		k.box(Vector3(s * 0.758, 0.925, -0.2), Vector3(0.022, 0.024, 1.52), TRIM)
-		k.box(Vector3(s * 0.758, 0.472, -0.2), Vector3(0.022, 0.020, 1.52), TRIM)
-		k.box(Vector3(s * 0.758, 0.70, 0.548), Vector3(0.022, 0.47, 0.022), TRIM)
-		k.use(Kit.LEATHER, 0.45, 0.03)
-		k.box(Vector3(s * 0.775, 0.985, -0.2), Vector3(0.085, 0.07, 1.62), COAL)
-		k.use(Kit.RUBBER, 0.1, 0.02).box(Vector3(s * 0.765, 0.37, -0.2), Vector3(0.05, 0.17, 1.6), COAL.darkened(0.3))
-		# Feld für das Wort AUSGANG, Türgriff, Kurbel und Lautsprecher
-		k.use(Kit.LEATHER, 0.4, 0.006).box(Vector3(s * 0.7545, 0.80, -0.36), Vector3(0.012, 0.066, 0.27), COAL.darkened(0.2))
-		k.use(Kit.CHROME, 0.15, 0.003)
-		for d: Array in [[0.845, -0.70, Vector2(-0.035, 0.105)], [0.66, -0.44, Vector2(0.045, -0.12)]]:
-			var hub := Vector3(s * 0.750, d[0], d[1])
-			k.cyl(hub, 0.024, 0.024, 0.012, 20, chrome, across)
-			k.cyl(hub - Vector3(s * 0.012, 0, 0), 0.013, 0.013, 0.02, 16, chrome, across)
-			k.rod(hub - Vector3(s * 0.020, 0, 0), hub + Vector3(-s * 0.026, d[2].x, d[2].y), 0.0065, chrome, 10)
-			k.use(Kit.LEATHER, 0.3, 0.003).blob(hub + Vector3(-s * 0.034, d[2].x, d[2].y), Vector3(0.017, 0.011, 0.011), COAL.darkened(0.3), 1, 12, 8, 0.0)
-			k.use(Kit.CHROME, 0.15, 0.003)
-		k.use(Kit.CLOTH, 0.0, 0.03).box(Vector3(s * 0.728, 0.625, 0.18), Vector3(0.085, 0.085, 0.42), VELOUR.lightened(0.10))
 		# A-Säule: außen grauer Lack, innen schwarz
 		var low := Vector3(s * W_LOW.x, W_LOW.y - 0.03, W_LOW.z)
 		var top := Vector3(s * W_TOP.x, W_TOP.y + 0.01, W_TOP.z)
@@ -572,8 +637,6 @@ static func _van_shell(k: Kit) -> void:
 		k.tube(PackedVector3Array([low + Vector3(s * 0.05, 0, 0), top + Vector3(s * 0.05, 0, 0)]), PackedFloat32Array([0.034, 0.034]), VAN_GREY, 12)
 		k.use(Kit.LEATHER, 0.45)
 		k.tube(PackedVector3Array([low + Vector3(s * 0.018, 0, 0.035), low.lerp(top, 0.5) + Vector3(s * 0.018, 0.008, 0.035), top + Vector3(s * 0.018, 0, 0.035)]), PackedFloat32Array([0.034, 0.030, 0.033]), COAL.darkened(0.2), 12)
-		# Ausstellfenster: senkrechter Steg wie auf dem Bild
-		k.use(Kit.RUBBER, 0.0, 0.0).tube(PackedVector3Array([Vector3(s * 0.785, 0.99, -0.50), Vector3(s * 0.725, 1.55, -0.30)]), PackedFloat32Array([0.011, 0.011]), Color(0.05, 0.05, 0.052), 8)
 		# Außenspiegel in Wagenfarbe
 		k.use(Kit.PAINT, 0.3, 0.03).box(Vector3(s * 0.945, 1.05, -0.69), Vector3(0.225, 0.14, 0.07), VAN_GREY, Vector3(0, -s * 0.25, 0))
 		k.use(Kit.CHROME, 0.2, 0.008).box(Vector3(s * 0.943, 1.05, -0.659), Vector3(0.207, 0.122, 0.012), chrome, Vector3(0, -s * 0.25, 0))
@@ -757,6 +820,7 @@ func _mirror(pos: Vector3, size: Vector2, yaw: float, part: Vector2) -> void:
 	n.layers = 2
 	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(n)
+	_outer.append(n)
 	mirrors.append(m)
 
 

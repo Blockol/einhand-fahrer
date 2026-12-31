@@ -116,7 +116,7 @@ func _mate(id: String, color: int) -> Dictionary:
 		var h := Hand.new()
 		game.body.add_child(h)
 		h.visible = false
-		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "item": -1, "color": color, "mouth": false, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
+		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "step": -1.0, "side": -1.0, "item": -1, "color": color, "mouth": false, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
 	return mates[id]
 
 
@@ -360,6 +360,10 @@ func _read_hand(m: Dictionary, h: Array) -> void:
 	m["hand"].target_flat = clampf(h[8], 0.0, 1.0)
 	m["hand"].target_press = clampf(h[9], 0.0, 1.0)
 	m["grab"] = str(h[10]) if str(h[10]) in BUSY else ""
+	if m["out"] != (h[11] == true):
+		# Seine Tür geht auf und wieder zu.
+		m["step"] = 0.0
+		m["side"] = -1.0 if m["pos"].x < 0.0 else 1.0
 	m["out"] = h[11] == true
 	m["item"] = int(h[12]) if h[12] is float else -1
 	m["hand"].visible = h[13] == true

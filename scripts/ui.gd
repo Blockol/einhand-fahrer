@@ -387,6 +387,10 @@ func car_icon(id: String) -> Texture2D:
 	var shell := MeshInstance3D.new()
 	shell.mesh = PlayerCar.body_mesh(id)
 	vp.add_child(shell)
+	for i in 2:
+		var d := MeshInstance3D.new()
+		d.mesh = PlayerCar.door_mesh(id, i)
+		vp.add_child(d)
 	var lid := MeshInstance3D.new()
 	lid.mesh = PlayerCar._once(c["hood"])
 	lid.position = c["hinge"]
@@ -595,7 +599,7 @@ func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 
-func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected: String) -> void:
+func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected: String, right := false) -> void:
 	open()
 	var bar := HBoxContainer.new()
 	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -648,10 +652,13 @@ func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected
 	buy.disabled = have or locked or money < item["price"]
 	_place(buy, Control.PRESET_CENTER_BOTTOM, Vector2(-170, -120), Vector2(340, 90))
 	_place(button("← Einsteigen", "enter", null, 22), Control.PRESET_BOTTOM_LEFT, Vector2(20, -80), Vector2(230, 56))
-	if view > 0:
-		_place(button("%s\n←" % ["Vorn", "Seite"][view - 1], "view", view - 1, 24), Control.PRESET_CENTER_LEFT, Vector2(20, -55), Vector2(130, 110))
-	if view < 2:
-		_place(button("%s\n→" % ["Seite", "Heck"][view], "view", view + 1, 24), Control.PRESET_CENTER_RIGHT, Vector2(-150, -55), Vector2(130, 110))
+	# Von rechts gesehen liegt die Front rechts und das Heck links.
+	for step: int in [-1, 1]:
+		var to := view + step
+		if to < 0 or to > 2:
+			continue
+		var left := (step < 0) != right
+		_place(button("%s\n%s" % [["Vorn", "Seite", "Heck"][to], "←" if left else "→"], "view", to, 24), Control.PRESET_CENTER_LEFT if left else Control.PRESET_CENTER_RIGHT, Vector2(20 if left else -150, -55), Vector2(130, 110))
 
 
 func _place(c: Control, preset: int, offset: Vector2, dims: Vector2) -> void:

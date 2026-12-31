@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut"]
 
 class Line extends Object:
 	var test: Object
@@ -715,14 +715,21 @@ func _things() -> void:
 	as_player(0, func(g: Node) -> void: jumps.event(g, "flocks", 30.0))
 	run(0.6)
 	a.traffic.clear()
-	as_player(0, func(g: Node) -> void:
-		g.gear = "D"
-		g.vel = -g.body.global_basis.z * 16.0)
-	run(3.0)
+	# Der Straße folgen, sonst fährt das Auto in Kurven an den Krähen vorbei.
+	for n in 25:
+		as_player(0, func(g: Node) -> void:
+			g.gear = "D"
+			g.head = g.track.heading(g.s)
+			g.vel = Track.dir(g.head) * 16.0)
+		run(0.1)
+	run(0.5)
 	check(b._items.any(func(x: Dictionary) -> bool: return x["kind"] == "crow") and c._items.size() == a._items.size(), "Krähe ist nicht bei allen im Auto")
 	check("caw" in heard[1], "Krähe ist beim Gast nicht zu hören")
+	# Am Hang rollt das Auto sonst los, und die Gäste sind ihm planmäßig ein Stück voraus.
+	a.handbrake_on = true
 	calm(1.0)
 	same("Krähe")
+	a.handbrake_on = false
 	a._items.clear()
 	# Baum stürzt um
 	heal()
@@ -754,7 +761,9 @@ func _things() -> void:
 	as_player(0, func(g: Node) -> void: g.act("handbrake", [1.0]))
 	run(0.5)
 	as_player(1, func(g: Node) -> void: g._try_exit(1.0))
-	run(0.3)
+	run(0.7)
+	for g in games:
+		check(absf(g.cockpit.doors[1].rotation.y) > 0.5 and g.cockpit.doors[0].rotation.y == 0.0, "Tür des Aussteigenden geht nicht bei allen auf")
 	check(b.state == 4, "Gast kommt nicht in die Werkstatt")
 	run(4.2)
 	gates(0.0, "beim Umbauen")
