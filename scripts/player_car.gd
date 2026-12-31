@@ -10,12 +10,12 @@ const CARS := {
 		"wheels": [Vector3(-0.76, 0.33, -1.22), Vector3(0.76, 0.33, -1.22), Vector3(-0.76, 0.33, 1.2), Vector3(0.76, 0.33, 1.2)], "wheel": "", "size": 1.0,
 		"hinge": Vector3(0, 0.98, -0.88), "shut": -0.17, "low": Vector3(0, 1.0077, -0.8725), "top": Vector3(0, 1.4862, -0.3331), "pane": Vector2(0.697, 0.589), "tall": 1.55,
 		"lights": Vector3(0.5, 0.68, -2.08), "tails": Vector3(0.7, 0.86, 2.08), "label": Vector3(0.87, 0.62, -0.25), "door": Vector2(-0.8, 0.6),
-		"parts": {"engine": Vector3(0, 0.4, -1.35), "wipers": Vector3(0, 1.0, -0.93), "plow": Vector3(0, 0.05, -2.25), "lamps": Vector3(0, 1.53, -0.12), "nitro": Vector3(0, 1.15, 1.95)}, "engine": 1.0, "wiper": 0.0},
+		"parts": {"engine": Vector3(0, 0.4, -1.35), "wipers": Vector3(0, 1.0, -0.93), "plow": Vector3(0, 0.05, -2.25), "lamps": Vector3(0, 1.53, -0.12), "nitro": Vector3(0, 1.15, 1.95), "horn": Vector3(0, 1.55, 0.50), "tank": Vector3(0, 0.42, 2.20), "skid": Vector3(0, 0.17, -1.86)}, "engine": 1.0, "wiper": 0.0},
 	"van": {"name": "Einsatzbus", "text": "Etwas robuster", "unlock": 4000, "half": Vector2(0.95, 2.3), "soft": 0.78, "body": "car_bus", "hood": "car_bus_hood",
 		"wheels": [Vector3(-0.83, 0.365, -1.45), Vector3(0.83, 0.365, -1.45), Vector3(-0.83, 0.365, 1.4), Vector3(0.83, 0.365, 1.4)], "wheel": "car_bus_wheel", "size": 1.106,
 		"hinge": Vector3(0, 1.165, -1.405), "shut": -0.085, "low": Vector3(0, 1.2245, -1.3685), "top": Vector3(0, 1.8465, -0.8775), "pane": Vector2(0.817, 0.722), "tall": 2.0,
 		"lights": Vector3(0.665, 0.745, -2.42), "tails": Vector3(0.8, 0.95, 2.42), "label": Vector3(0.948, 0.86, -0.52), "door": Vector2(-1.1, 0.7),
-		"parts": {"engine": Vector3(0, 0.55, -1.78), "wipers": Vector3(0, 1.21, -1.42), "plow": Vector3(0, 0.05, -2.72), "lamps": Vector3(0, 2.0, -0.2), "nitro": Vector3(0, 1.30, 2.34)}, "engine": 0.86, "wiper": -0.176},
+		"parts": {"engine": Vector3(0, 0.55, -1.78), "wipers": Vector3(0, 1.21, -1.42), "plow": Vector3(0, 0.05, -2.72), "lamps": Vector3(0, 2.0, -0.2), "nitro": Vector3(0, 1.30, 2.34), "horn": Vector3(0, 2.02, 0.45), "tank": Vector3(0, 0.46, 2.56), "skid": Vector3(0, 0.20, -2.20)}, "engine": 0.86, "wiper": -0.176},
 }
 
 const SWING := 1.15
@@ -65,7 +65,7 @@ func _ready() -> void:
 		_door_meshes.append(m)
 		d.add_child(l)
 		door_labels.append(l)
-	for slot: String in ["engine", "wipers", "plow", "lamps", "nitro"]:
+	for slot: String in ["engine", "wipers", "plow", "lamps", "nitro", "horn", "tank", "skid"]:
 		var m := MeshInstance3D.new()
 		add_child(m)
 		_parts[slot] = m

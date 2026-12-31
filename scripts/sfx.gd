@@ -14,6 +14,8 @@ const TAKES := {
 	"tires": [["reifen_1", "reifen_2", "reifen_3"], -7.0], "bill": [["geldschein"], -4.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
 	"radio_on": [["radio_an"], -4.0], "radio_off": [["radio_aus"], -4.0], "forest": [["nachtwald"], -18.0], "cricket": [["grille"], -22.0],
 	"timber": [["baum_1", "baum_2"], 0.0],
+	"rocks": [["stein_1", "stein_2"], 1.0], "hooves": [["hufe"], -6.0], "flash": [["blitzer"], -3.0], "airhorn": [["zughupe"], -5.0],
+	"thunder": [["donner_1", "donner_2", "donner_3"], -4.0],
 	"gate_up": [["tor_auf"], 0.0], "gate_down": [["tor_zu"], 0.0],
 	"caw": [["kraehe_1", "kraehe_2", "kraehe_3", "kraehe_4"], -5.0], "wings": [["fluegel_1", "fluegel_2", "fluegel_3"], -3.0],
 }
@@ -205,6 +207,10 @@ func gate(up: bool, db: float, from: float) -> void:
 
 
 ## Nur hier hörbar, wird nicht an Mitspieler geschickt.
+func local(sound: String, db := 0.0, pitch := 1.0) -> void:
+	_start(sound, db, pitch)
+
+
 func _start(sound: String, db: float, pitch: float) -> AudioStreamPlayer:
 	if not _sounds.has(sound):
 		return null
@@ -256,7 +262,7 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 	_loop("air", lerpf(-40.0, -20.0, clampf((v - 6.0) / 24.0, 0.0, 1.0)) if here and inside and v > 6.0 else SILENT, delta)
 	_loop("stones", lerpf(-22.0, -5.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["stones"] and v > 1.0 else (lerpf(-32.0, -17.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["trail"] and v > 1.0 else SILENT), delta, 0.9 + minf(v, 25.0) * 0.012)
 	_loop("rain", (-19.0 if inside else -21.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
-	_loop("wind", (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
+	_loop("wind", (-13.0 if inside else -9.0) if here and g["gale"] else (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
 	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
 	_watch_radio(delta)
 	_loop("pour", -8.4 if here and g["pour"] else SILENT, delta, 1.0, 9.0)

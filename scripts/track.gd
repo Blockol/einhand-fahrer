@@ -83,6 +83,12 @@ var bays: Array[Dictionary] = []
 ## Krähenschwärme {i, lat, up, hit} und Bäume, die umstürzen {i, side, t, down}
 var flocks: Array[Dictionary] = []
 var falls: Array[Dictionary] = []
+## Wild, das über die Straße läuft {i, side, t, hit}, Baustellen {i, len} und Blitzer {i, used}
+var deer: Array[Dictionary] = []
+var works: Array[Dictionary] = []
+var cams: Array[Dictionary] = []
+var _next_extra := 150
+var _last_extra := ""
 var _next_flock := 260
 var _next_fall := 420
 var _plain_bays := 0
@@ -218,9 +224,11 @@ func _grow() -> void:
 		if main.biome[i] in [Biome.SNOW, Biome.FOREST] and absf(main.curve[i]) < 0.006:
 			_next_fall = i + _rng.randi_range(550, 1000)
 			_next_hazard = maxi(_next_hazard, i + 25)
-			falls.append({"i": i, "side": 1.0 if _rng.randf() < 0.75 else -1.0, "t": 0.0, "down": false})
+			falls.append({"i": i, "side": 1.0 if _rng.randf() < 0.75 else -1.0, "t": 0.0, "down": false, "kind": "tree"})
 		else:
 			_next_fall = i + 6
+	if i >= _next_extra and free and i > _spill_end + 6:
+		_add_extra(i)
 	if not lot and i >= _next_hazard and i > _tunnel_until + 3 and not bay:
 		_add_hazard(i)
 	if i <= _spill_end:
@@ -228,6 +236,33 @@ func _grow() -> void:
 			_spill_end = i
 		elif (i - _spill_from) % 3 == 0:
 			_add_spill(i)
+
+
+## Steinschlag, Wildwechsel, Baustelle oder Blitzer, je nach Gebiet und nie zweimal dasselbe hintereinander.
+func _add_extra(i: int) -> void:
+	var list: Array = [["works", "cam"], ["rock", "rock", "works", "cam"], ["deer", "deer", "cam", "works"], ["deer", "deer", "works", "cam"]][main.biome[i]]
+	var kind: String = list[_rng.randi() % list.size()]
+	if kind == _last_extra:
+		kind = list[_rng.randi() % list.size()]
+	var room: int = {"works": 26, "cam": 6, "rock": 12, "deer": 12}[kind]
+	if main.lake[i] != 0.0 or i + room >= mini(_next_fork, _next_station) or (kind == "works" and (absf(main.curve[i]) > 0.007 or i < _lot_until + 24 or i < _bay_from + BAY + 22)):
+		_next_extra = i + 5
+		return
+	_last_extra = kind
+	_next_extra = i + _rng.randi_range(120, 230)
+	for key: String in ["_next_hazard", "_next_flock", "_next_fall", "_next_bay", "_next_tunnel"]:
+		set(key, maxi(get(key), i + room + 6))
+	match kind:
+		"works":
+			works.append({"i": i, "len": 14, "built": false})
+			# Die Baustelle selbst bleibt trocken und ohne Hindernisse davor.
+			hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 12) * STEP)
+		"cam":
+			cams.append({"i": i, "used": false})
+		"rock":
+			falls.append({"i": i, "side": 1.0 if _rng.randf() < 0.85 else -1.0, "t": 0.0, "down": false, "kind": "rock"})
+		"deer":
+			deer.append({"i": i, "side": 1.0 if _rng.randf() < 0.5 else -1.0, "t": 0.0, "hit": false})
 
 
 func _advance(p: Path, s: Dictionary, straight := false, calm := false) -> void:
@@ -659,6 +694,9 @@ func update(s: float, all := false) -> void:
 	bays = bays.filter(func(b: Dictionary) -> bool: return b["i"] > here - 60)
 	flocks = flocks.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	falls = falls.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
+	deer = deer.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
+	works = works.filter(func(f: Dictionary) -> bool: return f["i"] > here - 50)
+	cams = cams.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] > s - 120.0)
 	# Weit voraus reicht jedes dritte Bild ein Schritt, sonst häuft sich die Arbeit nach einer Weggabelung.
 	_rest -= 1
@@ -1166,6 +1204,9 @@ static func _table() -> ArrayMesh:
 ## Ein Baum ist umgestürzt: Ab jetzt versperrt er seine Seite.
 func fell(f: Dictionary) -> void:
 	var i: int = f["i"]
+	if f["kind"] == "rock":
+		obstacles.append({"pos": at(i * STEP, f["side"] * 4.7), "head": main.head[i], "half": Vector2(3.4, 1.2), "i": i, "name": "die Felsen"})
+		return
 	obstacles.append({"pos": at(i * STEP, f["side"] * (EDGE + 2.0 - 5.9)), "head": main.head[i], "half": Vector2(5.9, 0.4), "i": i, "name": "den umgestürzten Baum"})
 
 

@@ -131,6 +131,18 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 				elif c["goal"] < 0.0 and _free(c, 2.1, ps, plat):
 					c["goal"] = 2.1
 				goal = c["goal"]
+		# Vor einer Baustelle rechtzeitig auf die linke Spur wechseln, für Wild anhalten.
+		if not c["alt"]:
+			for w in track.works:
+				var to: float = w["i"] * Track.STEP - c["s"]
+				if c["dir"] == 1 and to < 85.0 and to > -float(w["len"]) * Track.STEP - 6.0:
+					goal = minf(goal, 2.1)
+					c["goal"] = minf(c["goal"], 2.1)
+					want = minf(want, 12.0)
+			for w in track.deer:
+				var to: float = (w["i"] * Track.STEP - c["s"]) * c["dir"]
+				if w["t"] > 0.0 and w["t"] < 3.6 and to > 4.0 and to < 45.0:
+					want = minf(want, 0.0 if to < 22.0 else 6.0)
 		# Um einen umgestürzten Baum herumfahren.
 		for f in track.falls:
 			var to: float = (f["i"] * Track.STEP - c["s"]) * c["dir"]

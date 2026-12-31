@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t"]
 
 class Line extends Object:
 	var test: Object
@@ -125,7 +125,7 @@ func _run() -> void:
 		while g._warming:
 			await process_frame
 		g.set_process(false)
-		g.save = {"best": 0, "tickets": 100, "unlocked": []}
+		g.save.merge({"best": 0, "tickets": 100, "unlocked": []}, true)
 		var l := Line.new()
 		l.test = self
 		l.id = "spieler-00000%d" % i
@@ -731,9 +731,58 @@ func _things() -> void:
 	same("Krähe")
 	a.handbrake_on = false
 	a._items.clear()
+	# Steinschlag, Wild, Baustelle, Blitzer und Gewitter: überall gleich
+	for g in games:
+		for aim: String in ["photo", "rocks", "cones"]:
+			for n in Goals.LIST.size():
+				if Goals.LIST[n][0] == aim:
+					g.goals.active()[["photo", "rocks", "cones"].find(aim)] = [n, 0, 0]
+	for what: Array in [["falls", "rock"], ["deer", ""], ["works", ""], ["cams", ""]]:
+		heal()
+		as_player(0, func(g: Node) -> void:
+			g.money = 5
+			# Ein Geldschein, der genau beim Vergleich davonfliegt, wäre kein Fehler.
+			g._item_timer = 99.0
+			jumps.next(g, what[0], 42.0, 5.0, what[1]))
+		run(0.6)
+		a.traffic.clear()
+		for n in 20:
+			as_player(0, func(g: Node) -> void:
+				g.gear = "D"
+				g.head = g.track.heading(g.s)
+				g.vel = Track.dir(g.head) * (26.0 if what[0] == "cams" else 15.0))
+			run(0.1)
+		if what[0] == "deer":
+			for g in games:
+				check(g.track.deer.any(func(x: Dictionary) -> bool: return x["t"] > 0.5), "Wild läuft nicht bei allen")
+			for n in 3:
+				check(a.events._herd[n].visible == b.events._herd[n].visible, "Wild %d ist nicht bei allen zu sehen" % n)
+		elif what[0] == "falls":
+			for g in games:
+				check(g.track.obstacles.any(func(o: Dictionary) -> bool: return o["name"] == "die Felsen"), "Felsen liegen nicht bei allen")
+		elif what[0] == "works":
+			for g in games:
+				check(g.track.obstacles.any(func(o: Dictionary) -> bool: return o["name"] == "die Baustelle"), "Baustelle steht nicht bei allen")
+		heal()
+		a.handbrake_on = true
+		calm(1.2)
+		same("Ereignis " + what[0])
+		a.handbrake_on = false
+	check(b.goals.active()[0][2] == 1 and c.goals.active()[0][2] == 1, "Blitzer zählt nicht bei allen (%s %s)" % [b.goals.active()[0], c.goals.active()[0]])
+	check("flash" in heard[1] and "rocks" in heard[1] and "hooves" in heard[1], "Neue Geräusche fehlen beim Gast")
+	as_player(0, func(g: Node) -> void:
+		g.weather._timer = 300.0
+		g.weather.set_weather("storm")
+		g.events._next_bolt = 0.2)
+	run(1.0)
+	check(b.weather.kind == "storm" and b.weather._bolt_t < 3.0 and c.weather._bolt_t < 3.0, "Blitz fehlt beim Gast")
+	run(3.0)
+	check("thunder" in heard[1], "Donner fehlt beim Gast")
+	as_player(0, func(g: Node) -> void: g.weather.set_weather("clear"))
+	run(0.4)
 	# Baum stürzt um
 	heal()
-	as_player(0, func(g: Node) -> void: jumps.event(g, "falls", 40.0))
+	as_player(0, func(g: Node) -> void: jumps.next(g, "falls", 40.0, 4.0, "tree"))
 	run(0.6)
 	a.traffic.clear()
 	as_player(0, func(g: Node) -> void:

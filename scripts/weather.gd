@@ -6,6 +6,8 @@ const TEXTS := {
 	"clear": ["Wetter: Klar", "Freie Sicht"],
 	"rain": ["Wetter: Regen", "Die Straße ist rutschig. Wische die Tropfen mit der Hand weg"],
 	"snow": ["Wetter: Schnee", "Schnee sammelt sich auf der Scheibe: Wische ihn mit der Hand ab"],
+	"storm": ["Wetter: Gewitter", "Nasse Straße, Böen und Blitze. Halt das Lenkrad fest"],
+	"dust": ["Wetter: Sandsturm", "Kaum Sicht, und der Wind drückt dich zur Seite. Wisch den Staub weg"],
 	"fog": ["Wetter: Nebel", "Fahr langsamer, du siehst nicht weit"],
 }
 
@@ -24,6 +26,12 @@ var wet := 0.0
 var _dull := 0.0      # 0 = klar, 1 = bedeckt, blendet langsam über
 var _pour := 0.0      # wie dicht Regen gerade fällt
 var _flakes := 0.0
+var _sand := 0.0
+var _dust := CPUParticles3D.new()
+## Blitz: wie lange er her ist und wie nah er war.
+var _bolt_t := 9.0
+var _bolt_near := 0.0
+var _bolts: Array[MeshInstance3D] = []
 var _top := DAY[0][0]
 var _hor := DAY[0][1]
 var _sun := DAY[0][2]
@@ -68,7 +76,14 @@ func _ready() -> void:
 	dome.material_override = _sky
 	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dome)
-	for p: CPUParticles3D in [_rain, _snow]:
+	for n in 3:
+		var b := MeshInstance3D.new()
+		b.mesh = _bolt(n)
+		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b.visible = false
+		add_child(b)
+		_bolts.append(b)
+	for p: CPUParticles3D in [_rain, _snow, _dust]:
 		p.emitting = false
 		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 		p.local_coords = false
@@ -84,6 +99,14 @@ func _ready() -> void:
 			p.initial_velocity_min = 22
 			p.initial_velocity_max = 26
 			p.emission_box_extents = Vector3(16, 3, 18)
+		elif p == _dust:
+			box.size = Vector3(0.7, 0.018, 0.018)
+			m.set_shader_parameter("tint", Color(0.82, 0.62, 0.38, 0.5))
+			p.amount = 300
+			p.lifetime = 1.3
+			p.initial_velocity_min = 15
+			p.initial_velocity_max = 24
+			p.emission_box_extents = Vector3(16, 4, 20)
 		else:
 			box.size = Vector3(0.07, 0.07, 0.07)
 			m.set_shader_parameter("tint", Color(0.96, 0.98, 1.0, 0.9))
@@ -92,12 +115,51 @@ func _ready() -> void:
 			p.initial_velocity_min = 2.5
 			p.initial_velocity_max = 4.0
 			p.emission_box_extents = Vector3(20, 5, 26)
-		p.direction = Vector3.DOWN
+		p.direction = Vector3(1, -0.06, 0.1) if p == _dust else Vector3.DOWN
 		p.spread = 6
 		p.gravity = Vector3.ZERO
 		p.mesh = box
 		box.material = m
 		add_child(p)
+
+
+## Zackiger Blitz aus leuchtenden Stücken mit zwei Ästen.
+static func _bolt(n: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40 + n
+	var k := Kit.new()
+	var p := Vector3(0, 230, 0)
+	var forks := [rng.randi_range(3, 5), rng.randi_range(6, 8)]
+	for step in 12:
+		var q := p + Vector3(rng.randf_range(-17, 17), -20.0, rng.randf_range(-6, 6))
+		k.rod(p, q, 1.05 - step * 0.05, Color(0.80, 0.86, 1.0), 5)
+		if step in forks:
+			var a := q
+			var way := signf(rng.randf_range(-1, 1))
+			for t in 4:
+				var b := a + Vector3(way * rng.randf_range(6, 17), -13.0, rng.randf_range(-4, 4))
+				k.rod(a, b, 0.55 - t * 0.1, Color(0.66, 0.74, 1.0), 5)
+				a = b
+		p = q
+	# Durch Dunst und Regen hindurch sichtbar.
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.disable_fog = true
+	m.albedo_color = Color(1.5, 1.5, 1.5)
+	return k.mesh(m)
+
+
+## Ein Blitz in Richtung turn. near: 0 weit weg, 1 ganz nah.
+func strike(turn: float, near: float) -> void:
+	_bolt_t = 0.0
+	_bolt_near = near
+	for b in _bolts:
+		b.visible = false
+	var b := _bolts[absi(int(turn * 100.0)) % 3]
+	b.position = Vector3(sin(turn), 0, cos(turn)) * lerpf(620.0, 330.0, near)
+	b.rotation.y = turn
+	b.visible = true
 
 
 func set_weather(k: String) -> void:
@@ -126,13 +188,19 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	_timer -= delta
 	# Niederschlag zieht mit über die Gebietsgrenze: Regen wird im Schnee zu Flocken, Schnee anderswo zu Regen.
 	if not follow and _timer > 0.0 and _timer < 200.0:
-		if kind == "rain" and biome == Track.Biome.SNOW or kind == "snow" and biome != Track.Biome.SNOW:
+		if kind == "storm" and biome == Track.Biome.SNOW:
+			set_weather("snow")
+			changed = true
+		elif kind == "dust" and biome in [Track.Biome.SNOW, Track.Biome.FOREST]:
+			set_weather("clear")
+			changed = true
+		elif kind == "rain" and biome == Track.Biome.SNOW or kind == "snow" and biome != Track.Biome.SNOW:
 			set_weather("snow" if kind == "rain" else "rain")
 			_timer = maxf(_timer, 30.0)
 			changed = true
 	if not follow and _timer <= 0.0:
 		_timer = randf_range(55, 120)
-		var list: Array = [["clear", "clear", "clear", "rain", "fog"], ["clear", "rain", "rain", "fog"], ["snow", "snow", "snow", "clear", "fog"], ["clear", "rain", "clear", "fog"]][biome]
+		var list: Array = [["clear", "clear", "clear", "clear", "rain", "fog", "dust", "dust", "storm"], ["clear", "clear", "rain", "rain", "fog", "storm", "dust"], ["snow", "snow", "snow", "clear", "fog"], ["clear", "clear", "clear", "rain", "rain", "fog", "storm"]][biome]
 		var next: String = list[randi() % list.size()]
 		changed = next != kind
 		set_weather(next)
@@ -140,7 +208,11 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	daylight = smoothstep(-0.12, 0.3, arc)
 	var dusk := smoothstep(0.45, 0.05, absf(arc))
 	_dull = move_toward(_dull, 0.0 if kind == "clear" else 1.0, delta / 9.0)
-	_pour = move_toward(_pour, 1.0 if kind == "rain" else 0.0, delta / 5.0)
+	_pour = move_toward(_pour, 1.0 if kind in ["rain", "storm"] else 0.0, delta / 5.0)
+	_sand = move_toward(_sand, 1.0 if kind == "dust" else 0.0, delta / 8.0)
+	_dust.position = Vector3(-12, 4, 0) + vel * 0.8
+	_dust.emitting = _sand > 0.02
+	_falling[2].set_shader_parameter("tint", Color(0.82, 0.62, 0.38, 0.5 * _sand))
 	_flakes = move_toward(_flakes, 1.0 if kind == "snow" else 0.0, delta / 7.0)
 	_rain.emitting = _pour > 0.02
 	_snow.emitting = _flakes > 0.02
@@ -163,6 +235,20 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 		var grey := Color(0.44, 0.52, 0.54).lerp(_hor, 0.35) * (0.12 + 0.88 * daylight)
 		top = top.lerp(grey * 0.8, 0.7 * cloud)
 		hor = hor.lerp(grey, 0.65 * cloud)
+	if _sand > 0.0:
+		var sand := Color(0.70, 0.50, 0.30) * (0.10 + 0.90 * daylight)
+		top = top.lerp(sand * 0.92, 0.85 * _sand)
+		hor = hor.lerp(sand, 0.90 * _sand)
+	# Ein Blitz flackert zwei-, dreimal und taucht alles kurz in kaltes Licht.
+	_bolt_t += delta
+	var bolt := 0.0
+	if _bolt_t < 0.9:
+		bolt = (exp(-_bolt_t * 16.0) + 0.8 * exp(-absf(_bolt_t - 0.17) * 22.0) + 0.35 * exp(-absf(_bolt_t - 0.42) * 18.0)) * lerpf(0.35, 1.0, _bolt_near)
+	for b in _bolts:
+		b.visible = b.visible and _bolt_t < 0.30
+	if bolt > 0.0:
+		top = top.lerp(Color(0.62, 0.70, 0.92), clampf(bolt * 0.55, 0.0, 0.8))
+		hor = hor.lerp(Color(0.72, 0.78, 0.95), clampf(bolt * 0.45, 0.0, 0.7))
 	sun.rotation = Vector3(-maxf(arc, 0.16) * 1.0 - 0.05, 0.7 + (hour - 12.0) * 0.1, 0)
 	_sky.set_shader_parameter("top", top)
 	_sky.set_shader_parameter("horizon", hor)
@@ -173,17 +259,17 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	env.background_color = hor
 	RenderingServer.global_shader_parameter_set("sky_top", top)
 	RenderingServer.global_shader_parameter_set("sky_horizon", hor)
-	wet = move_toward(wet, 1.0 if kind == "rain" else 0.0, delta * (0.12 if kind == "rain" else 0.03))
+	wet = move_toward(wet, 1.0 if kind in ["rain", "storm"] else 0.0, delta * (0.12 if kind in ["rain", "storm"] else 0.03))
 	RenderingServer.global_shader_parameter_set("wet", wet)
 	env.fog_light_color = hor
-	var want: float = look[3] + {"clear": 0.0, "rain": 0.004, "snow": 0.004, "fog": 0.016}[kind] + amber * 0.002
+	var want: float = look[3] + {"clear": 0.0, "rain": 0.004, "snow": 0.004, "fog": 0.016, "storm": 0.006, "dust": 0.022}[kind] + amber * 0.002
 	if strong_lamps:
 		want *= 0.72
 	_fog = lerpf(_fog, want, 1.0 - exp(-0.22 * delta))
 	env.fog_density = _fog
 	env.ambient_light_color = Color(0.30, 0.38, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
-	env.ambient_light_energy = lerpf(0.66, 0.55, daylight)
-	sun.light_energy = lerpf(0.16, 0.85, daylight) * dull
+	env.ambient_light_energy = lerpf(0.66, 0.55, daylight) + bolt * 1.1
+	sun.light_energy = lerpf(0.16, 0.85, daylight) * dull * (0.75 if kind == "storm" else 1.0) + bolt * 0.9
 	sun.light_color = Color(0.58, 0.68, 0.90).lerp(_sun.lerp(Color(1, 0.55, 0.28), amber), daylight)
 	Cars.night(1.0 - daylight, _fog)
 	return changed

@@ -8,4 +8,5 @@ Eingießen 568471, 391489 | Geldschein 512410 | Fallender Baum 494071, 743737
 Wind 645305, Fahrtwind 521766 | Nacht 647289, Nachtwald 719558, Grille 162324
 Garagentor 202666, 202667
 Krähen 813114, 536732, 723570 | Flügelschlag 153277, 689998, 479605
+Donner 2689, 338088, 534023 | Steinschlag 162674, 655368 | Blitzer 232130 | Zughupe 131930 | Hufe 564626
 OpenGameArt: Regen https://opengameart.org/content/rain-on-window-loop

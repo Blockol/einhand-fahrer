@@ -172,9 +172,9 @@ func settled(field: String, world: bool) -> bool:
 
 
 ## Töne und Hinweise, die alle im Auto mitbekommen sollen.
-func share(kind: String, args: Array) -> void:
+func share(kind: String, args: Array, everyone := false) -> void:
 	if hosting and not mates.is_empty():
-		_events.append([kind, args, _origin])
+		_events.append([kind, args, "" if everyone else _origin])
 
 
 func send_start() -> void:
@@ -313,9 +313,18 @@ func _message(id: String, d: Dictionary) -> void:
 					game.ui.toast(str(ev[1][0]), str(ev[1][1]))
 				"drop":
 					game._drop()
+					game.goals.crashed()
 				"punch":
 					if mates.has(str(ev[1][0])):
 						mates[str(ev[1][0])]["hand"].punch = 1.0
+				"tally":
+					game.goals.count(str(ev[1][0]), int(ev[1][1]))
+				"near":
+					game.ui.near(int(ev[1][0]))
+				"flash":
+					game.ui.white()
+				"strike":
+					game.weather.strike(float(ev[1][0]), float(ev[1][1]))
 				"wipe":
 					game.cockpit.wipe(Vector2(ev[1][0], ev[1][1]))
 	elif d.has("cars"):
@@ -457,7 +466,7 @@ func _world_state() -> Dictionary:
 		var e: Vector3 = it["node"].rotation
 		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), _r(e.x), _r(e.y), _r(e.z), it.get("by", ""), _r(it["feed"]), [it["bay"], _r(it["spot"].x), _r(it["spot"].y), _r(it["spot"].z), it.has("home")] if it.has("spot") else null])
 	return {"world": 1, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
-		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
+		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "deer": g.track.deer.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
 
 
 ## Gäste: den eigenen Eintrag nicht doppelt zeichnen.

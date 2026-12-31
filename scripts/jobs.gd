@@ -13,6 +13,12 @@ const JOBS := {
 	"eggs": {"title": "Rohe Eier", "need": "eggs", "pay": 3,
 		"ask": "Diese Eier müssen zu meinem anderen Schuppen. Nimm sie mit, und wehe, du fährst irgendwo dagegen!",
 		"wait": "Die Eier! Stell sie auf die Theke, ganz sachte."},
+	"ice": {"title": "Eis am Stiel", "need": "ice", "pay": 4,
+		"ask": "Zwanzig Erdbeereis für meinen anderen Schuppen! Die Kühlbox ist undicht. Trödelst du, fahren wir Suppe spazieren!",
+		"wait": "Es tropft! Es tropft! Bring das Eis endlich zu meinem anderen Schuppen!"},
+	"photo": {"title": "Passbild", "need": "photo", "pay": 4,
+		"ask": "Ich brauch ein schönes Foto für die Wand! Unterwegs stehen graue Kästen. Fahr mit über 80 dran vorbei, dann drücken die ab!",
+		"wait": "Kein Foto? Such dir einen grauen Kasten am Straßenrand und gib Gas! Über 80, hehe."},
 	"drunk": {"title": "Fahr wie ich", "need": "", "pay": 3,
 		"ask": "Trink einen Schluck hiervon, hehe! Links wird rechts, oben wird unten. Schaff es so bis zu meinem nächsten Schuppen!",
 		"wait": "Na, dreht sich alles? Fahr weiter, der nächste Schuppen wartet!"},
@@ -26,10 +32,12 @@ const JOBS := {
 		"ask": "Der alte Freddy hält sich für den Schnellsten hier. Pinker Wagen mit Punkten! Wenn er dich überholt: hol ihn ein und bring mir den Beweis!",
 		"wait": "Freddy fährt noch immer mit erhobener Nase herum. Pinker Wagen, Punkte! Gib Gas!"},
 }
-const EASY := ["can", "eggs", "drunk", "radio", "parcel", "dog"]
+const EASY := ["can", "eggs", "drunk", "radio", "parcel", "dog", "ice", "photo"]
+## So lange hält das Eis.
+const MELT := 170.0
 const PRAISE := ["Hey, das hast du gut gemacht!", "Potzblitz, auf dich ist Verlass!", "Hehe! Ich wusste, du bist genauso verrückt wie ich!", "Donnerwetter! Komm, das hast du dir verdient."]
 ## Diese Dinge bleiben im Auto liegen, bis man sie abgibt. Platz auf dem Beifahrersitz oder davor.
-const REST := {"can": Vector3(0.42, 0.5, -0.12), "dog": Vector3(0.44, 0.50, -0.02), "radio": Vector3(0.36, 0.52, -0.20), "parcel": Vector3(0.44, 0.52, -0.10), "eggs": Vector3(0.40, 0.47, -0.16), "note": Vector3(0.27, 0.62, -0.50)}
+const REST := {"can": Vector3(0.42, 0.5, -0.12), "dog": Vector3(0.44, 0.50, -0.02), "radio": Vector3(0.36, 0.52, -0.20), "parcel": Vector3(0.44, 0.52, -0.10), "eggs": Vector3(0.40, 0.47, -0.16), "note": Vector3(0.27, 0.62, -0.50), "ice": Vector3(0.44, 0.50, -0.12), "photo": Vector3(0.27, 0.62, -0.50)}
 
 var game: Node
 var _last := ""
@@ -40,6 +48,7 @@ var _bag: Array = []
 var _racer := {}
 var _wait := 35.0
 var _again := 0.0
+var _melt := 0.0
 
 
 func _init(g: Node) -> void:
@@ -85,7 +94,7 @@ func greet(b: Dictionary) -> void:
 		return
 	if job[2] == 2:
 		game.job = []
-		say(b, "Rührei?! Ich wollte ganze Eier! Ach, vergiss es ...")
+		say(b, "Erdbeersuppe?! Ich wollte Eis! Ach, vergiss es ..." if job[0] == "ice" else "Rührei?! Ich wollte ganze Eier! Ach, vergiss es ...")
 		_next = 5.0
 	elif job[0] == "drunk" and job[1] != b["i"]:
 		finish(b)
@@ -126,9 +135,10 @@ func accept(b: Dictionary) -> void:
 	_tried = {}
 	_wait = randf_range(25.0, 45.0)
 	Sfx.play("coin")
-	say(b, {"eggs": "Da stehen sie. Nimm sie mit, aber vorsichtig!", "drunk": "Prost! Hehehe ... und schön auf der Straße bleiben!"}.get(id, "Abgemacht! Bis zum nächsten Mal, und trödel nicht!"))
-	if id == "eggs":
-		put("eggs", b["i"], Shop.GIVE + Vector3(0, 0.0, 0.0))
+	say(b, {"eggs": "Da stehen sie. Nimm sie mit, aber vorsichtig!", "ice": "Da steht die Box. Los, los, los, es tropft schon!", "drunk": "Prost! Hehehe ... und schön auf der Straße bleiben!"}.get(id, "Abgemacht! Bis zum nächsten Mal, und trödel nicht!"))
+	_melt = MELT
+	if id in ["eggs", "ice"]:
+		put(id, b["i"], Shop.GIVE + Vector3(0, 0.0 if id == "eggs" else 0.06, 0.0))
 
 
 ## Einen Gegenstand am Automaten, im Laden, auf dem Tisch oder auf dem Laster ablegen.
@@ -144,7 +154,7 @@ func give(b: Dictionary, it: Dictionary) -> bool:
 	var job: Array = game.job
 	if b["st"] != 2 or job.is_empty() or job[2] != 0 or it["kind"] != JOBS[job[0]]["need"]:
 		return false
-	if job[0] == "eggs" and job[1] == b["i"]:
+	if job[0] in ["eggs", "ice"] and job[1] == b["i"]:
 		say(b, "Doch nicht hier! Zu meinem ANDEREN Schuppen!")
 		return false
 	it["node"].queue_free()
@@ -157,8 +167,9 @@ func finish(b: Dictionary) -> void:
 	var id: String = game.job[0]
 	game.job = []
 	game.jobs_done += 1
+	game.tally("jobs")
 	var pay: int = JOBS[id]["pay"]
-	var extra := {"note": "Haha! Freddy gibt sich geschlagen! Das häng ich mir übers Bett. ", "dog": "Schraube! Da bist du ja, du Halunke! ", "drunk": "Du lebst ja noch! "}.get(JOBS[id]["need"] if id != "drunk" else "drunk", "") as String
+	var extra := {"photo": "Haha, dieses Gesicht! Das kommt über die Kasse! ", "ice": "Noch gefroren! Schleck, schleck! ", "note": "Haha! Freddy gibt sich geschlagen! Das häng ich mir übers Bett. ", "dog": "Schraube! Da bist du ja, du Halunke! ", "drunk": "Du lebst ja noch! "}.get(JOBS[id]["need"] if id != "drunk" else "drunk", "") as String
 	say(b, extra + PRAISE[randi() % PRAISE.size()])
 	Sfx.play("coin")
 	var can := id != "can" and randf() < 0.35
@@ -174,12 +185,16 @@ func finish(b: Dictionary) -> void:
 func bump(hit: float) -> void:
 	if hit > 6.5 and not game.job.is_empty() and game.job[0] == "eggs" and game.job[2] == 0 and has("eggs"):
 		game.job[2] = 2
-		for it: Dictionary in game._items.duplicate():
-			if it["kind"] == "eggs":
-				it["node"].queue_free()
-				game._items.erase(it)
+		_lose("eggs")
 		Sfx.play("splash", 0.0, 1.4)
 		game.shout("Die Eier sind hin!", "Das wird dem Alten nicht gefallen")
+
+
+func _lose(kind: String) -> void:
+	for it: Dictionary in game._items.duplicate():
+		if it["kind"] == kind:
+			it["node"].queue_free()
+			game._items.erase(it)
 
 
 func update(delta: float) -> void:
@@ -225,6 +240,17 @@ func update(delta: float) -> void:
 							job[3] = st["i"]
 							put("parcel", -st["i"], Vector3(-0.10, 1.19, 0.4))
 							break
+		"ice":
+			var before := _melt
+			_melt -= delta
+			for left: float in [90.0, 40.0]:
+				if before > left and _melt <= left:
+					game.shout("Das Eis schmilzt!", "Noch etwa %d Sekunden bis zum nächsten Schuppen" % int(left))
+			if _melt <= 0.0:
+				job[2] = 2
+				_lose("ice")
+				Sfx.play("splash", -4.0, 1.2)
+				game.shout("Das Eis ist geschmolzen!", "Das wird dem Alten nicht gefallen")
 		"freddy":
 			_race(delta)
 
@@ -275,4 +301,5 @@ func _race(delta: float) -> void:
 		_again = 14.0
 		Sfx.play("horn", -4.0, 0.8)
 		game.spawn_item("note")
+		game.tally("freddy")
 		game.shout("Freddy geschlagen!", "Er wirft dir einen Zettel zu. Fang ihn!")

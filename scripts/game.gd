@@ -30,6 +30,12 @@ var hand := Hand.new()
 var slots := Slots.new()
 var shop := Shop.new()
 var events := RoadEvents.new()
+var goals := Goals.new(self)
+## Fahrt auf der Strecke des Tages
+var daily := false
+## Knapp vorbei: wie oft hintereinander und wie lange die Serie noch gilt.
+var _near_n := 0
+var _near_t := 0.0
 var jobs := Jobs.new(self)
 ## Laufender Auftrag des alten Kauzes, siehe jobs.gd
 var job: Array = []
@@ -45,7 +51,7 @@ var coop := Coop.new()
 var run_seed := 0
 var death_text := ""
 
-var save := {"best": 0, "tickets": 10, "unlocked": []}
+var save := {"best": 0, "tickets": 10, "unlocked": [], "goals": {"open": [], "next": 0}, "total": 0, "runs": 0, "day": "", "day_best": 0}
 var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0, "car": "wagon"}
 var setup := Parts.default_setup()
 
@@ -312,6 +318,7 @@ func _warm_up() -> void:
 			Cars.axles(type, c)
 			n += 1
 	track.show_props(stage)
+	events.show_all(stage)
 	Station.build(stage, track, 40, Vector3(-18, 0, -30), 0.0)
 	var machine := Slots.new()
 	stage.add_child(machine)
@@ -322,11 +329,11 @@ func _warm_up() -> void:
 	_truck.mesh = Kit.baked("truck_flat", Station.truck)
 	track.obstacles.clear()
 	var things: Array[Node3D] = []
-	for kind: String in ["money", "weed", "can", "crow", "dog", "radio", "parcel", "eggs", "note"]:
+	for kind: String in ["money", "weed", "can", "crow", "dog", "radio", "parcel", "eggs", "note", "ice", "photo"]:
 		things.append(_item_node(kind))
 	# Nur was wirklich im Bild ist, wird vorbereitet. Geld kommt einzeln, mehrfach, in der Hand, innen und draußen vor.
 	for i in things.size():
-		things[i].position = Vector3(i * 0.16 - 0.64, 1.25, -0.5)
+		things[i].position = Vector3(i * 0.13 - 0.64, 1.25, -0.5)
 	for i in 6:
 		var bill: Node3D = _bill.duplicate() if i % 3 == 0 else _item_node("money")
 		if bill.get_parent():
@@ -362,6 +369,10 @@ func _warm_up() -> void:
 			weather.set_weather("rain")
 		elif i == 5:
 			weather.set_weather("snow")
+		elif i == 8:
+			weather.set_weather("dust")
+		elif i in [1, 9, 11]:
+			weather.strike(0.1, 0.5)
 		await get_tree().process_frame
 	_warming = false
 	_step = -1.0
@@ -482,6 +493,9 @@ func _new_run(fixed_seed := -1) -> void:
 	jobs_done = 0
 	jobs.reset()
 	events.reset()
+	goals.reset()
+	_near_n = 0
+	_near_t = 0.0
 	_truck_at = -1
 	_awarded = 0
 	_nitro = 3.0
@@ -512,12 +526,17 @@ func _half() -> Vector2:
 	return outside.spec()["half"]
 
 
+## Heute für alle dieselbe Strecke.
+static func day_seed() -> int:
+	return hash("Strecke " + Time.get_date_string_from_system(true)) & 0x7fffffff
+
+
 func _owns(id: String) -> bool:
 	return save["best"] >= PlayerCar.CARS[id]["unlock"]
 
 
 func _show_pause() -> void:
-	ui.pause(options, not coop.guest and not coop.hosting)
+	ui.pause(options, not coop.guest and not coop.hosting, save)
 
 
 func _to_lobby() -> void:
@@ -527,6 +546,7 @@ func _to_lobby() -> void:
 
 
 func _show_lobby(message := "") -> void:
+	goals.active()
 	ui.lobby(save, options, {"net": coop.net != null, "hosting": coop.hosting, "guest": coop.guest, "room": coop.room, "players": coop.players()}, message)
 
 
@@ -557,11 +577,14 @@ func _on_action(id: String, value: Variant) -> void:
 			_show_lobby()
 			if coop.hosting:
 				coop.net.send(JSON.stringify({"lobby": 1, "car": value}))
-		"start", "again":
+		"start", "again", "daily":
 			if not _owns(options["car"]):
 				_to_lobby()
 				return
-			_new_run()
+			if id != "again":
+				daily = id == "daily"
+			save["runs"] += 1
+			_new_run(day_seed() if daily else -1)
 			state = State.SHOP
 			ui.shop(save, setup, false)
 			if coop.hosting:
@@ -793,6 +816,10 @@ func _die(reason: String) -> void:
 	save["tickets"] += won
 	if not _assisted:
 		save["best"] = maxi(save["best"], int(dist))
+		if daily and not coop.guest:
+			var today := Time.get_date_string_from_system(true)
+			save["day_best"] = maxi(save["day_best"] if save["day"] == today else 0, int(dist))
+			save["day"] = today
 	_store()
 	ui.death(reason, int(dist), save["best"], won, save["tickets"], REVIVE, coop.guest)
 
@@ -931,7 +958,7 @@ func act(cmd: String, args: Array = []) -> void:
 		coop.command(cmd, args)
 		# Eigene Handlungen wirken sofort, der Host bestätigt sie kurz darauf.
 		if cmd == "horn":
-			Sfx.play("horn")
+			Sfx.play("horn" if setup["horn"] == "" else "airhorn")
 		elif cmd == "steer" or Coop.PREDICT.has(cmd):
 			who = str(coop.net.myId())
 			apply(cmd, args)
@@ -981,6 +1008,7 @@ func apply(cmd: String, args: Array) -> void:
 			var it := _item(args[0])
 			if not it.is_empty() and it["kind"] == "money" and it.get("by", "") == who:
 				money += 1
+				tally("money")
 				Sfx.play("coin")
 				it["node"].queue_free()
 				_items.erase(it)
@@ -1082,11 +1110,16 @@ func is_out() -> bool:
 
 
 func _horn() -> void:
-	Sfx.play("horn")
+	var loud: bool = setup["horn"] != ""
+	Sfx.play("airhorn" if loud else "horn")
 	for c in traffic.cars:
 		var d: float = c["s"] - s
-		if c["dir"] == 1 and d > 0.0 and d < 45.0 and absf(c["lat"] - lat) < 2.5 and c["kind"] == "normal":
+		if c["dir"] == 1 and d > 0.0 and d < (90.0 if loud else 45.0) and absf(c["lat"] - lat) < 2.5 and c["kind"] == "normal":
 			c["goal"] = 2.1 if c["goal"] > 4.0 else 6.2
+		elif loud and d > 0.0 and d < 130.0 and c["kind"] in ["wrong", "cross", "drunk"]:
+			# Die Zughupe weckt auch Betrunkene und Geisterfahrer auf.
+			c["kind"] = "normal"
+			c["goal"] = 6.2 if c["dir"] == 1 else -6.2
 
 
 func _try_exit(side: float) -> void:
@@ -1180,6 +1213,7 @@ func _simulate(delta: float) -> void:
 		jobs.update(delta)
 		_update_station(delta)
 		_update_glass(delta)
+		_near_miss(delta)
 		dist = maxf(dist, s - START_S)
 		if fuel <= 0.0 and vel.length() < 0.6:
 			_empty += delta
@@ -1256,12 +1290,12 @@ func _drive(delta: float, live := true) -> void:
 	vf -= 9.8 * 0.55 * track.slope(s) * cos(head - track.heading(s)) * delta * (0.0 if handbrake_on and absf(vf) < 0.3 else 1.0)
 	var slow := 0.14 + absf(vf) * 0.012 + broken * 0.25
 	slow += brake * 10.5 * minf(grip, 1.0) + (7.0 * minf(grip, 1.0) if handbrake_on else 0.0)
-	if surface == "drift" and setup["plow"] == "":
+	if surface == "drift" and setup["plow"] != "plow":
 		slow += 5.0 if absf(vf) > 5.0 else 0.5
 	elif surface == "mud" and setup["wheels"] != "offroad":
 		slow += 2.2 if absf(vf) > 6.0 else 0.0
 	vf = move_toward(vf, 0.0, slow * delta)
-	fuel = maxf(fuel - (absf(vf) * 0.018 + gas * 0.07 + 0.006) * _part("engine", "fuel") * _part("wheels", "fuel") * delta, 0.0)
+	fuel = maxf(fuel - (absf(vf) * 0.018 + gas * 0.07 + 0.006) * _part("engine", "fuel") * _part("wheels", "fuel") * (0.65 if setup["tank"] != "" else 1.0) * delta, 0.0)
 
 	if grabbed != "wheel" and not coop.grabbing("wheel"):
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
@@ -1291,6 +1325,9 @@ func _drive(delta: float, live := true) -> void:
 	vr = move_toward(vel.dot(r), 0.0, grip * loose * 12.0 * (1.0 + catch * float(surface == "gravel")) * delta)
 	vel = f * vf + r * vr
 	pos += vel * delta
+	# Böen drücken zur Seite. Sie hängen nur vom Ort ab, damit sie bei allen Spielern gleich sind.
+	if weather.kind in ["dust", "storm"] and not track.roofed(s):
+		pos += Track.side(track.heading(s)) * sin(s * 0.031) * sin(s * 0.0173 + 1.0) * (1.5 if weather.kind == "dust" else 0.8) * clampf(absf(vf) / 14.0, 0.0, 1.0) * delta
 	_guide(delta, vf)
 	_halt(delta)
 	if live:
@@ -1308,7 +1345,7 @@ func _drive(delta: float, live := true) -> void:
 
 func _find_surface() -> void:
 	_deep = 0.0
-	surface = {"clear": "dry", "fog": "dry", "rain": "wet", "snow": "snow"}[weather.kind]
+	surface = {"clear": "dry", "fog": "dry", "rain": "wet", "storm": "wet", "dust": "dry", "snow": "snow"}[weather.kind]
 	if track.main.dirt[track.index(s)] > 0.5:
 		surface = "snow" if track.biome_at(s) == Track.Biome.SNOW else "trail"
 		_shake = maxf(_shake, vel.length() * 0.0035)
@@ -1327,7 +1364,7 @@ func _find_surface() -> void:
 					Sfx.play("splash", 0.0, 1.5)
 				elif surface == "gravel":
 					Sfx.play("slide")
-					if v > 14.0 and setup["wheels"] != "offroad" and randf() < 0.3:
+					if v > 14.0 and setup["wheels"] != "offroad" and setup["skid"] == "" and randf() < 0.3:
 						_hurt_wheel(1)
 			if surface == "gravel":
 				_shake = maxf(_shake, v * 0.012)
@@ -1421,17 +1458,21 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 	# Ein robusteres Auto steckt mehr weg: Von einem Aufprall kommt weniger an.
 	var speed := hit
 	hit *= float(outside.spec()["soft"])
+	var along := away.dot(Track.dir(head)) if away != Vector3.ZERO else -1.0
+	if setup["plow"] == "ram" and along < -0.5:
+		hit *= 0.65
 	if hit < 6.5:
 		Sfx.play("tap" if hit < 3.0 else "bump", minf(hit, 6.0) - 6.0, randf_range(0.93, 1.07))
 		return
 	Sfx.play("crash")
 	_drop()
+	goals.crashed()
+	_near_n = 0
 	coop.share("drop", [])
 	# Ein Unfall beendet die Fahrt nur, wenn schon alle vier Räder kaputt sind und es noch einmal heftig kracht.
 	if damage.count(2) == 4 and hit > 14.0:
 		_die("Du bist mit %d km/h in %s gefahren" % [int(speed * 3.6), what])
 		return
-	var along := away.dot(Track.dir(head)) if away != Vector3.ZERO else -1.0
 	if along < -0.5:
 		# Von vorn trifft es genau die beiden Vorderräder.
 		_break_wheel(0, 2)
@@ -1735,7 +1776,7 @@ func _update_items(delta: float) -> void:
 				Sfx.play("caw", -2.0, randf_range(0.93, 1.08))
 
 
-const REST_TURN := {"dog": Vector3(0, 2.6, 0), "radio": Vector3(0, 0.25, 0), "parcel": Vector3(0, 0.2, 0), "note": Vector3(-1.1, 0, 0.1)}
+const REST_TURN := {"dog": Vector3(0, 2.6, 0), "radio": Vector3(0, 0.25, 0), "parcel": Vector3(0, 0.2, 0), "note": Vector3(-1.1, 0, 0.1), "ice": Vector3(0, 0.15, 0), "photo": Vector3(-1.1, 0, 0.1)}
 
 
 ## Liegt noch im Automaten, auf Tisch, Theke oder Ladefläche. Rechnet jeder für sich, damit in der Fahrt nichts zittert.
@@ -1838,6 +1879,39 @@ func _item_node(kind: String) -> Node3D:
 			for x in 4:
 				for z in 3:
 					k.blob(Vector3(-0.09 + x * 0.06, 0.022, -0.056 + z * 0.056), Vector3(0.021, 0.029, 0.021), Color(0.84, 0.68, 0.52).lightened(0.12 * ((x + z) % 3)), 1, 12, 9, 0.0)
+		"ice":
+			k.use(Kit.PLASTER, 0.25, 0.016).box(Vector3(0, -0.01, 0), Vector3(0.32, 0.19, 0.22), Color(0.30, 0.46, 0.50))
+			k.use(Kit.PLASTER, 0.15, 0.014).box(Vector3(0, 0.105, 0), Vector3(0.335, 0.05, 0.235), Color(0.84, 0.82, 0.75))
+			k.use(Kit.PLASTER, 0.0, 0.003).box(Vector3(0, -0.01, 0.111), Vector3(0.17, 0.09, 0.004), Color(0.88, 0.85, 0.78))
+			k.tube(PackedVector3Array([Vector3(-0.165, 0.04, 0), Vector3(-0.15, 0.19, 0), Vector3(0.15, 0.19, 0), Vector3(0.165, 0.04, 0)]), PackedFloat32Array([0.008, 0.009, 0.009, 0.008]), Color(0.20, 0.30, 0.33), 10)
+			# Erdbeereis auf dem Deckel und auf dem Aufkleber
+			for d: Array in [[Vector3(-0.05, 0.142, 0.02), 0.5], [Vector3(0.045, 0.142, -0.02), -0.35]]:
+				var turn := Vector3(PI / 2, d[1], 0)
+				k.cyl(d[0], 0.024, 0.024, 0.075, 14, Color(0.80, 0.33, 0.38), turn)
+				k.use(Kit.WOOD, 0.1, 0.001).cyl(d[0] + Basis(Vector3.UP, d[1]) * Vector3(0, 0, 0.055), 0.006, 0.006, 0.05, 8, Color(0.74, 0.60, 0.40), turn)
+				k.use(Kit.PLASTER, 0.0, 0.003)
+			k.box(Vector3(0, 0.0, 0.114), Vector3(0.028, 0.05, 0.003), Color(0.80, 0.33, 0.38))
+			k.box(Vector3(0, -0.035, 0.114), Vector3(0.008, 0.024, 0.003), Color(0.74, 0.60, 0.40))
+		"photo":
+			k.use(Kit.PLASTER, 0.0, 0.0).box(Vector3.ZERO, Vector3(0.125, 0.145, 0.003), Color(0.90, 0.88, 0.82))
+			for z: float in [1.0, -1.0]:
+				k.box(Vector3(0, 0.014, 0.0018 * z), Vector3(0.105, 0.095, 0.001), Color(0.16, 0.17, 0.17))
+				# Das Auto von vorn im Blitzlicht, dahinter ein verdutztes Gesicht
+				k.box(Vector3(0, 0.0, 0.0024 * z), Vector3(0.070, 0.026, 0.001), Color(0.52, 0.56, 0.54))
+				k.box(Vector3(0, 0.026, 0.0024 * z), Vector3(0.050, 0.026, 0.001), Color(0.30, 0.33, 0.33))
+				k.cyl(Vector3(-0.012 * z, 0.026, 0.0028 * z), 0.009, 0.009, 0.001, 14, Color(0.74, 0.60, 0.48), Vector3(PI / 2, 0, 0))
+				for x: float in [-0.026, 0.026]:
+					k.cyl(Vector3(x, 0.002, 0.0028 * z), 0.006, 0.006, 0.001, 12, Color(0.98, 0.95, 0.80), Vector3(PI / 2, 0, 0))
+				var l := Label3D.new()
+				l.text = "GEBLITZT!"
+				l.font = UI.font()
+				l.font_size = 40
+				l.pixel_size = 0.00042
+				l.outline_size = 0
+				l.modulate = Color(0.45, 0.10, 0.08)
+				l.position = Vector3(0, -0.052, 0.0024 * z)
+				l.rotation.y = 0.0 if z > 0.0 else PI
+				node.add_child(l)
 		"note":
 			k.use(Kit.PLASTER, 0.0, 0.0).box(Vector3.ZERO, Vector3(0.15, 0.10, 0.003), Color(0.93, 0.62, 0.72))
 			for z: float in [1.0, -1.0]:
@@ -1861,7 +1935,7 @@ func spawn_item(kind: String) -> void:
 	var node := _item_node(kind)
 	var side := -1.0 if randf() < 0.5 else 1.0
 	_item_ids += 1
-	var it := {"id": _item_ids, "kind": kind, "node": node, "t": 0.0, "fly": true, "held": false, "stay": not kind in ["money", "note"], "feed": 0.0, "time": 4.6,
+	var it := {"id": _item_ids, "kind": kind, "node": node, "t": 0.0, "fly": true, "held": false, "stay": not kind in ["money", "note", "photo"], "feed": 0.0, "time": 4.6,
 		"from": Vector3(side * 4.6, 1.7, -1.6), "via": Vector3(side * 0.1, 0.85, -0.45), "to": Vector3(-side * 4.0, 1.6, -0.6)}
 	if kind == "can":
 		it["fly"] = false
@@ -2059,9 +2133,11 @@ func _update_glass(delta: float) -> void:
 	var moving := 0.4 + clampf(vel.length() / 20.0, 0.0, 1.0)
 	if track.roofed(s):
 		return
-	if weather.kind == "snow":
+	if weather.kind == "dust":
+		cockpit.totals.y += delta / 45.0 * moving
+	elif weather.kind == "snow":
 		cockpit.totals.x += delta / 38.0 * moving
-	elif weather.kind == "rain":
+	elif weather.kind in ["rain", "storm"]:
 		cockpit.totals.z += delta / 14.0 * moving
 
 
@@ -2090,10 +2166,10 @@ func _present(delta: float) -> void:
 	if coop.guest:
 		weather.hour = fposmod(weather.hour, 24.0)
 	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest):
-		if state in [State.DRIVE, State.OUT]:
+		if state in [State.DRIVE, State.OUT] and not _warming:
 			ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1])
 	_tunnel = move_toward(_tunnel, 1.0 if track.roofed(s) else 0.0, delta * 1.6)
-	if weather.kind in ["rain", "snow"]:
+	if weather.kind in ["rain", "snow", "storm", "dust"]:
 		var roofs: Array[Transform3D] = [body.global_transform * Transform3D(Basis.from_scale(Vector3(0.82, 0.66, 1.45)), Vector3(0, 0.95, 0.35))]
 		var here := track.index(s)
 		for step: int in [0, 6, 12]:
@@ -2123,11 +2199,12 @@ func _present(delta: float) -> void:
 	_show_bay()
 	if state != State.PAUSE or coop.hosting or coop.guest:
 		events.update(delta)
+		goals.update()
 	_hand_and_cursor(inside)
 	_money_view(delta)
 	_pour = maxf(_pour - delta, 0.0)
 	sfx.ambience(delta, state in [State.DRIVE, State.OUT, State.GARAGE], inside, engine_on and _crank <= 0.0 and fuel > 0.0,
-		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "trail": track.main.dirt[track.index(s)] > 0.5, "rain": weather.kind == "rain", "night": weather.daylight < 0.25, "pour": _pour > 0.0 or (drinking() and (held.get("kind", "") == "nozzle" or not coop.holder(Coop.NOZZLE).is_empty()))})
+		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "trail": track.main.dirt[track.index(s)] > 0.5, "rain": weather.kind in ["rain", "storm"], "gale": weather.kind == "dust" and not track.roofed(s), "night": weather.daylight < 0.25, "pour": _pour > 0.0 or (drinking() and (held.get("kind", "") == "nozzle" or not coop.holder(Coop.NOZZLE).is_empty()))})
 	var nitro_text := ""
 	if setup["nitro"] != "":
 		nitro_text = "%d s" % ceili(-_nitro) if _nitro < 0.0 else "%d%%" % int(_nitro / 3.0 * 100.0)
@@ -2412,7 +2489,7 @@ func _hand_and_cursor(inside: bool) -> void:
 			target = r[0] + r[1] * 0.7
 		for it in _items:
 			if _near(it["node"], 95.0) and _reachable(it):
-				hint = {"money": "Greifen und auf den Stapel unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen", "crow": "Packen und hinauswerfen", "dog": "Den Hund mitnehmen" if it.has("spot") else "Schraube", "radio": "Das alte Radio", "parcel": "Das Paket für den Alten", "eggs": "Rohe Eier: nicht anstoßen", "note": "Freddys Zettel: Fang ihn für den Alten"}[it["kind"]]
+				hint = {"money": "Greifen und auf den Stapel unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen", "crow": "Packen und hinauswerfen", "dog": "Den Hund mitnehmen" if it.has("spot") else "Schraube", "radio": "Das alte Radio", "parcel": "Das Paket für den Alten", "eggs": "Rohe Eier: nicht anstoßen", "note": "Freddys Zettel: Fang ihn für den Alten", "ice": "Kühlbox mit Eis: Beeil dich", "photo": "Dein Blitzerfoto: Fang es für den Alten"}[it["kind"]]
 				if held.is_empty() and it["kind"] in Jobs.REST and not bay.is_empty() and bay["kind"] == "shop":
 					hint = "Nimm es und leg es auf die Theke" if not it.has("spot") else "Mitnehmen"
 				target = it["node"].position - r[1] * 0.08
@@ -2579,8 +2656,43 @@ func _hit_wheel(i: int) -> void:
 	if hurt[i] > 0:
 		return
 	Sfx.play("coin")
+	tally("wheels")
 	if damage.max() == 0:
 		shout("Alle Räder repariert", "Steig wieder ein und fahr weiter")
+
+
+## Für die dauerhaften Ziele aller Mitfahrenden zählen. Nur Host oder allein.
+func tally(id: String, n := 1) -> void:
+	if coop.guest:
+		return
+	goals.count(id, n)
+	coop.share("tally", [id, n], true)
+
+
+## Mit hohem Tempo haarscharf an einem Auto vorbei: jedes dritte Mal in Folge gibt es Geld.
+func _near_miss(delta: float) -> void:
+	_near_t -= delta
+	if _near_t <= 0.0:
+		_near_n = 0
+	if state != State.DRIVE and not (state == State.PAUSE and coop.hosting):
+		return
+	for c in traffic.cars:
+		var d: float = c["s"] - s
+		var before: float = c.get("was", d)
+		c["was"] = d
+		if absf(d) > 9.0 or signf(d) == signf(before) or c["stun"] > 0.0 or c["ghost"] > 0.0 or c["alt"]:
+			continue
+		var gap: float = absf(c["lat"] - lat) - _half().x - c["half"].x
+		if gap > 1.0 or gap < -0.2 or absf(vel.length() - c["v"] * c["dir"]) < 9.0 or vel.length() < 8.0:
+			continue
+		_near_n += 1
+		_near_t = 14.0
+		ui.near(_near_n)
+		coop.share("near", [_near_n], true)
+		tally("near")
+		if _near_n % 3 == 0:
+			money += 1
+			Sfx.play("coin")
 
 
 func shout(title: String, text := "") -> void:
@@ -2923,6 +3035,10 @@ func _read_world(t: Dictionary) -> void:
 	for d: Array in t["falls"]:
 		for f in track.falls:
 			if f["i"] == int(d[0]) and f["t"] <= 0.0:
+				f["t"] = maxf(float(d[1]), 0.001)
+	for d: Array in t["deer"]:
+		for f in track.deer:
+			if f["i"] == int(d[0]) and (f["t"] <= 0.0 or absf(f["t"] - d[1]) > 0.5):
 				f["t"] = maxf(float(d[1]), 0.001)
 	var seen := {}
 	for d: Array in t["items"]:

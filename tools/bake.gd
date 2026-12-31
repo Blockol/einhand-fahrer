@@ -37,6 +37,15 @@ func _initialize() -> void:
 	_save("crow_wing", Crow._wing(false))
 	_save("crow_tip", Crow._wing(true))
 	_save("crow_fold", Crow._fold())
+	_save("deer_body", Deer._body())
+	_save("deer_crown", Deer._antlers())
+	_save("deer_thigh_0", Deer._thigh(0))
+	_save("deer_thigh_1", Deer._thigh(1))
+	_save("deer_shin", Deer._shin())
+	for n in 3:
+		_save("boulder_%d" % n, RoadEvents._boulder(n))
+	for id: String in ["works_cone", "works_board", "works_sign", "works_pile", "cam_box"]:
+		_save(id, RoadEvents._model(id))
 	for id: String in Cockpit.PIECES:
 		if id.ends_with("shell"):
 			_cabin(id, "van" if id.begins_with("van") else "wagon")

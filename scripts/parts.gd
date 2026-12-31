@@ -8,6 +8,10 @@ const ITEMS := {
 	"v8k": {"slot": "engine", "view": 0, "cat": "Motor", "name": "V8 Kompressor", "price": 14, "unlock": 10, "text": "Viel zu groß für das Auto. Schnell, laut und durstig.", "stats": [["Beschleunigung", "+80%"], ["Höchstgeschwindigkeit", "+25%"], ["Verbrauch", "+50%"]], "acc": 1.8, "top": 1.25, "fuel": 1.5},
 	"wipers": {"slot": "wipers", "view": 0, "cat": "Scheibe", "name": "Scheibenwischer", "price": 4, "text": "Wischen Regen, Schnee und Schlamm von allein weg.", "stats": [["Hand frei", "ja"]]},
 	"plow": {"slot": "plow", "view": 0, "cat": "Front", "name": "Schneeschaufel", "price": 6, "unlock": 6, "text": "Schiebt tiefen Schnee einfach von der Straße.", "stats": [["Tiefschnee", "kein Problem"]]},
+	"ram": {"slot": "plow", "view": 0, "cat": "Front", "name": "Kuhfänger", "price": 6, "text": "Dicke Stahlrohre vor dem Kühler. Von einem Aufprall kommt weniger an.", "stats": [["Aufprall von vorn", "-35%"]]},
+	"airhorn": {"slot": "horn", "view": 1, "cat": "Dach", "name": "Zughupe", "price": 4, "text": "So laut, dass auch Betrunkene und Geisterfahrer wieder in ihre Spur finden.", "stats": [["Reichweite", "doppelt"], ["Gegenverkehr", "weicht aus"]]},
+	"tank": {"slot": "tank", "view": 2, "cat": "Heck", "name": "Zusatztank", "price": 7, "text": "Ein zweites Fass am Heck. Der Tank hält deutlich länger.", "stats": [["Verbrauch", "-35%"]]},
+	"skid": {"slot": "skid", "view": 1, "cat": "Unterboden", "name": "Unterfahrschutz", "price": 4, "text": "Eine Stahlplatte vor den Achsen. Kies kann den Rädern nichts mehr anhaben.", "stats": [["Radschäden durch Kies", "keine"]]},
 	"lamps": {"slot": "lamps", "view": 1, "cat": "Dach", "name": "Scheinwerfer", "price": 5, "text": "Zwei Strahler auf dem Dach für Nacht und Nebel.", "stats": [["Sicht im Dunkeln", "weiter"], ["Sicht im Nebel", "etwas besser"]]},
 	"stock": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Serienräder", "price": 0, "text": "Können alles ein bisschen.", "stats": [], "acc": 1.0, "top": 1.0, "fuel": 1.0},
 	"offroad": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Offroad-Räder", "price": 4, "text": "Graben sich durch Schlamm und Geröll. Auf Asphalt etwas langsamer.", "stats": [["Schlamm und Geröll", "kein Problem"], ["Nassgriff", "+40%"], ["Höchstgeschwindigkeit", "-5%"], ["Verbrauch", "+12%"]], "acc": 1.0, "top": 0.95, "fuel": 1.12},
@@ -30,7 +34,7 @@ const GRIP := {
 
 
 static func default_setup() -> Dictionary:
-	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": ""}
+	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": ""}
 
 
 ## Rad mit Achse entlang X.
@@ -126,6 +130,47 @@ static func _model(id: String) -> ArrayMesh:
 				k.box(Vector3(s * 0.45, 0.57, 0.15), Vector3(0.95, 0.06, 0.08), Cars.DARK, Vector3(0.2, -s * 0.25, 0))
 				k.box(Vector3(s * 0.45, 0.06, 0.05), Vector3(0.95, 0.07, 0.08), steel, Vector3(0.2, -s * 0.25, 0))
 				k.rod(Vector3(s * 0.3, 0.3, 0.1), Vector3(s * 0.4, 0.4, 0.5), 0.04, steel)
+		"ram":
+			k.use(Kit.CHROME, 0.35, 0.006)
+			for y: float in [0.18, 0.40, 0.62]:
+				k.tube(PackedVector3Array([Vector3(-0.66, y, 0.30), Vector3(-0.56, y, 0.10), Vector3(0, y, 0.02), Vector3(0.56, y, 0.10), Vector3(0.66, y, 0.30)]), PackedFloat32Array([0.034, 0.034, 0.034, 0.034, 0.034]), Color(0.42, 0.42, 0.42), 12)
+			for x: float in [-0.52, -0.20, 0.20, 0.52]:
+				k.tube(PackedVector3Array([Vector3(x, 0.10, 0.10), Vector3(x, 0.40, 0.03 + absf(x) * 0.1), Vector3(x * 0.94, 0.70, 0.08)]), PackedFloat32Array([0.030, 0.030, 0.026]), Color(0.36, 0.36, 0.36), 12)
+			k.use(Kit.METAL, 0.6, 0.008)
+			for x: float in [-0.36, 0.36]:
+				k.rod(Vector3(x, 0.30, 0.05), Vector3(x, 0.34, 0.42), 0.030, steel, 10)
+				k.cyl(Vector3(x * 0.78, 0.52, -0.03), 0.085, 0.075, 0.09, 18, Cars.DARK, Vector3(PI / 2, 0, 0))
+				k.cyl(Vector3(x * 0.78, 0.52, -0.078), 0.070, 0.070, 0.012, 18, Color(0.92, 0.78, 0.42), Vector3(PI / 2, 0, 0))
+		"airhorn":
+			k.use(Kit.CHROME, 0.25, 0.004)
+			for n in 3:
+				var x := -0.17 + n * 0.17
+				var long: float = [0.46, 0.58, 0.40][n]
+				k.tube(PackedVector3Array([Vector3(x, 0.11, 0.22), Vector3(x, 0.11, 0.22 - long * 0.55), Vector3(x, 0.115, 0.22 - long * 0.86), Vector3(x, 0.118, 0.22 - long)]), PackedFloat32Array([0.016, 0.022, 0.042, 0.072]), Color(0.66, 0.55, 0.34), 16)
+			k.use(Kit.METAL, 0.5, 0.008)
+			k.box(Vector3(0, 0.09, 0.23), Vector3(0.44, 0.07, 0.07), steel)
+			k.cyl(Vector3(0, 0.07, 0.34), 0.055, 0.055, 0.40, 16, Color(0.40, 0.12, 0.08), Vector3(0, 0, PI / 2))
+			for x: float in [-0.18, 0.18]:
+				k.box(Vector3(x, 0.03, 0.18), Vector3(0.05, 0.07, 0.30), Cars.DARK)
+		"tank":
+			var red := Color(0.46, 0.13, 0.08)
+			k.use(Kit.PAINT, 0.6, 0.02)
+			k.cyl(Vector3.ZERO, 0.19, 0.19, 0.92, 24, red, Vector3(0, 0, PI / 2))
+			for x: float in [-0.46, 0.46]:
+				k.cyl(Vector3(x, 0, 0), 0.165, 0.165, 0.05, 24, red.darkened(0.2), Vector3(0, 0, PI / 2))
+			k.use(Kit.METAL, 0.5, 0.005)
+			for x: float in [-0.27, 0.27]:
+				k.cyl(Vector3(x, 0, 0), 0.198, 0.198, 0.045, 24, steel, Vector3(0, 0, PI / 2))
+				k.rod(Vector3(x, 0.05, -0.05), Vector3(x, 0.05, -0.36), 0.025, steel, 8)
+			k.cyl(Vector3(0.12, 0.20, 0), 0.045, 0.045, 0.05, 16, Color(0.75, 0.62, 0.30))
+		"skid":
+			k.use(Kit.METAL, 0.8, 0.012)
+			k.box(Vector3(0, 0.06, 0), Vector3(1.10, 0.025, 0.60), Color(0.42, 0.42, 0.41), Vector3(0.38, 0, 0))
+			k.box(Vector3(0, 0.155, -0.30), Vector3(1.10, 0.06, 0.05), Color(0.34, 0.34, 0.34))
+			for x: float in [-0.40, -0.13, 0.13, 0.40]:
+				k.box(Vector3(x, 0.075, 0.0), Vector3(0.035, 0.03, 0.55), Color(0.30, 0.30, 0.30), Vector3(0.38, 0, 0))
+			for x: float in [-0.48, 0.48]:
+				k.cyl(Vector3(x, 0.17, -0.33), 0.022, 0.022, 0.03, 8, bright, Vector3(PI / 2, 0, 0))
 		"lamps":
 			for x: float in [-0.3, 0.3]:
 				k.cyl(Vector3(x, 0.16, 0), 0.14, 0.11, 0.16, 8, Cars.DARK, Vector3(PI / 2, 0, 0))

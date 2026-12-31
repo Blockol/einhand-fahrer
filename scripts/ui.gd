@@ -19,6 +19,9 @@ var _black := ColorRect.new()
 var _icons := {}
 var _center_note := Label.new()
 var _loading: ColorRect
+var _near := Label.new()
+var _near_t := 9.0
+var _white := ColorRect.new()
 
 
 static func font() -> FontVariation:
@@ -44,6 +47,13 @@ func _ready() -> void:
 	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_black.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_black)
+	_white.color = Color(1, 0.97, 0.92, 0)
+	_white.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_white.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_white)
+	_setup_label(_near, 30, Control.PRESET_CENTER_TOP, Vector2(-300, 176), Vector2(600, 44))
+	_near.add_theme_color_override("font_color", Color(1, 0.80, 0.42))
+	_near.modulate.a = 0.0
 	_setup_label(_dist, 40, Control.PRESET_CENTER_TOP, Vector2(-200, 14), Vector2(400, 50))
 	_setup_label(_money, 32, Control.PRESET_TOP_RIGHT, Vector2(-190, 14), Vector2(170, 46))
 	_money.add_theme_color_override("font_color", Color(0.80, 0.84, 0.62))
@@ -207,7 +217,21 @@ func fade(amount: float) -> void:
 	_black.color.a = amount
 
 
+## „Knapp vorbei“ mit Zähler, verschwindet von selbst.
+func near(n: int) -> void:
+	_near.text = "KNAPP VORBEI" + ("  x%d" % n if n > 1 else "") + ("   +$1" if n % 3 == 0 else "")
+	_near_t = 0.0
+
+
+## Der Blitzer blendet kurz.
+func white() -> void:
+	_white.color.a = 0.85
+
+
 func _process(delta: float) -> void:
+	_near_t += delta
+	_near.modulate.a = clampf((1.7 - _near_t) * 2.5, 0.0, 1.0)
+	_white.color.a = maxf(_white.color.a - delta * 3.0, 0.0)
 	_toast_time -= delta
 	if _toast_time <= 0.0:
 		_toast_box.visible = false
@@ -254,6 +278,7 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 	_glove_row(options)
 	if not room["guest"]:
 		_car_row(save, options)
+	_goal_list(save, true)
 	var v := _centered(620)
 	if not room["guest"]:
 		# Ein Stück nach rechts, damit links das Auto zu sehen ist.
@@ -313,7 +338,51 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 	var start := button("GESPERRT" if save["best"] < need else "START", "start", null, 32, Color(0.1, 0.1, 0.11, 0.95))
 	start.custom_minimum_size.y = 76
 	v.add_child(start)
-	v.add_child(button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8)))
+	if save["best"] >= need:
+		var today: int = save["day_best"] if save["day"] == Time.get_date_string_from_system(true) else 0
+		row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		v.add_child(row)
+		for b: Button in [button("Strecke des Tages" + (": %d m" % today if today > 0 else ""), "daily", null, 20, Color(0.25, 0.25, 0.26, 0.8)), button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8))]:
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(b)
+	else:
+		v.add_child(button("Teile freischalten", "unlocks", null, 20, Color(0.25, 0.25, 0.26, 0.8)))
+
+
+## Oben links: die drei laufenden Ziele mit Stand und Lohn.
+func _goal_list(save: Dictionary, stats: bool) -> void:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", box(Color(0.13, 0.13, 0.14, 0.78), 18))
+	p.offset_left = 30
+	p.offset_top = 36
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_screen.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	v.custom_minimum_size.x = 390
+	p.add_child(v)
+	v.add_child(label("DEINE ZIELE", 18, Color(0.75, 0.76, 0.8)))
+	for a: Array in save["goals"]["open"]:
+		var full := Goals.need(a)
+		var row := HBoxContainer.new()
+		v.add_child(row)
+		var l := label(Goals.text(a), 16)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		row.add_child(label("  +%d" % (Goals.LIST[a[0]][3] + int(a[1])), 16, Color(1, 0.82, 0.3)))
+		var bar := ProgressBar.new()
+		bar.max_value = full
+		bar.value = a[2]
+		bar.show_percentage = false
+		bar.custom_minimum_size.y = 6
+		bar.add_theme_stylebox_override("background", box(Color(0.05, 0.05, 0.06, 0.8), 0))
+		bar.add_theme_stylebox_override("fill", box(Color(0.88, 0.60, 0.25), 0))
+		v.add_child(bar)
+		v.add_child(label("%d / %d" % [mini(a[2], full), full], 13, Color(0.75, 0.76, 0.8)))
+	if stats and save["total"] > 0:
+		v.add_child(label("Insgesamt %.1f km in %d Fahrten" % [save["total"] / 1000.0, save["runs"]], 15, Color(0.75, 0.76, 0.8)))
 
 
 ## Eigene Handschuhe aussuchen, nur im Hauptmenü: Jeder wählt für sich, auch wer nur mitfährt.
@@ -519,7 +588,7 @@ func _glove_icon(i: int) -> Texture2D:
 
 func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 	open()
-	var v := _centered(1180)
+	var v := _centered(1320)
 	var head := HBoxContainer.new()
 	v.add_child(head)
 	var title := label("Teile freischalten" if unlock_mode else "Vor der Fahrt", 40)
@@ -527,7 +596,7 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 	head.add_child(title)
 	head.add_child(label("Tickets: %d" % save["tickets"], 30, Color(1, 0.82, 0.3)))
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = 7
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
 	v.add_child(grid)
@@ -536,13 +605,13 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 		if it["price"] == 0 or (unlock_mode and not it.has("unlock")):
 			continue
 		var card := VBoxContainer.new()
-		card.custom_minimum_size = Vector2(228, 0)
+		card.custom_minimum_size = Vector2(178, 0)
 		grid.add_child(card)
 		card.add_child(_icon_rect(id, 128))
 		card.add_child(_middle(label(it["name"], 20)))
 		var t := _middle(label(it["text"], 13, Color(0.9, 0.88, 0.8)))
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		t.custom_minimum_size.y = 56
+		t.custom_minimum_size.y = 76
 		card.add_child(t)
 		var locked: bool = it.has("unlock") and not save["unlocked"].has(id)
 		var b: Button
@@ -710,8 +779,10 @@ func death(reason: String, dist: int, best: int, won: int, tickets: int, revive_
 	v.add_child(lob)
 
 
-func pause(options: Dictionary, alone := false) -> void:
+func pause(options: Dictionary, alone := false, save := {}) -> void:
 	open()
+	if not save.is_empty():
+		_goal_list(save, false)
 	var v := _centered(420)
 	v.add_child(_middle(label("Pause", 44)))
 	v.add_child(button("Weiterfahren", "resume", null, 26))

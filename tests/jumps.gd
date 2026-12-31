@@ -136,3 +136,22 @@ static func truck(g: Node) -> void:
 	var p: Vector2 = g.track.project(g.track.place_frame(-i) * Vector3(-1.75, 0, 0.4), i * Track.STEP)
 	to(g, p.x, p.y)
 	g.jobs.put("parcel", -i, Vector3(-0.10, 1.19, 0.4))
+
+
+## Zum nächsten Eintrag einer Streckenliste (works, cams, deer, falls), dist Meter davor. kind filtert Stürze.
+static func next(g: Node, key: String, dist: float, lat := 5.0, kind := "") -> void:
+	for n in 300:
+		for f in g.track.get(key):
+			if f["i"] * Track.STEP > g.s + dist and (kind == "" or f.get("kind", "") == kind):
+				to(g, f["i"] * Track.STEP - dist, lat)
+				return
+		to(g, g.s + 100.0, lat)
+	print("NICHT GEFUNDEN ", key, kind)
+
+
+## Das nächste Ereignis vor dem Auto von Hand auslösen.
+static func poke(g: Node, key: String, t := 0.001) -> void:
+	for f in g.track.get(key):
+		if f["i"] * Track.STEP > g.s:
+			f["t"] = t
+			return
