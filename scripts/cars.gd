@@ -85,6 +85,29 @@ static func traffic(type: String, variant: int) -> ArrayMesh:
 	return _cache[key]
 
 
+## Achsen mit ihren Rädern als eigene drehbare Knoten: [[Knoten, Radius], ...]
+static func axles(type: String, parent: Node3D) -> Array:
+	var key := "axles_" + type
+	if not _cache.has(key):
+		var list := []
+		var src: ArrayMesh = load("res://models/car_%s_axles.res" % ("sedan" if type == "freddy" else type))
+		for i in src.get_surface_count():
+			var at := src.surface_get_name(i).split("_")
+			var m := ArrayMesh.new()
+			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, src.surface_get_arrays(i))
+			m.surface_set_material(0, Kit.paint())
+			list.append([m, Vector3(0, float(at[2]), float(at[1])), float(at[3])])
+		_cache[key] = list
+	var out := []
+	for a: Array in _cache[key]:
+		var n := MeshInstance3D.new()
+		n.mesh = a[0]
+		n.position = a[1]
+		parent.add_child(n)
+		out.append([n, a[2]])
+	return out
+
+
 ## Weiße Punkte rundum: Den alten Freddy erkennt man sofort.
 static func _dots(m: ArrayMesh) -> void:
 	var k := Kit.new().use(Kit.PAINT, 0.2, 0.0)

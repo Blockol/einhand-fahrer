@@ -7,6 +7,7 @@ const WHEEL_POS := Vector3(-0.4, 0.9, -0.43)
 const PIECES := ["van_shell", "van_flap", "van_wheel", "shell", "flap", "wheel", "lever", "handbrake", "brake", "gas", "nitro", "key", "slider", "needle"]
 const EYE := Vector3(0, 1.3, 0.42)
 const MASK := Vector2i(120, 50)
+const WIPER_REST := 1.52
 const W_LOW := Vector3(0.72, 0.99, -0.95)
 const W_TOP := Vector3(0.58, 1.54, -0.42)
 const MOUTH := Vector3(0.47, 0.86, -0.5)
@@ -47,6 +48,7 @@ var radio_label: Label3D
 var gear_label: Label3D
 var exit_labels: Array[Label3D] = []
 var wheel_icons: Array[MeshInstance3D] = []
+const ICONS: Array[Vector3] = [Vector3(-0.738, 0.80, -0.205), Vector3(0.738, 0.80, -0.205), Vector3(-0.738, 0.80, -0.095), Vector3(0.738, 0.80, -0.095)]
 var glass: ShaderMaterial
 var pane: MeshInstance3D
 var mirrors: Array[ShaderMaterial] = []
@@ -64,6 +66,8 @@ var _img: Image
 var _tex: ImageTexture
 var _dirty := false
 var _wipe_t := 0.0
+var _wipe_left := 0.0
+var _wipe_from := 0.0
 var _gulp := 0.0
 var _dome: StandardMaterial3D
 var _stream := MeshInstance3D.new()
@@ -103,6 +107,8 @@ func _hang() -> void:
 		_look[["door_l", "door_r"][i]].position = -at
 		if exit_labels.size() > i:
 			exit_labels[i].position = Vector3([-1.0, 1.0][i] * 0.744, 0.80, -0.36) - at
+	for i in wheel_icons.size():
+		wheel_icons[i].position = ICONS[i] - PlayerCar.hinge(car, i % 2)
 
 
 ## open: links und rechts, 0 zu bis 1 offen.
@@ -111,13 +117,20 @@ func swing(open: Vector2) -> void:
 		doors[i].rotation.y = open[i] * [-1.0, 1.0][i] * PlayerCar.SWING
 
 
+## Diese Teile gehören zum Bild von innen und blenden beim Einsteigen über.
+func hull_layer(layer: int) -> void:
+	for q: Node in [_look["hull"], _lid] + _outer:
+		if q is VisualInstance3D:
+			q.layers = layer
+		for d: VisualInstance3D in q.find_children("*", "VisualInstance3D", true, false):
+			d.layers = layer
+
+
 ## Alles, was von außen die Karosserie zeigt, muss innen so lange weg.
 func show_hull(on: bool) -> void:
 	if _look["hull"].visible == on:
 		return
 	_look["hull"].visible = on
-	# Die Türkante des Kombis ist innen breiter als das Blech unter den Fenstern.
-	scale.x = 1.0 if on or car == "van" else 0.955
 	_lid.visible = on
 	for q in _outer:
 		q.visible = on
@@ -202,14 +215,16 @@ func _ready() -> void:
 		var a := TAU * i / 5
 		ring.rod(Vector3.ZERO, Vector3(cos(a), sin(a), 0) * 0.028, 0.003, Color.WHITE, 4)
 	var ring_mesh := ring.mesh()
-	for pos: Vector3 in [Vector3(-0.68, 0.77, -0.5), Vector3(0.7, 0.72, -0.5), Vector3(-0.66, 0.5, -0.22), Vector3(0.66, 0.5, -0.22)]:
+	for pos: Vector3 in ICONS:
+		# Flach auf der Türverkleidung, vorn und hinten wie die Räder. Schwingt mit der Tür mit.
 		var icon := MeshInstance3D.new()
 		icon.mesh = ring_mesh
 		icon.position = pos
-		icon.rotation.x = -0.4
+		icon.rotation.y = -signf(pos.x) * PI / 2
 		icon.visible = false
-		add_child(icon)
+		doors[0 if pos.x < 0.0 else 1].add_child(icon)
 		wheel_icons.append(icon)
+	_hang()
 
 	_dome = _flat(Color.WHITE)
 	var bulb := Kit.new()
@@ -222,10 +237,10 @@ func _ready() -> void:
 	_build_stream()
 	_mirror(Vector3(-0.943, 1.05, -0.652), Vector2(0.19, 0.105), 0.25, Vector2(1.0, 0.62))
 	_mirror(Vector3(0.943, 1.05, -0.652), Vector2(0.19, 0.105), -0.25, Vector2(0.38, 0.0))
-	for x: float in [-0.35, 0.3]:
+	for x: float in [-0.45, 0.10]:
 		var arm := Node3D.new()
 		arm.position = Vector3(x, 1.0, -0.955)
-		arm.rotation.x = 0.77
+		arm.rotation = Vector3(0.77, 0, -WIPER_REST)
 		add_child(arm)
 		var ak := Kit.new().use(Kit.RUBBER, 0.0, 0.003)
 		ak.rod(Vector3.ZERO, Vector3(0, 0.5, -0.01), 0.006, Color(0.1, 0.1, 0.1), 8)
@@ -1089,11 +1104,22 @@ func update(delta: float, g: Dictionary) -> void:
 	for a in _wipers:
 		a.visible = g["wipers"]
 	if g["wipers"]:
-		_wipe_t += delta * (1.0 if covered_any() else 0.0)
-		var swing := sin(_wipe_t * 3.2)
+		# Unbenutzt liegen die Wischer flach am unteren Scheibenrand. Ein begonnener Zug läuft immer bis dorthin zurück.
+		# Was sie in den Ecken nicht erreichen, hält sie nicht in Bewegung.
+		var dirt := totals.x + totals.y + totals.z
+		_wipe_left = minf(_wipe_left, dirt)
+		if _wipe_t > 0.0 or dirt > _wipe_left + 0.02:
+			if _wipe_t == 0.0:
+				_wipe_from = dirt
+			_wipe_t += delta * 3.2
+			if _wipe_t >= TAU:
+				var useful := dirt > 0.0 and absf(dirt - _wipe_from) > 0.01
+				_wipe_left = dirt
+				_wipe_from = dirt
+				_wipe_t = _wipe_t - TAU if useful else 0.0
 		for a in _wipers:
-			a.rotation.z = swing * 0.9
-			if absf(cos(_wipe_t * 3.2)) > 0.25:
+			a.rotation.z = lerpf(0.35, -WIPER_REST, cos(_wipe_t) * 0.5 + 0.5)
+			if absf(sin(_wipe_t)) > 0.25:
 				for d: float in [0.18, 0.33, 0.47]:
 					var local := a.transform * Vector3(0, d, 0)
 					var v := clampf((local.y - W_LOW.y) / (W_TOP.y - W_LOW.y), 0.0, 1.0)

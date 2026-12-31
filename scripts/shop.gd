@@ -95,14 +95,16 @@ func give() -> Vector3:
 func display(b: Dictionary, frame: Transform3D, eye: Vector3, delta: float, dark: float) -> void:
 	global_transform = frame
 	var st: int = b["st"]
-	_open = move_toward(_open, 1.0 if st > 0 else 0.0, delta / 0.9)
+	_open = move_toward(_open, 1.0 if st > 0 else 0.0, delta / 1.25)
 	var slide := smoothstep(0.0, 1.0, _open)
 	_pane.position = Vector3(-0.05, 1.50, lerpf(0.0, 1.62, slide))
-	var up := smoothstep(0.35, 1.0, _open)
+	# Erst mit etwas Abstand hinter der Theke hochkommen, dann vortreten und die Hände auflegen.
+	var up := smoothstep(0.25, 0.74, _open)
+	var lean := smoothstep(0.72, 1.0, _open)
 	_man.visible = _open > 0.05
 	var t := Time.get_ticks_msec() * 0.001
 	_man.scale = Vector3.ONE * 1.12
-	_man.position = Vector3(0.50, lerpf(-0.95, -0.13, up), sin(t * 0.7) * 0.02)
+	_man.position = Vector3(lerpf(0.93, 0.50, lean), lerpf(-0.95, -0.13, up) + sin(lean * PI) * 0.05, sin(t * 0.7) * 0.02)
 	_man.rotation = Vector3(sin(t * 1.1) * 0.015, 0, sin(t * 0.8) * 0.02)
 	if b["say"] != _seen:
 		_seen = b["say"]

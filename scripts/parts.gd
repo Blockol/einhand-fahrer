@@ -115,8 +115,9 @@ static func _model(id: String) -> ArrayMesh:
 					k.cyl(Vector3(-0.1 + i * 0.1, 0.52, -0.14), 0.04, 0.04, 0.04, 8, bright, Vector3(PI / 2, 0, 0))
 		"wipers":
 			for x: float in [-0.25, 0.25]:
-				k.rod(Vector3(x + 0.18, 0, 0.1), Vector3(x - 0.1, 0.3, -0.05), 0.014, steel)
-				k.box(Vector3(x - 0.1, 0.3, -0.05), Vector3(0.3, 0.03, 0.03), Cars.DARK, Vector3(0, 0, 0.8))
+				# In Ruhe flach am unteren Scheibenrand
+				k.rod(Vector3(x - 0.22, 0.0, 0.03), Vector3(x + 0.02, 0.035, 0.03), 0.012, steel)
+				k.box(Vector3(x + 0.03, 0.035, 0.035), Vector3(0.44, 0.022, 0.022), Cars.DARK, Vector3(0, 0, 0.03))
 		"plow":
 			var yellow := Color(0.72, 0.50, 0.08)
 			k.use(Kit.PAINT, 0.45, 0.015)

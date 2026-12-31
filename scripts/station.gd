@@ -6,6 +6,8 @@ const GARAGE := Vector3(24.5, 0, -30)
 ## Linke Kante der Ladefläche, falls hier der Laster ohne Benzin steht.
 const TRUCK := Vector3(19.6, 0, 33)
 const GARAGE_HALF := Vector2(5.5, 5.0)
+## Vorderkante der Werkbank, von der Mitte der Halle aus.
+const BENCH := -4.0
 ## Überdachte Bereiche als Mitte und halbe Größe, dort regnet es nicht.
 const ROOFS := [[Vector3(17.0, 2.4, 14), Vector3(4.2, 2.5, 5.9)], [Vector3(24.5, 2.3, -30), Vector3(5.9, 2.5, 5.4)], [Vector3(30, 1.8, 14), Vector3(3.9, 1.9, 6.9)]]
 

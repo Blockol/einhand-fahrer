@@ -65,6 +65,35 @@ static func steep(g: Node) -> void:
 		to(g, g.s + 280.0, 6.2)
 
 
+## Ein Stück in den nächsten Tunnel hinein.
+static func tunnel(g: Node, deep := 12) -> void:
+	for n in 400:
+		var here: int = g.track.index(g.s)
+		for i in range(here + 5, mini(here + 100, g.track.main.pos.size() - 20)):
+			if g.track.main.roof[i] and not g.track.main.roof[i - 1]:
+				to(g, (i + deep) * Track.STEP, 2.0)
+				return
+		to(g, g.s + 100.0, 2.0)
+
+
+## Zum Vergleich: Röhre wirft selbst Schatten wie früher.
+static func old_shadow(g: Node) -> void:
+	for n: Node in g.track.find_children("Shell*", "MeshInstance3D", true, false):
+		var tube := n.get_parent().get_child(n.get_index() - 1) as MeshInstance3D
+		tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		n.visible = false
+
+
+## Vor die nächste lange Kiesstrecke.
+static func spill(g: Node, back := 5.0) -> void:
+	for n in 300:
+		for h: Dictionary in g.track.hazards:
+			if h.get("deep", -1.0) == 0.0 and h["s"] > g.s + 20.0:
+				to(g, h["s"] - back, h["lat"])
+				return
+		to(g, g.s + 60.0, 6.2)
+
+
 ## Nächste Gabelung, kurz davor.
 static func next_fork(g: Node, back := 12) -> void:
 	var last: int = g.track.fork_at

@@ -34,8 +34,9 @@ func spawn(kind: String, s: float, lat: float, v: float, dir: int, type := "") -
 	node.mesh = Cars.traffic(type, variant)
 	_ids += 1
 	add_child(node)
+	var axles := Cars.axles(type, node)
 	var on_alt := track.alt != null and s > track.fork_at * Track.STEP and _rng.randf() < 0.5
-	var c := {"id": _ids, "variant": variant, "kind": kind, "type": type, "s": s, "lat": lat, "goal": lat, "v": v, "cruise": v, "dir": dir, "node": node, "phase": _rng.randf() * TAU, "stun": 0.0, "ghost": 0.0, "spin": 0.0, "push": 0.0, "alt": on_alt, "half": Cars.TYPES[type]["half"], "pos": Vector3.ZERO, "head": 0.0, "honk": 0.0}
+	var c := {"id": _ids, "variant": variant, "kind": kind, "type": type, "s": s, "lat": lat, "goal": lat, "v": v, "cruise": v, "dir": dir, "node": node, "phase": _rng.randf() * TAU, "stun": 0.0, "ghost": 0.0, "spin": 0.0, "push": 0.0, "alt": on_alt, "half": Cars.TYPES[type]["half"], "pos": Vector3.ZERO, "head": 0.0, "honk": 0.0, "axles": axles, "rolled": s}
 	cars.append(c)
 	_place(c)
 	return c
@@ -183,6 +184,17 @@ func _place(c: Dictionary) -> void:
 	var node: MeshInstance3D = c["node"]
 	node.position = c["pos"]
 	node.rotation = Vector3(atan(track.slope(s)) * c["dir"], c["head"], 0)
+	_roll(c)
+
+
+## Räder nach dem zurückgelegten Weg drehen.
+func _roll(c: Dictionary) -> void:
+	var way: float = (c["s"] - c["rolled"]) * c["dir"]
+	c["rolled"] = c["s"]
+	if absf(way) > 4.0:
+		return
+	for a: Array in c["axles"]:
+		a[0].rotation.x = fposmod(a[0].rotation.x - way / a[1], TAU)
 
 
 ## Gast: Fahrzeuge aus dem Stand des Hosts nachführen. Neue Stände kommen mit fresh, lead ist der Vorsprung des Gastes.
@@ -201,7 +213,8 @@ func follow(list: Array, delta: float, fresh: bool, lead: float) -> void:
 				var node := MeshInstance3D.new()
 				node.mesh = Cars.traffic(d[1], int(d[2]))
 				add_child(node)
-				known[id] = {"id": id, "type": d[1], "node": node, "s": ahead, "lat": d[4], "rel": d[5], "half": Cars.TYPES[d[1]]["half"], "pos": Vector3.ZERO, "head": 0.0}
+				var axles := Cars.axles(d[1], node)
+				known[id] = {"id": id, "type": d[1], "node": node, "s": ahead, "lat": d[4], "rel": d[5], "half": Cars.TYPES[d[1]]["half"], "pos": Vector3.ZERO, "head": 0.0, "axles": axles, "rolled": ahead}
 				cars.append(known[id])
 			var c: Dictionary = known[id]
 			c["goal_s"] = ahead
@@ -227,6 +240,7 @@ func follow(list: Array, delta: float, fresh: bool, lead: float) -> void:
 		c["head"] = track.heading(c["s"], c["alt"]) + c["rel"]
 		c["node"].position = c["pos"]
 		c["node"].rotation = Vector3(atan(track.slope(c["s"])) * c["dir"], c["head"], 0)
+		_roll(c)
 
 
 func swap_paths() -> void:

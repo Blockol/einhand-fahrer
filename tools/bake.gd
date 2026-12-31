@@ -36,6 +36,7 @@ func _initialize() -> void:
 	_save("crow_head", Crow._skull())
 	_save("crow_wing", Crow._wing(false))
 	_save("crow_tip", Crow._wing(true))
+	_save("crow_fold", Crow._fold())
 	for id: String in Cockpit.PIECES:
 		if id.ends_with("shell"):
 			_cabin(id, "van" if id.begins_with("van") else "wagon")
@@ -112,13 +113,42 @@ func _split(id: String, kind: String, raw: Dictionary) -> void:
 		Cut.join(inner, _edges(kind, [-1.0, 1.0][i], true))
 	for part: String in out:
 		_save("car_" + id + part, out[part])
+	# Hinter der Windschutzscheibe ist die Karosserie geschlossen. Von innen muss man dort hinaussehen.
+	var c: Dictionary = PlayerCar.CARS[kind]
+	var low: Vector3 = c["low"]
+	var high: Vector3 = c["top"]
+	var run := (high - low).normalized()
+	var face := Vector3.RIGHT.cross(run)
+	var slim: float = (c["pane"].x - c["pane"].y) / low.distance_to(high)
+	inner = Cut.carve(inner, [[face, face.dot(low) + 0.12], [-face, -face.dot(low) + 0.12], [run, run.dot(high) - 0.01], [-run, -run.dot(low) - 0.01],
+		[Vector3(1, 0, 0) + run * slim, c["pane"].x - 0.01 + slim * run.dot(low)], [Vector3(-1, 0, 0) + run * slim, c["pane"].x - 0.01 + slim * run.dot(low)]])[1]
 	var m := ArrayMesh.new()
 	Cut.surface(m, inner, "rest")
 	_save("car_" + id + "_liner", m)
 
 
+## Räder je Achse, um die Achsmitte gebaut. Der Name jeder Fläche sagt, wo sie hingehört: axle_z_y_radius.
+func _axles(id: String, d: Dictionary) -> void:
+	var m := ArrayMesh.new()
+	for key: String in d:
+		if not key.begins_with("axle"):
+			continue
+		var at := key.split("_")
+		var mid := Vector3(0, float(at[2]), float(at[1]))
+		var s := Cut.empty()
+		for i in d[key][0].size() / 3:
+			s[0].append(Vector3(d[key][0][i * 3], d[key][0][i * 3 + 1], d[key][0][i * 3 + 2]) - mid)
+			s[1].append(Vector3(d[key][1][i * 3], d[key][1][i * 3 + 1], d[key][1][i * 3 + 2]))
+			s[2].append(Color(d[key][2][i * 4], d[key][2][i * 4 + 1], d[key][2][i * 4 + 2], d[key][2][i * 4 + 3]))
+			s[3].append(Vector2(d[key][3][i * 2], d[key][3][i * 2 + 1]))
+		Cut.surface(m, s, key)
+	if m.get_surface_count() > 0:
+		_save("car_%s_axles" % id, m)
+
+
 func _car(id: String) -> void:
 	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RAW + id + ".json"))
+	_axles(id, d)
 	var im := ImporterMesh.new()
 	var raw := {}
 	for s: String in ["body", "rest", "glow"]:

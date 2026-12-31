@@ -277,16 +277,7 @@ func lobby(save: Dictionary, options: Dictionary, room: Dictionary, message := "
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(b)
 	v.add_child(_middle(label(["Nur Gas und Bremse", "Ganghebel nach oben und unten ziehen", "Zum Schalten zusätzlich Umschalttaste halten"][options["gearbox"]], 17)))
-	v.add_child(_middle(label("FUSSPEDALE", 18, Color(0.75, 0.76, 0.8))))
-	row = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	v.add_child(row)
-	for i in 2:
-		var on: bool = options["pedals"] == (i == 1)
-		var b := button(["Aus", "An"][i], "pedals", i == 1, 21, Color(0.06, 0.06, 0.07, 0.9) if on else Color(0.25, 0.25, 0.26, 0.8), on)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(b)
-	v.add_child(_middle(label("W ist Gas, S ist Bremse. Zählt nicht für die Bestweite." if options["pedals"] else "Alles mit einer Hand", 17)))
+	_pedal_row(v, options)
 	if message != "":
 		v.add_child(_middle(label(message, 18, Color(1, 0.82, 0.3))))
 	if room["net"]:
@@ -457,6 +448,20 @@ func _glove_row(options: Dictionary) -> void:
 		b.add_child(l)
 		grid.add_child(b)
 	_steer_row(v, options)
+
+
+## Alles mit der Maus oder Gas und Bremse auf W und S.
+func _pedal_row(v: Control, options: Dictionary) -> void:
+	v.add_child(_middle(label("GAS UND BREMSE", 18, Color(0.75, 0.76, 0.8))))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	for i in 2:
+		var on: bool = options["pedals"] == (i == 1)
+		var b := button(["Nur Maus", "W und S"][i], "pedals", i == 1, 21, Color(0.06, 0.06, 0.07, 0.9) if on else Color(0.25, 0.25, 0.26, 0.8), on)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	v.add_child(_middle(label("W ist Gas, S ist Bremse. Zählt nicht für die Bestweite." if options["pedals"] else "Alles mit einer Hand", 17)))
 
 
 func _steer_row(v: Control, options: Dictionary) -> void:
@@ -705,10 +710,12 @@ func death(reason: String, dist: int, best: int, won: int, tickets: int, revive_
 	v.add_child(lob)
 
 
-func pause(options: Dictionary) -> void:
+func pause(options: Dictionary, alone := false) -> void:
 	open()
 	var v := _centered(420)
 	v.add_child(_middle(label("Pause", 44)))
 	v.add_child(button("Weiterfahren", "resume", null, 26))
 	_steer_row(v, options)
+	if alone:
+		_pedal_row(v, options)
 	v.add_child(button("Zur Lobby", "lobby", null, 22, Color(0.88, 0.22, 0.18)))

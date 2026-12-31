@@ -75,7 +75,13 @@ var credit := 0.0
 var station: Dictionary = {}
 var out_side := -1.0
 ## Ein- und Aussteigen: Fortschritt 0 bis 1, unter 0 läuft nichts. _step_from: Kamera beim Losgehen, bezogen auf das Auto.
-const STEP_TIME := 1.45
+const STEP_TIME := 1.8
+## Beim Durchqueren der Tür werden zwei Bilder überblendet: eines mit Karosserie, eines mit Innenraumhülle.
+const OUTER := 4
+const HULL := 8
+var _veil := SubViewport.new()
+var _veil_cam := Camera3D.new()
+var _veil_rect := TextureRect.new()
 var _step := -1.0
 var _step_out := true
 var _step_from := Transform3D.IDENTITY
@@ -95,6 +101,8 @@ var _nitro_on := false
 var _fall := 0.0
 var _empty := 0.0
 var _awarded := 0
+## In dieser Runde wurde mit W und S gefahren: zählt nicht für die Bestweite.
+var _assisted := false
 ## Fehlende Schläge je Rad. Ab 5 ist es kaputt (rot), darunter locker (gelb), 0 ist heil.
 var hurt: Array[int] = [0, 0, 0, 0]
 ## Drückt die eigene Hand oder Taste gerade Gas oder Bremse?
@@ -110,6 +118,8 @@ var _tunnel := 0.0
 var stamp := 0
 ## Schleudern: wie schnell sich das Auto gerade von selbst dreht.
 var swing := 0.0
+## Wie tief der Kies hier liegt: 0 einzelner Fleck, 1 mitten in einer langen Strecke.
+var _deep := 0.0
 var _head_lamp := SpotLight3D.new()
 var _cabin_lamp := OmniLight3D.new()
 var _bill := Node3D.new()
@@ -187,6 +197,7 @@ func _ready() -> void:
 	cockpit.add_child(_cabin_lamp)
 	_make_tools()
 	_make_mirror()
+	_make_veil()
 	coop.game = self
 	add_child(coop)
 	Sfx.on_play = func(n: String, db: float, pitch: float) -> void:
@@ -209,6 +220,45 @@ func _ready() -> void:
 
 
 ## Eine Kamera am Heck versorgt alle drei Rückspiegel.
+func _make_veil() -> void:
+	_veil.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_veil.msaa_3d = get_viewport().msaa_3d
+	_veil.positional_shadow_atlas_size = get_viewport().positional_shadow_atlas_size
+	add_child(_veil)
+	_veil.add_child(_veil_cam)
+	_veil_cam.near = cam.near
+	_veil_cam.far = cam.far
+	_veil_cam.fov = cam.fov
+	_veil_cam.cull_mask = cam.cull_mask & ~HULL
+	_veil_cam.current = true
+	var sheet := CanvasLayer.new()
+	sheet.layer = -1
+	add_child(sheet)
+	_veil_rect.texture = _veil.get_texture()
+	_veil_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_veil_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_veil_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_veil_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil_rect.visible = false
+	sheet.add_child(_veil_rect)
+	for n: VisualInstance3D in outside.find_children("*", "VisualInstance3D", true, false):
+		n.layers = OUTER
+	cockpit.hull_layer(HULL)
+
+
+## amount: 1 zeigt nur das Bild von innen, 0 nur das von außen.
+func _blend(amount: float) -> void:
+	var on := amount > 0.0 and amount < 1.0
+	cam.cull_mask = 0xFFFFF & ~OUTER if on else 0xFFFFF
+	_veil_rect.visible = on
+	_veil.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	if on:
+		if _veil.size != get_window().size:
+			_veil.size = get_window().size
+		_veil_cam.global_transform = cam.global_transform
+		_veil_rect.modulate.a = 1.0 - amount
+
+
 func _make_mirror() -> void:
 	_rear.size = Vector2i(640, 200)
 	_rear.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -259,6 +309,7 @@ func _warm_up() -> void:
 			c.mesh = Cars.traffic(type, v)
 			c.position = Vector3(n * 1.5 - 14.0, 0, -9)
 			stage.add_child(c)
+			Cars.axles(type, c)
 			n += 1
 	track.show_props(stage)
 	Station.build(stage, track, 40, Vector3(-18, 0, -30), 0.0)
@@ -371,6 +422,7 @@ func _load() -> void:
 		options["glove"] = clampi(int(c.get_value("options", "glove", 0)), 0, Hand.STYLES.size() - 1)
 		hand.style = options["glove"]
 		options["sens"] = clampf(float(c.get_value("options", "sens", 1.0)), 0.5, 1.6)
+		options["pedals"] = bool(c.get_value("options", "pedals", false))
 		options["car"] = str(c.get_value("options", "car", "wagon"))
 		if not PlayerCar.CARS.has(options["car"]) or not _owns(options["car"]):
 			options["car"] = "wagon"
@@ -383,6 +435,7 @@ func _store() -> void:
 	c.set_value("options", "gearbox", _my_gearbox if _my_gearbox >= 0 else options["gearbox"])
 	c.set_value("options", "glove", options["glove"])
 	c.set_value("options", "sens", options["sens"])
+	c.set_value("options", "pedals", options["pedals"])
 	c.set_value("options", "car", options["car"])
 	c.save(SAVE_PATH)
 
@@ -435,6 +488,7 @@ func _new_run(fixed_seed := -1) -> void:
 	_fall = 0.0
 	_empty = 0.0
 	_item_timer = 7.0
+	_assisted = false
 	_drop()
 	_drink_t = 0.0
 	_hb_pull = 1.0
@@ -462,8 +516,13 @@ func _owns(id: String) -> bool:
 	return save["best"] >= PlayerCar.CARS[id]["unlock"]
 
 
+func _show_pause() -> void:
+	ui.pause(options, not coop.guest and not coop.hosting)
+
+
 func _to_lobby() -> void:
 	state = State.LOBBY
+	sfx.radio_off()
 	_show_lobby()
 
 
@@ -476,7 +535,10 @@ func _on_action(id: String, value: Variant) -> void:
 		"gearbox", "pedals":
 			options[id] = value
 			_store()
-			_show_lobby()
+			if state == State.PAUSE:
+				_show_pause()
+			else:
+				_show_lobby()
 		"sens":
 			options["sens"] = value
 			_store()
@@ -690,7 +752,22 @@ func _step_camera() -> void:
 		keys.push_front([Cockpit.EYE, Cockpit.EYE - seat.z * 1.3])
 		keys.append(here)
 		keys.reverse()
-	var at := smoothstep(0.0, 1.0, _step) * (keys.size() - 1)
+	# Gleichmäßig nach Weglänge, sonst rast die Kamera durch lange Abschnitte und klebt in kurzen.
+	const PARTS := 12
+	var lengths := PackedFloat32Array([0.0])
+	var last := _between(keys, 0.0)
+	for n in range(1, (keys.size() - 1) * PARTS + 1):
+		var here2 := _between(keys, n / float(PARTS))
+		lengths.append(lengths[-1] + last[0].distance_to(here2[0]) + last[1].distance_to(here2[1]) * 0.35)
+		last = here2
+	var want := smoothstep(0.0, 1.0, _step) * lengths[-1]
+	var n := clampi(lengths.bsearch(want), 1, lengths.size() - 1)
+	var point := _between(keys, (n - 1 + inverse_lerp(lengths[n - 1], maxf(lengths[n], lengths[n - 1] + 0.0001), want)) / PARTS)
+	cam.global_transform = body.global_transform * Transform3D(Basis.IDENTITY, point[0]).looking_at(point[1])
+
+
+## Weiche Kurve durch die Stationen [Ort, Blickziel].
+static func _between(keys: Array, at: float) -> Array[Vector3]:
 	var i := mini(int(at), keys.size() - 2)
 	var f := at - i
 	var point: Array[Vector3] = []
@@ -700,7 +777,7 @@ func _step_camera() -> void:
 		var a: Vector3 = keys[i - 1][k] if i > 0 else b
 		var d: Vector3 = keys[i + 2][k] if i + 2 < keys.size() else c
 		point.append(b.cubic_interpolate(c, a, d, f))
-	cam.global_transform = body.global_transform * Transform3D(Basis.IDENTITY, point[0]).looking_at(point[1])
+	return point
 
 
 func _die(reason: String) -> void:
@@ -714,7 +791,7 @@ func _die(reason: String) -> void:
 	var won := maxi(int(dist / 1000.0) - _awarded, 0)
 	_awarded += won
 	save["tickets"] += won
-	if not options["pedals"]:
+	if not _assisted:
 		save["best"] = maxi(save["best"], int(dist))
 	_store()
 	ui.death(reason, int(dist), save["best"], won, save["tickets"], REVIVE, coop.guest)
@@ -739,7 +816,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_prev_state = state
 			state = State.PAUSE
 			_drop()
-			ui.pause(options)
+			_show_pause()
 		elif state == State.PAUSE:
 			_on_action("resume", null)
 
@@ -1065,6 +1142,7 @@ func _simulate(delta: float) -> void:
 	if driving:
 		_use_hand(delta)
 		if options["pedals"]:
+			_assisted = _assisted or Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_S)
 			gas = maxf(gas, 1.0 if Input.is_physical_key_pressed(KEY_W) else 0.0)
 			brake = maxf(brake, 1.0 if Input.is_physical_key_pressed(KEY_S) else 0.0)
 	own_gas = gas > 0.0
@@ -1126,15 +1204,21 @@ func _drive(delta: float, live := true) -> void:
 	var grip: float = Parts.GRIP["wet" if surface == "trail" else surface][setup["wheels"]]
 	# Auf Geröll greift die Lenkung schlecht, und wer zu schnell hineinfährt, gerät ins Schleudern.
 	var hold := 1.0
+	# Gegenlenken: gegen das Schleudern oder dorthin, wohin das Auto rutscht. Fängt den Wagen verlässlich wieder ein.
+	var catch := clampf(absf(steer) / (MAX_STEER * 0.3), 0.0, 1.0) * maxf(clampf(absf(swing) * 4.0, 0.0, 1.0) if steer * swing < 0.0 else 0.0, clampf(absf(vr) / 2.0, 0.0, 1.0) if steer * vr > 0.0 else 0.0)
 	if surface == "gravel":
-		hold = lerpf(0.5, 1.0, clampf((grip - 0.4) / 0.5, 0.0, 1.0))
-		var wild := clampf((absf(vf) - lerpf(12.0, 22.0, clampf((grip - 0.3) / 0.6, 0.0, 1.0))) / 9.0, 0.0, 1.0)
-		swing = clampf(swing + (sin(s * 0.21) * 1.5 + steer / MAX_STEER * 2.5) * wild * 2.4 * delta, -1.5, 1.5)
+		hold = lerpf(0.5, 1.0, clampf((grip - 0.4) / 0.5, 0.0, 1.0)) * (1.0 - _deep * 0.15)
+		var wild := (1.0 + _deep * 0.35) * clampf((absf(vf) + _deep * 2.5 - lerpf(12.0, 22.0, clampf((grip - 0.3) / 0.6, 0.0, 1.0))) / 9.0, 0.0, 1.0)
+		swing = clampf(swing + (sin(s * 0.21) * 1.5 * (1.0 - catch * 0.8) + steer / MAX_STEER * 2.5) * wild * 2.4 * delta, -1.5, 1.5)
 	else:
 		swing = move_toward(swing * exp(-1.7 * delta), 0.0, 0.05 * delta)
+	if steer * swing < 0.0:
+		swing = move_toward(swing * exp(-4.0 * catch * delta), 0.0, 0.6 * catch * delta)
+	hold = lerpf(hold, 1.0, catch)
 	if absf(vf) < 5.0:
 		swing = move_toward(swing, 0.0, 4.0 * delta)
 	var loose := 1.0 - 0.8 * clampf(absf(swing) * 1.4, 0.0, 1.0)
+	loose = lerpf(loose, 1.0, catch)
 	var broken := 0.0
 	var pull := 0.0
 	for i in 4:
@@ -1183,7 +1267,7 @@ func _drive(delta: float, live := true) -> void:
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
 	var angle := (steer / MAX_STEER) * 0.63 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
-	var max_turn := grip * hold * 11.5 / maxf(absf(vf), 1.0)
+	var max_turn := grip * hold * 11.5 / maxf(absf(vf), 1.0) * (1.0 + 1.8 * catch * float(surface == "gravel"))
 	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
 	_slide_t -= delta
 	# Nur starkes, anhaltendes Einschlagen in voller Fahrt zählt, kleine Lenkbewegungen nicht.
@@ -1204,10 +1288,11 @@ func _drive(delta: float, live := true) -> void:
 	f = Track.dir(head)
 	r = Track.side(head)
 	vf = vel.dot(f)
-	vr = move_toward(vel.dot(r), 0.0, grip * loose * 12.0 * delta)
+	vr = move_toward(vel.dot(r), 0.0, grip * loose * 12.0 * (1.0 + catch * float(surface == "gravel")) * delta)
 	vel = f * vf + r * vr
 	pos += vel * delta
 	_guide(delta, vf)
+	_halt(delta)
 	if live:
 		outside.roll(vf * delta / 0.33)
 
@@ -1222,6 +1307,7 @@ func _drive(delta: float, live := true) -> void:
 
 
 func _find_surface() -> void:
+	_deep = 0.0
 	surface = {"clear": "dry", "fog": "dry", "rain": "wet", "snow": "snow"}[weather.kind]
 	if track.main.dirt[track.index(s)] > 0.5:
 		surface = "snow" if track.biome_at(s) == Track.Biome.SNOW else "trail"
@@ -1229,6 +1315,7 @@ func _find_surface() -> void:
 	for h in track.hazards:
 		if absf(h["s"] - s) < h["len"] * 0.5 + 1.0 and absf(h["lat"] - lat) < h["wid"] + 0.3:
 			surface = h["kind"]
+			_deep = maxf(_deep, h.get("deep", 0.0))
 			var v := vel.length()
 			if not coop.guest and not h["used"] and v > 5.0 and state == State.DRIVE:
 				h["used"] = true
@@ -1582,9 +1669,9 @@ func _gear_text() -> String:
 func _update_items(delta: float) -> void:
 	_item_timer -= delta
 	if _item_timer <= 0.0 and vel.length() > 6.0:
-		_item_timer = randf_range(7, 13)
+		_item_timer = randf_range(10, 18.5)
 		var roll := randf()
-		if roll < 0.13 and track.biome_at(s) in [Track.Biome.DESERT, Track.Biome.CANYON]:
+		if roll < 0.18 and track.biome_at(s) in [Track.Biome.DESERT, Track.Biome.CANYON]:
 			spawn_item("weed")
 		else:
 			spawn_item("money")
@@ -1878,6 +1965,35 @@ func _guide(delta: float, speed: float) -> void:
 		return
 
 
+## Hält das Auto in der Werkstatt vor der Werkbank an und zieht die Handbremse. Zurück geht es immer.
+func _halt(delta: float) -> void:
+	for st in track.stations:
+		if absf(st["i"] * Track.STEP - s) > 60.0:
+			continue
+		var frame := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]])
+		var d := frame.affine_inverse() * pos - Station.GARAGE
+		var into := -vel.dot(frame.basis.z)
+		var room := d.z - (Station.BENCH + 0.75 + _half().y)
+		if absf(d.x) > 4.6 or d.z < -5.5 or room > 14.0 or into <= 0.0:
+			continue
+		# Sanft langsamer werden. Wer zu schnell kommt, wird härter gebremst.
+		var allowed := minf(sqrt(maxf(room, 0.0) * 2.0 * 6.0), maxf(room, 0.0) * 4.0 + 0.3)
+		if into <= allowed and room > 0.03:
+			return
+		var next := maxf(allowed, into - 30.0 * delta) if room > 0.03 else 0.0
+		if room < 0.05 or next < 0.4:
+			next = 0.0
+		vel *= next / into
+		if next == 0.0:
+			if room < 0.0:
+				pos -= frame.basis.z * maxf(room, -into * delta)
+			# Erst beim Ankommen ziehen, sonst ließe sie sich davor nie mehr lösen. Den Zustand bestimmt der Host.
+			if into > 0.15 and not coop.guest and not handbrake_on:
+				handbrake_on = true
+				Sfx.play("brake_on")
+		return
+
+
 func _find_station() -> void:
 	station = {}
 	for st in track.stations:
@@ -1955,11 +2071,16 @@ func _present(delta: float) -> void:
 	var inside := state in [State.DRIVE, State.DEAD, State.SHOP] or (state == State.PAUSE and _prev_state == State.DRIVE)
 	_update_step(delta)
 	# Beim Ein- und Aussteigen sind Innenraum und Karosserie zusammen zu sehen, sobald die Kamera durch die Tür ist.
-	var beyond := stepping() and absf((body.global_transform.affine_inverse() * cam.global_position).x) > _half().x - 0.04
-	outside.visible = beyond if stepping() else not inside
-	cockpit.show_hull(_warming or not outside.visible)
+	var x := absf((body.global_transform.affine_inverse() * cam.global_position).x)
+	var within := 1.0 if inside else 0.0
+	if stepping():
+		within = 0.5 if _warming else 1.0 - smoothstep(_half().x - 0.32, _half().x + 0.24, x)
+	outside.visible = within < 1.0
+	cockpit.show_hull(_warming or within > 0.0)
+	# Der Innenraum des Kombis ist etwas breiter als sein Blech. Von außen gesehen rückt er unmerklich zusammen.
+	cockpit.scale.x = lerpf(1.0, 0.955, smoothstep(0.15, _half().x - 0.32, x)) if stepping() and setup["car"] == "wagon" else 1.0
 	_update_gates(delta)
-	track.hide_rail(s, out_side if state == State.OUT or beyond and not _in_garage() else 0.0)
+	track.hide_rail(s, out_side if state == State.OUT or stepping() and state == State.DRIVE and not _in_garage() else 0.0, HULL if within > 0.0 else 1)
 	cockpit.visible = inside or stepping() or (_warming and state != State.OUT)
 	var tilt := atan(track.slope(s) * cos(head - track.heading(s)))
 	if _fall > 0.0:
@@ -1996,7 +2117,8 @@ func _present(delta: float) -> void:
 	_exit_flash = maxf(_exit_flash - delta, 0.0)
 	_knock = maxf(_knock - delta * 1.6, 0.0)
 	_camera(delta, inside)
-	_mirror_view(inside)
+	_blend(within)
+	_mirror_view(inside or stepping())
 	_tools()
 	_show_bay()
 	if state != State.PAUSE or coop.hosting or coop.guest:
@@ -2093,7 +2215,7 @@ func _outside_view(beside := false) -> Array:
 		return [_indoors(spots[garage_view][0] * flip), spots[garage_view][1] * flip]
 	else:
 		# Schon vor der Windschutzscheibe schwenkt der Blick nach vorn, sodass sie dann genau unter der Hand liegt.
-		var nose := smoothstep(0.1, 0.3, n.x * out_side)
+		var nose := smoothstep(0.24, 0.44, n.x * out_side)
 		# Der Bus ist länger und höher, also steht man weiter weg und beugt sich höher über die Haube.
 		var big := _half().y - 1.95
 		return [Vector3(out_side * (3.1 + big), 1.1 + big * 0.4, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 1.6, 1.95 + big * 0.7, -2.6 - big * 1.8), nose), Vector3(0, 0.75 + big * 0.3, n.x * (1.6 + big) * -out_side).lerp(Vector3(out_side * 0.3, 0.65 + big, 0.9 - big), nose)]
@@ -2396,17 +2518,20 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 			else:
 				out["hint"] = "Rad in Ordnung"
 			return out
-	if cracks > 0:
-		# Genau auf der Scheibe im Rahmen, nicht davor.
-		var pane: Variant = Plane(car["low"], car["low"] + Vector3.RIGHT, car["top"]).intersects_ray(r[0], r[1])
-		if pane != null and absf(pane.x) < car["pane"].x + 0.023 and pane.y > car["low"].y - 0.038 and pane.y < car["top"].y + 0.044:
+	# Genau auf der Scheibe im Rahmen, nicht davor. Auch heil verdeckt sie die Tür, sonst steigt der nächste Schlag ein.
+	var pane: Variant = Plane(car["low"], car["low"] + Vector3.RIGHT, car["top"]).intersects_ray(r[0], r[1])
+	if pane != null and absf(pane.x) < car["pane"].x + 0.023 and pane.y > car["low"].y - 0.038 and pane.y < car["top"].y + 0.044 and (cracks > 0 or absf(r[0].x) < half.x + 1.2):
+		out["pos"] = pane
+		if cracks > 0:
 			out["glass"] = true
-			out["pos"] = pane
 			out["hint"] = "Scheibe gesprungen, draufschlagen"
 			out["count"] = str(cracks)
-			return out
+		else:
+			out["hint"] = "Scheibe in Ordnung"
+		return out
 	var door: Variant = AABB(Vector3(-half.x - 0.01, 0.4, car["door"].x), Vector3(half.x * 2.0 + 0.02, car["tall"] - 0.45, car["door"].y - car["door"].x)).intersects_ray(r[0], r[1])
-	if door != null:
+	# Nur an der Seite des Autos, nicht über Haube oder Dach hinweg.
+	if door != null and absf(door.x) > half.x - 0.05:
 		out["door"] = true
 		out["pos"] = door
 		out["hint"] = "Einsteigen"
@@ -2473,6 +2598,7 @@ func on_room_closed(text: String) -> void:
 	_own_gearbox_back()
 	_new_run()
 	state = State.LOBBY
+	sfx.radio_off()
 	_show_lobby(text)
 
 
@@ -2489,6 +2615,7 @@ func follow_lobby(text := "", id := "") -> void:
 	if state != State.LOBBY:
 		_new_run()
 	state = State.LOBBY
+	sfx.radio_off()
 	if PlayerCar.CARS.has(id):
 		setup["car"] = id
 		_dress()
@@ -2526,6 +2653,7 @@ func _follow(delta: float) -> void:
 	if state == State.DRIVE:
 		_use_hand(delta)
 		if options["pedals"]:
+			_assisted = _assisted or Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_S)
 			gas = maxf(gas, 1.0 if Input.is_physical_key_pressed(KEY_W) else 0.0)
 			brake = maxf(brake, 1.0 if Input.is_physical_key_pressed(KEY_S) else 0.0)
 	own_gas = gas > 0.0
@@ -2556,7 +2684,9 @@ func _follow(delta: float) -> void:
 	# Ab hier zählt, was man sieht.
 	var k := exp(-4.0 * delta)
 	for i in 4:
-		_off[i] *= k
+		# Große Abweichungen (Schleudern auf Kies) gleiten gleichmäßig weg, statt sichtbar zu springen.
+		var most: float = [1.15, 1.0, 0.8, 99.0][i] * delta * (1.0 + maxf(absf(_off[i]) - 3.0, 0.0))
+		_off[i] -= clampf(_off[i] * (1.0 - k), -most, most)
 	s += _off[0]
 	lat += _off[1]
 	head = track.heading(s) + _sim[2] + _off[2]
@@ -2682,8 +2812,10 @@ func _rewind(t: Dictionary, delta: float) -> void:
 			_shake = maxf(_shake, vel.length() * 0.012)
 		elif track.main.dirt[track.index(s)] > 0.5:
 			_shake = maxf(_shake, vel.length() * 0.0035)
+	var old := _off
 	_off = [seen[0] - s, seen[1] - lat, wrapf(seen[2] - wrapf(head - track.heading(s), -PI, PI), -PI, PI), seen[3] - steer]
-	if absf(_off[0]) > 15.0:
+	# So viel auf einmal ist kein Fahrfehler: Der Host hat das Auto versetzt, etwa beim Weiterfahren nach dem Tod.
+	if absf(_off[0]) > 15.0 or absf(_off[1] - old[1]) > 2.0:
 		_off = [0.0, 0.0, 0.0, 0.0]
 
 

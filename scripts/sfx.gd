@@ -13,6 +13,7 @@ const TAKES := {
 	"start": [["motorstart"], 0.0], "gear": [["gang"], 0.0], "brake_on": [["handbremse_1", "handbremse_2"], 0.0], "brake_off": [["handbremse_los"], -2.0],
 	"tires": [["reifen_1", "reifen_2", "reifen_3"], -7.0], "bill": [["geldschein"], -4.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
 	"radio_on": [["radio_an"], -4.0], "radio_off": [["radio_aus"], -4.0], "forest": [["nachtwald"], -18.0], "cricket": [["grille"], -22.0],
+	"timber": [["baum_1", "baum_2"], 0.0],
 	"gate_up": [["tor_auf"], 0.0], "gate_down": [["tor_zu"], 0.0],
 	"caw": [["kraehe_1", "kraehe_2", "kraehe_3", "kraehe_4"], -5.0], "wings": [["fluegel_1", "fluegel_2", "fluegel_3"], -3.0],
 }
@@ -258,7 +259,7 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 	_loop("wind", (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
 	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
 	_watch_radio(delta)
-	_loop("pour", -4.0 if here and g["pour"] else SILENT, delta, 1.0, 9.0)
+	_loop("pour", -8.4 if here and g["pour"] else SILENT, delta, 1.0, 9.0)
 	# Grillen und Tierrufe: leise, selten und mit zufälligen Pausen, aber nie ohne den ruhigen Nachtklang darunter.
 	var bed: AudioStreamPlayer = _loops.get("night")
 	var night_heard: bool = here and g["night"] and bed != null and bed.playing and bed.volume_db > -40.0
@@ -303,6 +304,13 @@ func toggle_radio() -> void:
 		station_name = "KASSETTE ..."
 	else:
 		_start_song()
+
+
+## Runde verlassen: Radio ohne Knopfgeräusch aus.
+func radio_off() -> void:
+	radio_on = false
+	_song = -1
+	_stop_song()
 
 
 func _stop_song() -> void:

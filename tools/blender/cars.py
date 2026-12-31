@@ -62,6 +62,10 @@ class B:
                 elif len(C)==1: bm.faces.new([A[i],A[j],C[0]])
                 else: bm.faces.new([A[i],A[j],C[j],C[i]])
         s.add(bm,[('rest',c,sk,we)],0,1,30,sm)
+    # Räder von Verkehrsautos liegen je Achse in eigenen Teilen, damit sie sich drehen können.
+    def on_axle(s,z,y,r):
+        s.keep=s.surf['rest'];k=f'axle_{z:.3f}_{y:.3f}_{r:.3f}';s.surf['rest']=s.surf.setdefault(k,[[],[],[],[]])
+    def off_axle(s): s.surf['rest']=s.keep
     def wheel(s,x,y,z,r,w,side,rim=(.62,.62,.6),we=.35,style='cap'):
         h=w/2
         s.lathe((x,y,z),[(-h,r*.6),(-h,r*.86),(-h*.86,r*.96),(-h*.6,r),(h*.6,r),(h*.86,r*.96),(h,r*.88),(h*1.02,r*.74),(h*.9,r*.66)],(.12,.115,.11),RUBBER,0,side)
@@ -187,7 +191,7 @@ def common(b,w,l,axle,r,belt,top,we,handles,doors,y0=.3,trimcol=(.10,.10,.105),b
         for z in doors: b.box((s*(w-.004),(belt+y0)/2+.05,z),(.012,belt-y0-.12,.010),(.02,.02,.02),RUBBER,0,0)
         for z in handles: b.box((s*(w+.012),belt-.115,z),(.03,.022,.15),(.66,.66,.64),CHROME,.2,.007)
         for z in(-axle,axle):
-            if w!=.83: b.wheel(s*(w-.115),r,z,r,.22,s)
+            if w!=.83: b.on_axle(z,r,r);b.wheel(s*(w-.115),r,z,r,.22,s);b.off_axle()
     b.box((0,y0-.02,0),(2*w-.24,.14,2*l-.5),dark,RUBBER,0,.02)
     b.cyl((w*.55,.24,l+.06),.032,.16,(.35,.30,.26),METAL,.6,'z')
 def mirrors(b,w,z,y):
@@ -459,10 +463,12 @@ def car(t):
             for s in(-1,1):
                 b.box((s*.6,.98,0),(.12,.14,l*1.75),(.13,.13,.14),METAL,.3,.02)
                 for z in(-axle,axle):
-                    b.wheel(s*1.17,.8,z,.8,.56,s,(.75,.75,.74),.05,'spoke');b.cyl((s*.62,1.15,z),.05,.7,(.8,.65,.12),METAL,.2,'y')
+                    b.on_axle(z,.8,.8);b.wheel(s*1.17,.8,z,.8,.56,s,(.75,.75,.74),.05,'spoke');b.off_axle();b.cyl((s*.62,1.15,z),.05,.7,(.8,.65,.12),METAL,.2,'y')
+                    b.on_axle(z,.8,.8)
                     for i in range(20):
                         a=2*math.pi*i/20
                         for q in(-.17,.17): b.box((s*1.17+q,.8+.79*math.cos(a+q),z+.79*math.sin(a+q)),(.26,.07,.11),(.12,.115,.11),RUBBER,0,.012,(a+q,0,0))
+                    b.off_axle()
                 b.box((s*.7,1.98+y*.0+.45,.75),(.07,1.0,.07),(.7,.7,.7),CHROME,.1,.02)
             for z in(-axle,axle): b.cyl((0,.8,z),.12,1.9,(.12,.12,.13),METAL,.3,'x')
             b.box((0,2.95,.75),(1.47,.07,.07),(.7,.7,.7),CHROME,.1,.02)
@@ -501,8 +507,8 @@ def car(t):
             b.cyl((s*(w-.16),2.7,-l+2.22),.07,2.3,(.6,.6,.58),CHROME,.35,'y')
             b.box((s*.9,.72,l),(.3,.16,.05),(.75,.05,.03),GLASS,0,.01,su='glow')
             for z in(1.75,2.85):
-                b.wheel(s*(w-.18),r,z,r,.3,s,(.55,.55,.53),.45,'cap');b.box((s*(w-.2),1.06,z),(.36,.03,1.0),(.1,.1,.1),RUBBER,0,.01)
-            b.wheel(s*(w-.17),r,-axle,r,.3,s,(.55,.55,.53),.4,'cap');arch(b,s*(w-.03),r,-axle,r+.1,s,(1,1,1),PAINT,we+.1)
+                b.on_axle(z,r,r);b.wheel(s*(w-.18),r,z,r,.3,s,(.55,.55,.53),.45,'cap');b.off_axle();b.box((s*(w-.2),1.06,z),(.36,.03,1.0),(.1,.1,.1),RUBBER,0,.01)
+            b.on_axle(-axle,r,r);b.wheel(s*(w-.17),r,-axle,r,.3,s,(.55,.55,.53),.4,'cap');b.off_axle();arch(b,s*(w-.03),r,-axle,r+.1,s,(1,1,1),PAINT,we+.1)
             for i in range(15): b.box((s*1.235,2.02,-1.32+i*.36),(.025,2.0,.05),(.70,.69,.65),PAINT,.42,.006)
         b.box((0,2.05,1.2),(2.46,2.14,5.4),(.72,.71,.67),PAINT,.40,.03)
         for y in(1.0,3.1): b.box((0,y,1.2),(2.52,.09,5.46),(.4,.38,.36),METAL,.5,.015)

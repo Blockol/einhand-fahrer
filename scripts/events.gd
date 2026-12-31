@@ -93,10 +93,11 @@ func _falling(delta: float) -> void:
 	var i: int = best["i"]
 	var ahead: float = i * Track.STEP - s
 	var v: float = game.vel.length()
-	# Früh genug, dass man bei jedem Tempo noch ausweichen kann.
-	if best["t"] <= 0.0 and v > 6.0 and ahead < 38.0 + v * 2.6 and ahead > 20.0 and not game.coop.guest:
+	# Spät genug, dass man sofort reagieren muss: Er schlägt etwa eine gute halbe Sekunde vor dem Auto auf.
+	if best["t"] <= 0.0 and v > 6.0 and ahead < 11.0 + v * 1.9 and ahead > 12.0 and not game.coop.guest:
 		best["t"] = 0.001
-		Sfx.play("creak", 2.0)
+		# Bersten und Aufschlag sind eine Aufnahme, der Aufschlag liegt genau bei FALL.
+		Sfx.play("timber")
 		game.shout("Achtung, ein Baum!", "Weich nach links aus" if best["side"] > 0.0 else "Weich nach rechts aus")
 	if best["t"] > 0.0:
 		best["t"] += delta
@@ -104,7 +105,6 @@ func _falling(delta: float) -> void:
 			best["down"] = true
 			t.fell(best)
 			if not game.coop.guest and ahead > -30.0:
-				Sfx.play("crash", -5.0, 0.62)
 				game._shake = maxf(game._shake, clampf(1.0 - absf(ahead) / 90.0, 0.0, 1.0) * 0.5)
 	if _shown != i:
 		_shown = i

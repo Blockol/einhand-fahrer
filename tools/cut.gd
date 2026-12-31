@@ -68,6 +68,11 @@ static func door(src: Array, outline: Array, s: float, from: float) -> Array:
 		if n.dot(mid - a) > 0.0:
 			n = -n
 		planes.append([Vector3(0, n.y, n.x), n.dot(a)])
+	return carve(src, planes)
+
+
+## Trennt am Körper, den die Ebenen [Normale, Abstand] einschließen. Zurück: [innen, außen].
+static func carve(src: Array, planes: Array) -> Array:
 	var inside := empty()
 	var rest := empty()
 	for i in range(0, src[0].size(), 3):

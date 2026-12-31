@@ -95,6 +95,9 @@ var _rng := RandomNumberGenerator.new()
 var _noise := FastNoiseLite.new()
 var _chunks := {}
 var _alt_chunks := {}
+## Offene Arbeitsschritte: [Knoten, Aufruf]. Je Bild einer, sonst stockt das Bild bei jedem neuen Streckenstück.
+var _jobs: Array[Array] = []
+var _rest := 0
 var _state := {}
 var _alt_state := {}
 var _next_station := 170
@@ -103,7 +106,13 @@ var _mid := PackedVector3Array()
 var _fork_bend := 0.0
 var _fork_turn := 0.0
 var _fork_look := 0
+var _sign_off := -1
+var _sign_dying := -1
 var _next_hazard := 90
+## Lange Kiesstrecke: erster und letzter Punkt und seitliche Lage.
+var _spill_from := -1
+var _spill_end := -1
+var _spill_lat := 4.0
 var _next_tunnel := 130
 var _next_bay := 70
 var _bay_from := -1
@@ -214,6 +223,11 @@ func _grow() -> void:
 			_next_fall = i + 6
 	if not lot and i >= _next_hazard and i > _tunnel_until + 3 and not bay:
 		_add_hazard(i)
+	if i <= _spill_end:
+		if lot or bay or i <= _tunnel_until + 3:
+			_spill_end = i
+		elif (i - _spill_from) % 3 == 0:
+			_add_spill(i)
 
 
 func _advance(p: Path, s: Dictionary, straight := false, calm := false) -> void:
@@ -471,8 +485,22 @@ func _reach(from: Vector3, out: Vector3, n: int) -> Vector2:
 func _add_hazard(i: int) -> void:
 	_next_hazard = i + _rng.randi_range(28, 75)
 	var kinds: Array = [["gravel"], ["gravel", "gravel", "gravel", "mud"], ["ice", "ice", "drift"], ["gravel", "gravel", "mud"]][main.biome[i]]
+	# Ab und zu liegt der Kies nicht vereinzelt, sondern 60 bis 140 Meter am Stück.
+	if main.biome[i] != Biome.SNOW and _rng.randf() < 0.22:
+		_spill_from = i
+		_spill_end = i + _rng.randi_range(14, 34)
+		_spill_lat = [4.0, 4.0, 3.0, -3.5][_rng.randi() % 4]
+		_next_hazard = _spill_end + _rng.randi_range(35, 75)
+		return
 	var lat: float = [-4.0, 4.0, 4.0, 2.0, 6.0][_rng.randi() % 5]
 	hazards.append({"kind": kinds[_rng.randi() % kinds.size()], "s": i * STEP, "lat": lat, "len": _rng.randf_range(7, 16), "wid": _rng.randf_range(2.4, 4.2), "used": false})
+
+
+## Ein Stück der langen Kiesstrecke. Je weiter hinein, desto tiefer der Kies.
+func _add_spill(i: int) -> void:
+	var n := (i - _spill_from) / 3
+	hazards.append({"kind": "gravel", "s": i * STEP, "lat": _spill_lat + sin(n * 0.9) * 0.5, "len": 17.0, "wid": _rng.randf_range(3.2, 4.0),
+		"used": n % 4 != 0, "deep": clampf(n / 6.0, 0.0, 1.0), "lift": 0.012 * (n % 2)})
 
 
 # --- Abfragen ---
@@ -632,15 +660,36 @@ func update(s: float, all := false) -> void:
 	flocks = flocks.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	falls = falls.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] > s - 120.0)
+	# Weit voraus reicht jedes dritte Bild ein Schritt, sonst häuft sich die Arbeit nach einer Weggabelung.
+	_rest -= 1
+	if not all and _rest > 0 and not _jobs.is_empty() and _jobs[0][2] > here + 75:
+		return
+	_rest = 3
+	while not _jobs.is_empty():
+		var job: Array = _jobs.pop_front()
+		if is_instance_valid(job[0]) and not job[0].is_queued_for_deletion():
+			job[1].call()
+			# Steht ein Stück schon dicht vor dem Auto, wird es sofort ganz fertig.
+			if not all and job[2] > here + 45:
+				return
 	for c in range(first, last + 1):
 		if not _chunks.has(c) and (c + 1) * ROWS + 1 < main.pos.size():
 			_chunks[c] = _build(main, c, false)
 			if not all:
 				return
+			_finish()
 		if alt and (c + 1) * ROWS >= fork_at and not _alt_chunks.has(c) and (c + 1) * ROWS + 1 < alt.pos.size():
 			_alt_chunks[c] = _build(alt, c, true)
 			if not all:
 				return
+			_finish()
+
+
+func _finish() -> void:
+	for job in _jobs:
+		if is_instance_valid(job[0]) and not job[0].is_queued_for_deletion():
+			job[1].call()
+	_jobs.clear()
 
 
 ## Seitlicher Rand der Fahrbahn: links negativ, rechts positiv.
@@ -678,25 +727,46 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 	var origin := p.pos[i0]
 	root.position = origin
 	add_child(root)
-	_build_road(root, p, i0, origin, is_alt)
-	for sgn: float in [-1.0, 1.0]:
-		_build_terrain(root, p, i0, origin, sgn)
-	_build_tunnel(root, p, i0, origin)
-	_build_water(root, p, i0, origin)
-	if not is_alt:
-		for b in bays:
-			if b["i"] / ROWS == chunk:
-				_build_bay(root, p, b["i"], origin)
-	_build_props(root, p, i0, origin, chunk)
-	for h in hazards:
-		if not is_alt and int(h["s"] / STEP) / ROWS == chunk:
-			_build_hazard(root, h, origin)
+	# Was Hindernisse anlegt, muss sofort da sein. Der Rest folgt in einzelnen Schritten.
 	if not is_alt:
 		for st in stations:
 			if st["i"] / ROWS == chunk:
 				Station.build(root, self, st["i"], p.pos[st["i"]] - origin, p.head[st["i"]])
 	if fork_at / ROWS == chunk and not is_alt and alt:
 		_build_fork_sign(root, origin)
+	# Der Ursprung wird erst beim Ausführen gelesen, denn die Welt kann sich dazwischen verschieben.
+	var steps: Array[Callable] = [func() -> void: _build_road(root, p, i0, p.pos[i0], is_alt)]
+	for sgn: float in [-1.0, 1.0]:
+		steps.append(func() -> void: _build_rail(root, p, i0, p.pos[i0], is_alt, sgn))
+		for from: int in [0, ROWS / 2]:
+			steps.append(func() -> void: _build_terrain(root, p, i0, p.pos[i0], sgn, from, ROWS / 2))
+	for from in range(0, ROWS, 2):
+		for k in 2:
+			if p.roof[i0 + from + k]:
+				steps.append(func() -> void: _build_tunnel(root, p, i0, p.pos[i0], from, 2))
+				break
+	if range(i0, i0 + ROWS + 1).any(func(k: int) -> bool: return p.lake[k] != 0.0):
+		steps.append(func() -> void: _build_water(root, p, i0, p.pos[i0]))
+	if not is_alt:
+		for h in hazards:
+			if int(h["s"] / STEP) / ROWS == chunk:
+				steps.append(func() -> void: _build_hazard(root, h, p.pos[i0]))
+		for b in bays:
+			if b["i"] / ROWS == chunk:
+				steps.append(func() -> void: _build_bay(root, p, b["i"], p.pos[i0]))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([_noise.seed, chunk, p.head[i0]])
+	var lists := {}
+	steps.append(func() -> void: _add_trees(p, i0, p.pos[i0], rng, lists))
+	steps.append(func() -> void: _add_thicket(p, i0, p.pos[i0], rng, lists))
+	for part in 3:
+		steps.append(func() -> void: _add_grass(p, i0, p.pos[i0], rng, lists))
+	if p.lake[i0] != 0.0 or p.lake[i0 + ROWS - 1] != 0.0:
+		steps.append(func() -> void: _add_reeds(p, i0, p.pos[i0], rng, lists))
+	steps.append(func() -> void: _build_wires(root, p, i0, p.pos[i0]))
+	steps.append(func() -> void: _plant(root, lists))
+	for step in steps:
+		_jobs.append([root, step, i0])
 	return root
 
 
@@ -704,12 +774,9 @@ func _build_road(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool) 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var lines := Kit.new()
-	var rails := {-1.0: Kit.new(), 1.0: Kit.new()}
 	var white := Color(0.66, 0.66, 0.63)
 	var yellow := Color(0.72, 0.52, 0.13)
 	lines.use(Kit.MARKING, 0.4, 0.0)
-	for sgn: float in rails:
-		rails[sgn].use(Kit.METAL, 0.30, 0.0)
 	# Beide Äste liegen am Anfang übereinander, der zweite minimal tiefer.
 	var drop := Vector3.DOWN * (0.02 if is_alt else 0.0)
 	for r in ROWS + 1:
@@ -740,7 +807,6 @@ func _build_road(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool) 
 				if i % 3 == 0:
 					_stripe(lines, a, c, right, right2, x, 0.07, 0.0, 0.75, white)
 		for sgn: float in [-1.0, 1.0]:
-			var rail: Kit = rails[sgn]
 			var ea := e.x if sgn < 0.0 else e.y
 			var eb := e2.x if sgn < 0.0 else e2.y
 			var inside := signf(p.inner[i]) == sgn
@@ -751,35 +817,52 @@ func _build_road(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool) 
 				continue
 			if absf(ea) <= EDGE + 0.1 and absf(eb) <= EDGE + 0.1:
 				_stripe(lines, a, c, right, right2, ea - sgn * 0.5, 0.07, 0.0, 1.0, white)
-			if (sgn > 0.0 and p.gap[i]) or p.roof[i]:
-				continue
-			var ra := a + right * (ea + sgn * 0.15)
-			var rb := c + right2 * (eb + sgn * 0.15)
-			var inward := -right * sgn * 0.05
-			# Wellenprofil mit weichen Übergängen
-			var steel := Color(0.70, 0.72, 0.71)
-			var nin := inward.normalized()
-			for w in 6:
-				var y0 := 0.42 + w * 0.075
-				var o0 := RAIL_WAVE[w]
-				var o1 := RAIL_WAVE[w + 1]
-				var n0 := (nin + Vector3.UP * (o0 - (RAIL_WAVE[w - 1] if w > 0 else o0)) * -9.0).normalized()
-				var n1 := (nin + Vector3.UP * (o1 - o0) * -9.0).normalized()
-				var u0 := Vector3.UP * y0 + nin * o0
-				var u1 := Vector3.UP * (y0 + 0.075) + nin * o1
-				rail._soft(ra + u0, rb + u0, rb + u1, n0, n0, n1, steel)
-				rail._soft(ra + u0, rb + u1, ra + u1, n0, n1, n1, steel)
-				rail._soft(ra + u0 - nin * 0.02, rb + u0 - nin * 0.02, rb + u1 - nin * 0.02, -n0, -n0, -n1, steel.darkened(0.3))
-				rail._soft(ra + u0 - nin * 0.02, rb + u1 - nin * 0.02, ra + u1 - nin * 0.02, -n0, -n1, -n1, steel.darkened(0.3))
-			rail.box(ra + Vector3.UP * 0.35 - inward, Vector3(0.09, 0.8, 0.09), Color(0.34, 0.27, 0.21), Vector3(0, p.head[i], 0))
 	var road := MeshInstance3D.new()
 	road.mesh = st.commit()
 	road.material_override = material("road")
 	root.add_child(road)
 	lines.node(root)
-	for sgn: float in rails:
-		if not rails[sgn].verts.is_empty():
-			rails[sgn].node(root).name = "RailL" if sgn < 0.0 else "RailR"
+
+
+func _build_rail(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool, sgn: float) -> void:
+	var rail := Kit.new().use(Kit.METAL, 0.30, 0.0)
+	var drop := Vector3.DOWN * (0.02 if is_alt else 0.0)
+	for i in range(i0, i0 + ROWS):
+		var e := edges(p, i)
+		var e2 := edges(p, i + 1)
+		var right := side(p.head[i])
+		var right2 := side(p.head[i + 1])
+		var a := p.pos[i] - origin + drop
+		var c := p.pos[i + 1] - origin + drop
+		var ea := e.x if sgn < 0.0 else e.y
+		var eb := e2.x if sgn < 0.0 else e2.y
+		if (signf(p.inner[i]) == sgn and absf(p.inner[i]) < EDGE + 0.5) or (signf(p.inner[i + 1]) == sgn and absf(p.inner[i + 1]) < EDGE + 0.5):
+			continue
+		if p.dirt[i] > 0.4:
+			continue
+		if (sgn > 0.0 and p.gap[i]) or p.roof[i]:
+			continue
+		var ra := a + right * (ea + sgn * 0.15)
+		var rb := c + right2 * (eb + sgn * 0.15)
+		var inward := -right * sgn * 0.05
+		# Wellenprofil mit weichen Übergängen
+		var steel := Color(0.70, 0.72, 0.71)
+		var nin := inward.normalized()
+		for w in 6:
+			var y0 := 0.42 + w * 0.075
+			var o0 := RAIL_WAVE[w]
+			var o1 := RAIL_WAVE[w + 1]
+			var n0 := (nin + Vector3.UP * (o0 - (RAIL_WAVE[w - 1] if w > 0 else o0)) * -9.0).normalized()
+			var n1 := (nin + Vector3.UP * (o1 - o0) * -9.0).normalized()
+			var u0 := Vector3.UP * y0 + nin * o0
+			var u1 := Vector3.UP * (y0 + 0.075) + nin * o1
+			rail._soft(ra + u0, rb + u0, rb + u1, n0, n0, n1, steel)
+			rail._soft(ra + u0, rb + u1, ra + u1, n0, n1, n1, steel)
+			rail._soft(ra + u0 - nin * 0.02, rb + u0 - nin * 0.02, rb + u1 - nin * 0.02, -n0, -n0, -n1, steel.darkened(0.3))
+			rail._soft(ra + u0 - nin * 0.02, rb + u1 - nin * 0.02, ra + u1 - nin * 0.02, -n0, -n1, -n1, steel.darkened(0.3))
+		rail.box(ra + Vector3.UP * 0.35 - inward, Vector3(0.09, 0.8, 0.09), Color(0.34, 0.27, 0.21), Vector3(0, p.head[i], 0))
+	if not rail.verts.is_empty():
+		rail.node(root).name = "RailL" if sgn < 0.0 else "RailR"
 
 
 func _stripe(k: Kit, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3, x: float, w: float, t0: float, t1: float, col: Color) -> void:
@@ -790,22 +873,25 @@ func _stripe(k: Kit, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3, x: float,
 
 
 ## Blendet beim Aussteigen die Leitplanke aus, die sonst vor dem Auto stünde.
-func hide_rail(s: float, sgn: float) -> void:
+func hide_rail(s: float, sgn: float, layer := 1) -> void:
 	var c := int(s / STEP) / ROWS
 	for key: int in _chunks:
 		for side_name: String in ["RailL", "RailR"]:
-			var n := _chunks[key].get_node_or_null(side_name) as Node3D
+			var n := _chunks[key].get_node_or_null(side_name) as MeshInstance3D
 			if n:
-				n.visible = absi(key - c) > 1 or sgn == 0.0 or (sgn < 0.0) != (side_name == "RailL")
+				var keep := absi(key - c) > 1 or sgn == 0.0 or (sgn < 0.0) != (side_name == "RailL")
+				n.visible = keep or layer != 1
+				n.layers = 1 if keep else layer
 
 
-func _build_terrain(root: Node3D, p: Path, i0: int, origin: Vector3, sgn: float) -> void:
-	var base := p.pos[i0] + _moved
+func _build_terrain(root: Node3D, p: Path, first: int, origin: Vector3, sgn: float, from: int, count: int) -> void:
+	var i0 := first + from
+	var base := p.pos[first] + _moved
 	base = Vector3(fposmod(base.x, 1000.0), 0, fposmod(base.z, 1000.0))
 	var cols := [0.0, 1.5, 4.0, 8.0, 14.0, 24.0, 40.0, 65.0, 100.0, 150.0]
 	var n := cols.size()
 	var grid := PackedVector3Array()
-	for r in range(-1, ROWS + 2):
+	for r in range(-1, count + 2):
 		var i := clampi(i0 + r, 0, p.pos.size() - 1)
 		var e := edges(p, i)
 		var start := absf(e.x if sgn < 0.0 else e.y)
@@ -833,7 +919,7 @@ func _build_terrain(root: Node3D, p: Path, i0: int, origin: Vector3, sgn: float)
 	var uvs := PackedVector2Array()
 	var extra := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for r in range(1, ROWS + 2):
+	for r in range(1, count + 2):
 		for c in n:
 			var g := r * n + c
 			var along := grid[g + n] - grid[g - n]
@@ -848,7 +934,7 @@ func _build_terrain(root: Node3D, p: Path, i0: int, origin: Vector3, sgn: float)
 			# Am Beginn einer Gabelung gehört diese Seite dem anderen Ast.
 			var here := mini(i0 + r - 1, p.pos.size() - 2)
 			var opens := signf(p.inner[here + 1]) == sgn and p.inner[here] == 0.0
-			if r <= ROWS and c < n - 1 and not opens:
+			if r <= count and c < n - 1 and not opens:
 				var v := (r - 1) * n + c
 				var q := [v, v + n, v + 1, v + 1, v + n, v + n + 1]
 				if sgn < 0.0:
@@ -887,16 +973,17 @@ func _free_space(p: Path, i: int, sgn: float, start: float) -> float:
 
 
 ## Betonröhre mit gewölbter Decke, Lampen und Portalen.
-func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
+func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3, from: int, count: int) -> void:
 	var k := Kit.new()
 	var lamp := Kit.new()
+	var shell := Kit.new()
 	var arch: Array[Vector2] = []
 	for n in 13:
 		var a := PI * n / 12.0
 		arch.append(Vector2(-cos(a) * (EDGE + 0.5), 3.4 + sin(a) * 4.0))
 	arch.push_front(Vector2(-EDGE - 0.5, -0.3))
 	arch.append(Vector2(EDGE + 0.5, -0.3))
-	for r in ROWS:
+	for r in range(from, from + count):
 		var i := i0 + r
 		if not p.roof[i]:
 			continue
@@ -904,6 +991,11 @@ func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
 		var b := p.pos[i + 1] - origin
 		var ra := side(p.head[i])
 		var rb := side(p.head[i + 1])
+		# Schatten wirft nur eine Hülle ein Stück außerhalb. Die Röhre selbst bekäme sonst flackernde Streifen von ihrem eigenen Schatten.
+		for n in arch.size() - 1:
+			var q := arch[n] * 1.16 - Vector2(0, 0.9 if n == 0 else 0.0)
+			var w := arch[n + 1] * 1.16 - Vector2(0, 0.9 if n == arch.size() - 2 else 0.0)
+			shell.quad(a + ra * q.x + Vector3.UP * q.y, b + rb * q.x + Vector3.UP * q.y, b + rb * w.x + Vector3.UP * w.y, a + ra * w.x + Vector3.UP * w.y, Color.BLACK, (a + b) * 0.5)
 		k.use(Kit.PLASTER, 0.0, 0.0)
 		for n in arch.size() - 1:
 			var q := arch[n]
@@ -960,8 +1052,12 @@ func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
 				k.quad(o + rt * c.x + Vector3.UP * c.y + ahead * 0.35, o + rt * c.x + Vector3.UP * top + ahead * 0.35, o + rt * 16.0 * sgn + Vector3.UP * top + ahead * 0.35, o + rt * 16.0 * sgn + Vector3.UP * c.y + ahead * 0.35, stone, o - ahead * 6.0)
 			k.use(Kit.PLASTER, 0.0, 0.05).box(o + Vector3.UP * (top + 0.2) + ahead * 0.4, Vector3(32.6, 0.6, 0.9), Color(0.50, 0.46, 0.39), Vector3(0, p.head[j], 0))
 	if not k.verts.is_empty():
-		var n := k.node(root)
-		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		k.node(root).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var s := MeshInstance3D.new()
+		s.name = "Shell"
+		s.mesh = shell.mesh()
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		root.add_child(s, true)
 	if not lamp.verts.is_empty():
 		lamp.node(root).material_override = Kit.glow()
 
@@ -1086,10 +1182,7 @@ func roofed(s: float) -> bool:
 	return main.roof[index(s)] == 1
 
 
-func _build_props(root: Node3D, p: Path, i0: int, origin: Vector3, chunk: int) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([_noise.seed, chunk, p.head[i0]])
-	var lists := {}
+func _add_trees(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, lists: Dictionary) -> void:
 	var trees: int = [46, 40, 90, 170][p.biome[i0]]
 	for n in trees:
 		var i := i0 + rng.randi_range(0, ROWS - 1)
@@ -1114,11 +1207,9 @@ func _build_props(root: Node3D, p: Path, i0: int, origin: Vector3, chunk: int) -
 		if not lists.has(kind):
 			lists[kind] = []
 		lists[kind].append(tf)
-	_add_thicket(p, i0, origin, rng, lists)
-	_add_grass(p, i0, origin, rng, lists)
-	if p.lake[i0] != 0.0 or p.lake[i0 + ROWS - 1] != 0.0:
-		_add_reeds(p, i0, origin, rng, lists)
-	_build_wires(root, p, i0, origin)
+
+
+func _plant(root: Node3D, lists: Dictionary) -> void:
 	for kind: String in lists:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -1170,7 +1261,8 @@ func _add_thicket(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator,
 func _add_grass(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, lists: Dictionary) -> void:
 	var amount: int = [60, 24, 0, 520][p.biome[i0]]
 	var kind := "grass" if p.biome[i0] == Biome.FOREST else "straw"
-	for n in amount:
+	# Wird dreimal aufgerufen, damit kein Bild zu lang dauert.
+	for n in ceili(amount / 3.0):
 		var i := i0 + rng.randi_range(0, ROWS - 1)
 		var sgn := -1.0 if rng.randf() < 0.5 else 1.0
 		var e := edges(p, i)
@@ -1366,7 +1458,7 @@ func _build_hazard(root: Node3D, h: Dictionary, origin: Vector3) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(h["s"])
 	var ring: Array[Vector3] = []
-	var up := Vector3.UP * 0.045
+	var up: Vector3 = Vector3.UP * (0.045 + h.get("lift", 0.0))
 	for n in 14:
 		var a := TAU * n / 14
 		var q := rng.randf_range(0.78, 1.0)
@@ -1406,23 +1498,36 @@ func _build_fork_sign(root: Node3D, origin: Vector3) -> void:
 	for s: Dictionary in [_alt_state, _state]:
 		var style: String = STYLES[s["style"]]
 		texts.append(NAMES[s["biome"]] + "\n" + style if differ else style)
-	match _fork_look:
+	# Mal steht auf beiden Seiten ein Schild, mal nur auf einer, und mal flackert eines. Hängt nur an der Strecke, also bei allen gleich.
+	var luck := hash([_noise.seed, fork_at, "schild"]) % 100
+	_sign_off = -1 if luck < 35 or luck >= 68 else luck % 2
+	_sign_dying = luck % 2 if luck >= 68 else -1
+	var look := _fork_look
+	# Holz flackert nicht.
+	if look == 1 and _sign_dying >= 0:
+		look = 0 if luck % 4 < 2 else 2
+	match look:
 		0:
 			# Große grüne Tafel über gelben Fässern
 			for x: float in [-0.8, 0.0, 0.8]:
 				k.cyl(Vector3(x, 0.5, -0.3), 0.4, 0.4, 1.0, 8, Color(0.92, 0.7, 0.12))
 				k.cyl(Vector3(x, 0.55, -0.3), 0.42, 0.42, 0.25, 8, Color(0.12, 0.12, 0.14))
-			for x: float in [-2.0, 2.0]:
-				k.rod(Vector3(x, 0, 0.6), Vector3(x, 5.4, 0.6), 0.1, Color(0.5, 0.55, 0.62))
-			k.box(Vector3(0, 4.4, 0.7), Vector3(9.0, 2.2, 0.12), Color(0.1, 0.36, 0.24))
-			_sign_text(holder, "←\n" + texts[0], Vector3(-2.2, 4.4, 0.78), 0.0070)
-			_sign_text(holder, "→\n" + texts[1], Vector3(2.2, 4.4, 0.78), 0.0070)
+			for n2 in 2:
+				if n2 == _sign_off:
+					continue
+				var x := -2.28 if n2 == 0 else 2.28
+				for dx: float in [-1.2, 1.2]:
+					k.rod(Vector3(x + dx, 0, 0.6), Vector3(x + dx, 5.4, 0.6), 0.09, Color(0.5, 0.55, 0.62))
+				k.box(Vector3(x, 4.4, 0.7), Vector3(4.44, 2.2, 0.12), Color(0.1, 0.36, 0.24))
+				_sign_text(holder, ["←\n", "→\n"][n2] + texts[n2], Vector3(x, 4.4, 0.78), 0.0070, 0.0, n2 == _sign_dying)
 		1:
 			# Alter Holzwegweiser zwischen Feldsteinen
 			k.use(Kit.WOOD, 0.9, 0.0)
 			k.rod(Vector3(0, 0, 0.4), Vector3(0.08, 4.3, 0.4), 0.13, Color(0.30, 0.22, 0.15))
 			for d: Array in [[-1.0, 3.6, texts[0]], [1.0, 2.5, texts[1]]]:
 				var x: float = d[0]
+				if (0 if x < 0.0 else 1) == _sign_off:
+					continue
 				k.box(Vector3(x * 1.35, d[1], 0.56), Vector3(3.0, 0.92, 0.09), Color(0.46, 0.34, 0.22), Vector3(0, 0, x * 0.05))
 				k.box(Vector3(x * 2.85, d[1] + 0.07, 0.56), Vector3(0.65, 0.65, 0.09), Color(0.46, 0.34, 0.22), Vector3(0, 0, PI * 0.25))
 				_sign_text(holder, d[2], Vector3(x * 1.45, d[1], 0.64), 0.0044, x * 0.05)
@@ -1437,13 +1542,17 @@ func _build_fork_sign(root: Node3D, origin: Vector3) -> void:
 				for c in 3:
 					for v: float in [-1.0, 1.0]:
 						k.box(Vector3(x * (0.75 + c * 0.6), 1.3 + v * 0.2, 0.67), Vector3(0.52, 0.14, 0.03), Color(0.09, 0.09, 0.09), Vector3(0, 0, -v * x * 0.8))
-				k.box(Vector3(x * 1.75, 3.2, 0.62), Vector3(3.2, 1.35, 0.08), Color(0.12, 0.25, 0.42))
-			_sign_text(holder, texts[0], Vector3(-1.75, 3.2, 0.7), 0.0050)
-			_sign_text(holder, texts[1], Vector3(1.75, 3.2, 0.7), 0.0050)
+				var n2 := 0 if x < 0.0 else 1
+				if n2 != _sign_off:
+					k.box(Vector3(x * 1.75, 3.2, 0.62), Vector3(3.2, 1.35, 0.08), Color(0.12, 0.25, 0.42))
+					_sign_text(holder, texts[n2], Vector3(x * 1.75, 3.2, 0.7), 0.0050, 0.0, n2 == _sign_dying)
 	k.node(holder)
 
 
-func _sign_text(holder: Node3D, text: String, at_pos: Vector3, size: float, tilt := 0.0) -> void:
+func _sign_text(holder: Node3D, text: String, at_pos: Vector3, size: float, tilt := 0.0, dying := false) -> void:
+	if dying:
+		holder.add_child(DyingSign.make(text, at_pos, size))
+		return
 	var l := Label3D.new()
 	l.text = text
 	l.font = UI.font()
