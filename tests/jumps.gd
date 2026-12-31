@@ -31,3 +31,79 @@ static func fork(g: Node) -> void:
 			break
 		to(g, g.s + 40.0, 6.2)
 	to(g, g.track.fork_at * Track.STEP - 5.0, 2.1)
+
+
+## Bis zur nächsten Stelle vorspulen, an der die Reihe des Wegs (roof, lake ...) nicht null ist.
+static func feature(g: Node, key: String, ahead := 0) -> void:
+	for n in 300:
+		var from: int = g.track.index(g.s) + 1
+		var list: Variant = g.track.main.get(key)
+		for i in range(from, from + 90):
+			if absf(list[i]) >= 1.0:
+				to(g, (i + ahead) * Track.STEP, 6.2)
+				return
+		to(g, g.s + 300.0, 6.2)
+
+
+static func bay(g: Node, kind := "slots") -> void:
+	for n in 100:
+		for b in g.track.bays:
+			if b["i"] * Track.STEP > g.s and b["kind"] == kind:
+				to(g, b["i"] * Track.STEP + 0.3, Track.BAY_CAR)
+				return
+		to(g, g.s + 300.0, 6.2)
+
+
+## Steilste Stelle der nächsten Kilometer.
+static func steep(g: Node) -> void:
+	for n in 60:
+		var from: int = g.track.index(g.s) + 5
+		for i in range(from, from + 80):
+			if absf(g.track.slope(i * Track.STEP)) > 0.12:
+				to(g, (i - 14) * Track.STEP, 6.2)
+				return
+		to(g, g.s + 280.0, 6.2)
+
+
+## Nächste Gabelung, kurz davor.
+static func next_fork(g: Node, back := 12) -> void:
+	var last: int = g.track.fork_at
+	for i in 200:
+		to(g, g.s + 40.0, 6.2)
+		if g.track.alt and g.track.fork_at != last:
+			break
+	to(g, (g.track.fork_at + back) * Track.STEP, 2.1)
+	print("GABEL ", g.track._state["style"], " ", g.track._alt_state["style"], " ", g.track._state["biome"], g.track._alt_state["biome"], " blick ", g.track._fork_look)
+
+
+## Auf den nächsten Naturweg.
+static func trail(g: Node, ahead := 30) -> void:
+	for n in 60:
+		next_fork(g, 2)
+		var t: Track = g.track
+		for own: bool in [true, false]:
+			if (t._state if own else t._alt_state)["style"] == "offroad":
+				if not own:
+					t.swaps.append(t.main.pos.size())
+					t.swap()
+				to(g, (t.fork_at + ahead) * Track.STEP, 2.1)
+				return
+
+
+## Vor den nächsten Krähenschwarm oder Baum.
+static func event(g: Node, key: String, back: float) -> void:
+	for n in 100:
+		for f: Dictionary in g.track.get(key):
+			if f["i"] * Track.STEP > g.s + back:
+				to(g, f["i"] * Track.STEP - back, 4.0)
+				return
+		to(g, g.s + 300.0, 6.2)
+
+
+## Neben den Laster an der nächsten Tankstelle.
+static func truck(g: Node) -> void:
+	var i: int = g.track.stations[-1]["i"]
+	g.job = ["parcel", 0, 0, i]
+	var p: Vector2 = g.track.project(g.track.place_frame(-i) * Vector3(-1.75, 0, 0.4), i * Track.STEP)
+	to(g, p.x, p.y)
+	g.jobs.put("parcel", -i, Vector3(-0.10, 1.19, 0.4))

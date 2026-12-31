@@ -29,6 +29,9 @@ static func font() -> FontVariation:
 	return _font
 
 
+var _toast_text: Label
+
+
 func _ready() -> void:
 	var frame := ColorRect.new()
 	var mat := ShaderMaterial.new()
@@ -66,6 +69,7 @@ func _ready() -> void:
 		var l := label("", size)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_toast.add_child(l)
+	_toast_text = _toast.get_child(1)
 	_toast_box.visible = false
 	_hint.add_theme_font_override("font", font())
 	_hint.add_theme_font_size_override("font_size", 19)
@@ -159,7 +163,12 @@ func cursor(pos: Vector2, hint: String, visible_dot: bool) -> void:
 
 func toast(title: String, text := "", time := 5.0) -> void:
 	(_toast.get_child(0) as Label).text = title
-	(_toast.get_child(1) as Label).text = text
+	# Lange Sätze umbrechen, kurze bleiben einzeilig.
+	var wide := font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x > 700.0
+	_toast_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wide else TextServer.AUTOWRAP_OFF
+	_toast_text.custom_minimum_size.x = 700.0 if wide else 0.0
+	_toast_text.text = text
+	_toast_box.reset_size()
 	_toast.get_child(1).visible = text != ""
 	_toast_box.visible = true
 	_toast_time = time

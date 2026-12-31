@@ -13,6 +13,7 @@ const TYPES := {
 	"pickup": {"name": "einen Pick-up", "half": Vector2(1.0, 2.6), "colors": [Color(0.42, 0.52, 0.54), Color(0.50, 0.20, 0.12)]},
 	"van": {"name": "einen Transporter", "half": Vector2(1.0, 2.6), "colors": [Color(0.20, 0.31, 0.38), Color(0.70, 0.68, 0.61)]},
 	"police": {"name": "ein Polizeiauto", "half": Vector2(0.98, 2.3), "colors": [Color(0.09, 0.12, 0.16)]},
+	"freddy": {"name": "den alten Freddy", "half": Vector2(0.9, 2.3), "colors": [Color(0.86, 0.26, 0.48)]},
 	"truck": {"name": "einen Lastwagen", "half": Vector2(1.25, 4.0), "colors": [Color(0.48, 0.12, 0.09), Color(0.18, 0.33, 0.40)]},
 	"monster": {"name": "einen Monstertruck", "half": Vector2(1.45, 2.6), "colors": [Color(0.36, 0.17, 0.44)]},
 }
@@ -71,7 +72,9 @@ static func traffic(type: String, variant: int) -> ArrayMesh:
 	variant %= colors.size()
 	var key := "%s%d" % [type, variant]
 	if not _cache.has(key):
-		var m := painted("car_" + type, colors[variant])
+		var m := painted("car_" + ("sedan" if type == "freddy" else type), colors[variant])
+		if type == "freddy":
+			_dots(m)
 		var half: Vector2 = TYPES[type]["half"]
 		var y: float = {"hatch": 0.62, "sedan": 0.6, "suv": 0.82, "police": 0.62, "pickup": 0.8, "monster": 1.55}.get(type, 0.8)
 		var x := minf(half.x, 1.2) - 0.27
@@ -80,6 +83,19 @@ static func traffic(type: String, variant: int) -> ArrayMesh:
 			[Vector3(-x, y, half.y + 0.14), 0.75, Color(1.0, 0.12, 0.06), 1.0], [Vector3(x, y, half.y + 0.14), 0.75, Color(1.0, 0.12, 0.06), 1.0]])
 		_cache[key] = m
 	return _cache[key]
+
+
+## Weiße Punkte rundum: Den alten Freddy erkennt man sofort.
+static func _dots(m: ArrayMesh) -> void:
+	var k := Kit.new().use(Kit.PAINT, 0.2, 0.0)
+	var white := Color(0.93, 0.90, 0.84)
+	for sgn: float in [-1.0, 1.0]:
+		for d: Array in [[0.62, -1.75, 0.10], [0.80, -1.15, 0.13], [0.55, -0.45, 0.14], [0.82, 0.10, 0.11], [0.58, 0.72, 0.14], [0.80, 1.25, 0.11], [0.66, 1.90, 0.12]]:
+			k.cyl(Vector3(sgn * 0.885, d[0], d[1]), d[2], d[2], 0.05, 20, white, Vector3(0, 0, PI / 2))
+	for d: Array in [[-0.5, -1.55, 0.14], [0.35, -1.25, 0.17], [0.05, -1.85, 0.12], [-0.45, 0.25, 0.16], [0.40, 0.55, 0.14], [0.0, 0.0, 0.12], [0.45, 1.85, 0.12], [-0.35, 1.95, 0.13]]:
+		var y := 1.36 if absf(d[1]) < 0.9 else 0.90
+		k.cyl(Vector3(d[0], y, d[1]), d[2], d[2], 0.05, 20, white)
+	k.add_to(m, Kit.paint())
 
 
 ## Karosserie aus Blender laden und die Lackfläche einfärben.

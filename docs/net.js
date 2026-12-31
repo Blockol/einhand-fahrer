@@ -1,6 +1,6 @@
 // Raum über WebRTC (PeerJS). Der Host rechnet das Spiel, Gäste schicken ihre Hand und bekommen den Stand.
 (() => {
-  const PREFIX = "one-hand-car-2-";
+  const PREFIX = "one-hand-car-3-";
   const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const MAX_PLAYERS = 4, TIMEOUT = 10000;
   let peer = null, isHost = false, ready = false, timer = 0;
@@ -16,13 +16,16 @@
     } catch (e) { console.log("Schnelle Leitung fehlt", e.message); }
   }
   const valid = (s) => { if (typeof s !== "string" || s.length > 60000) return false; try { JSON.parse(s); return true; } catch { return false; } };
-  // Aufbau: laufende Nummer, senkrechter Strich, Inhalt. Es zählt nur der neueste Stand.
+  // Aufbau: laufende Nummer | Art | Inhalt. Je Art zählt nur der neueste Stand.
   function fast(c, text) {
     if (typeof text !== "string") return;
-    const cut = text.indexOf("|"), n = +text.slice(0, cut), body = text.slice(cut + 1);
-    if (!(n > (c.last || 0)) || !valid(body)) return;
-    c.last = n;
-    latest.set(c.key, body);
+    const cut = text.indexOf("|"), n = +text.slice(0, cut), next = text.indexOf("|", cut + 1);
+    const kind = text.slice(cut + 1, next), body = text.slice(next + 1);
+    if (next < 0 || !["in", "car", "cars"].includes(kind)) return;
+    c.last = c.last || {};
+    if (!(n > (c.last[kind] || 0)) || !valid(body)) return;
+    c.last[kind] = n;
+    latest.set(c.key + "|" + kind, [c.key, body]);
   }
 
   function reset() {
@@ -37,11 +40,12 @@
   function drop(id) {
     const c = conns.get(id);
     if (!c) return;
-    conns.delete(id); latest.delete(id); c.close();
+    conns.delete(id); c.close();
+    for (const k of [...latest.keys()]) if (latest.get(k)[0] === id) latest.delete(k);
     emit({ t: "leave", id });
   }
   function why(err) {
-    if (err.type === "peer-unavailable") return "Diesen Raum gibt es nicht (mehr).";
+    if (err.type === "peer-unavailable") return "Diesen Raum gibt es nicht (mehr). Ladet sonst beide die Seite neu.";
     if (err.type === "browser-incompatible") return "Dieser Browser unterstützt kein WebRTC.";
     return "Verbindung fehlgeschlagen. Bitte noch einmal versuchen.";
   }
@@ -106,8 +110,8 @@
       const m = { t: "d", s: json };
       if (id) { const c = conns.get(id); if (c) tx(c, m); } else for (const c of conns.values()) tx(c, m);
     },
-    fast(json) {
-      const text = ++count + "|" + json;
+    fast(kind, json) {
+      const text = ++count + "|" + kind + "|" + json;
       for (const c of conns.values()) {
         if (c.fast && c.fast.readyState === "open") { if (c.fast.bufferedAmount < 16000) c.fast.send(text); }
         else tx(c, { t: "f", s: text });
@@ -116,7 +120,7 @@
     poll() {
       if (!events.length && !latest.size) return "";
       const out = events;
-      for (const [id, body] of latest) out.push(message(id, body));
+      for (const [id, body] of latest.values()) out.push(message(id, body));
       events = []; latest.clear();
       return "[" + out.join(",") + "]";
     },

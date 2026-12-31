@@ -20,7 +20,10 @@ var _snow := CPUParticles3D.new()
 var _timer := 60.0
 var _falling: Array[ShaderMaterial] = []
 var _fog := 0.005
-var _wet := 0.0
+var wet := 0.0
+var _dull := 0.0      # 0 = klar, 1 = bedeckt, blendet langsam über
+var _pour := 0.0      # wie dicht Regen gerade fällt
+var _flakes := 0.0
 var _top := DAY[0][0]
 var _hor := DAY[0][1]
 var _sun := DAY[0][2]
@@ -52,6 +55,8 @@ func _ready() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 90.0
+	sun.shadow_bias = 0.08
+	sun.shadow_normal_bias = 2.6
 	add_child(sun)
 	var dome := MeshInstance3D.new()
 	var s := SphereMesh.new()
@@ -97,8 +102,6 @@ func _ready() -> void:
 
 func set_weather(k: String) -> void:
 	kind = k
-	_rain.emitting = k == "rain"
-	_snow.emitting = k == "snow"
 
 
 ## Kästen, in die weder Regen noch Schnee fällt. Jede Transform3D bildet den Kasten auf -1 bis 1 ab.
@@ -121,8 +124,13 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	_snow.position = Vector3(0, 6, 0) + vel * 1.3
 	var changed := false
 	_timer -= delta
-	var odd := (kind == "snow") != (biome == Track.Biome.SNOW) and kind in ["snow", "rain"]
-	if not follow and (_timer <= 0.0 or (odd and _timer < 200.0 and not (kind == "rain" and biome != Track.Biome.SNOW))):
+	# Niederschlag zieht mit über die Gebietsgrenze: Regen wird im Schnee zu Flocken, Schnee anderswo zu Regen.
+	if not follow and _timer > 0.0 and _timer < 200.0:
+		if kind == "rain" and biome == Track.Biome.SNOW or kind == "snow" and biome != Track.Biome.SNOW:
+			set_weather("snow" if kind == "rain" else "rain")
+			_timer = maxf(_timer, 30.0)
+			changed = true
+	if not follow and _timer <= 0.0:
 		_timer = randf_range(55, 120)
 		var list: Array = [["clear", "clear", "clear", "rain", "fog"], ["clear", "rain", "rain", "fog"], ["snow", "snow", "snow", "clear", "fog"], ["clear", "rain", "clear", "fog"]][biome]
 		var next: String = list[randi() % list.size()]
@@ -131,43 +139,51 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	var arc := sin((hour - 6.0) / 12.0 * PI)
 	daylight = smoothstep(-0.12, 0.3, arc)
 	var dusk := smoothstep(0.45, 0.05, absf(arc))
-	var dull := 1.0 if kind == "clear" else 0.5
-	var k := 1.0 - exp(-0.35 * delta)
+	_dull = move_toward(_dull, 0.0 if kind == "clear" else 1.0, delta / 9.0)
+	_pour = move_toward(_pour, 1.0 if kind == "rain" else 0.0, delta / 5.0)
+	_flakes = move_toward(_flakes, 1.0 if kind == "snow" else 0.0, delta / 7.0)
+	_rain.emitting = _pour > 0.02
+	_snow.emitting = _flakes > 0.02
+	_falling[0].set_shader_parameter("tint", Color(0.7, 0.8, 0.95, 0.4 * _pour))
+	_falling[1].set_shader_parameter("tint", Color(0.96, 0.98, 1.0, 0.9 * _flakes))
+	var cloud := smoothstep(0.0, 1.0, _dull)
+	var dull := lerpf(1.0, 0.5, cloud)
+	var k := 1.0 - exp(-0.13 * delta)
 	var look: Array = DAY[biome]
 	_top = _top.lerp(look[0], k)
 	_hor = _hor.lerp(look[1], k)
 	_sun = _sun.lerp(look[2], k)
 	# Nachts taucht alles in dunkles Petrol, morgens und abends glüht der Dunst bernsteinfarben.
-	var top := Color(0.010, 0.030, 0.045).lerp(_top, daylight)
-	var hor := Color(0.030, 0.095, 0.110).lerp(_hor, daylight)
-	var amber := dusk * smoothstep(0.02, 0.5, daylight) * (1.0 if kind == "clear" else 0.35)
+	var top := Color(0.012, 0.022, 0.048).lerp(_top, daylight)
+	var hor := Color(0.045, 0.072, 0.115).lerp(_hor, daylight)
+	var amber := dusk * smoothstep(0.02, 0.5, daylight) * lerpf(1.0, 0.35, cloud)
 	hor = hor.lerp(Color(0.98, 0.50, 0.22), amber * 0.8)
 	top = top.lerp(Color(0.62, 0.36, 0.26), amber * 0.6)
-	if kind != "clear":
+	if cloud > 0.0:
 		var grey := Color(0.44, 0.52, 0.54).lerp(_hor, 0.35) * (0.12 + 0.88 * daylight)
-		top = top.lerp(grey * 0.8, 0.7)
-		hor = hor.lerp(grey, 0.65)
+		top = top.lerp(grey * 0.8, 0.7 * cloud)
+		hor = hor.lerp(grey, 0.65 * cloud)
 	sun.rotation = Vector3(-maxf(arc, 0.16) * 1.0 - 0.05, 0.7 + (hour - 12.0) * 0.1, 0)
 	_sky.set_shader_parameter("top", top)
 	_sky.set_shader_parameter("horizon", hor)
 	_sky.set_shader_parameter("sun_dir", sun.global_basis.z)
 	_sky.set_shader_parameter("glow", _sun.lerp(Color(1, 0.55, 0.25), amber) * daylight * dull)
-	_sky.set_shader_parameter("haze", 0.0 if kind == "clear" else 0.75)
-	_sky.set_shader_parameter("stars", (1.0 - daylight) * (1.0 if kind == "clear" else 0.0))
+	_sky.set_shader_parameter("haze", 0.75 * cloud)
+	_sky.set_shader_parameter("stars", (1.0 - daylight) * (1.0 - cloud))
 	env.background_color = hor
 	RenderingServer.global_shader_parameter_set("sky_top", top)
 	RenderingServer.global_shader_parameter_set("sky_horizon", hor)
-	_wet = move_toward(_wet, 1.0 if kind == "rain" else 0.0, delta * (0.12 if kind == "rain" else 0.03))
-	RenderingServer.global_shader_parameter_set("wet", _wet)
+	wet = move_toward(wet, 1.0 if kind == "rain" else 0.0, delta * (0.12 if kind == "rain" else 0.03))
+	RenderingServer.global_shader_parameter_set("wet", wet)
 	env.fog_light_color = hor
 	var want: float = look[3] + {"clear": 0.0, "rain": 0.004, "snow": 0.004, "fog": 0.016}[kind] + amber * 0.002
 	if strong_lamps:
 		want *= 0.72
-	_fog = lerpf(_fog, want, 1.0 - exp(-0.5 * delta))
+	_fog = lerpf(_fog, want, 1.0 - exp(-0.22 * delta))
 	env.fog_density = _fog
-	env.ambient_light_color = Color(0.22, 0.46, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
-	env.ambient_light_energy = lerpf(0.62, 0.46, daylight)
+	env.ambient_light_color = Color(0.30, 0.38, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
+	env.ambient_light_energy = lerpf(0.66, 0.55, daylight)
 	sun.light_energy = lerpf(0.16, 0.85, daylight) * dull
-	sun.light_color = Color(0.45, 0.75, 0.85).lerp(_sun.lerp(Color(1, 0.55, 0.28), amber), daylight)
+	sun.light_color = Color(0.58, 0.68, 0.90).lerp(_sun.lerp(Color(1, 0.55, 0.28), amber), daylight)
 	Cars.night(1.0 - daylight, _fog)
 	return changed

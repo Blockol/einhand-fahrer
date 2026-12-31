@@ -2,7 +2,7 @@ class_name Kit
 extends RefCounted
 ## Sammelt abgerundete Teile mit Farben und Oberflächen in einem einzigen Mesh.
 
-enum { PAINT, METAL, BURL, LEATHER, CLOTH, PLASTER, RUST, WOOD, CHROME, RUBBER, GLASS, MARKING }
+enum { PAINT, METAL, BURL, LEATHER, CLOTH, PLASTER, RUST, WOOD, CHROME, RUBBER, GLASS, MARKING, TWEED, FELT, CARPET, VINYL }
 
 static var _paint: ShaderMaterial
 static var _front: StandardMaterial3D
@@ -20,7 +20,7 @@ var wear := 0.0
 var bevel := 0.02
 
 
-static func layers(path: String, count: int) -> Texture2DArray:
+static func layers(path: String, count: int, format := Image.FORMAT_RGB8) -> Texture2DArray:
 	var img: Image = load(path).get_image()
 	if img.is_compressed():
 		img.decompress()
@@ -28,7 +28,7 @@ static func layers(path: String, count: int) -> Texture2DArray:
 	var list: Array[Image] = []
 	for n in count:
 		var part := img.get_region(Rect2i(0, n * w, w, w))
-		part.convert(Image.FORMAT_RGB8)
+		part.convert(format)
 		part.generate_mipmaps()
 		list.append(part)
 	var t := Texture2DArray.new()
@@ -42,6 +42,7 @@ static func paint() -> ShaderMaterial:
 		_paint = ShaderMaterial.new()
 		_paint.shader = load("res://shaders/paint.gdshader")
 		_paint.set_shader_parameter("skins", _skins)
+		_paint.set_shader_parameter("cabin", layers("res://art/cabin.webp", 6, Image.FORMAT_R8))
 	return _paint
 
 
@@ -313,7 +314,7 @@ static func by_name(id: String) -> Material:
 			return glow()
 		"halo":
 			return Cars.halo()
-		"plants", "grass":
+		"plants", "forest", "grass":
 			return Track.material(id)
 	return paint()
 

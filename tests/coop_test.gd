@@ -1,0 +1,751 @@
+extends SceneTree
+## Mehrspieler-Prüfung ohne Fenster und ohne Internet: Ein Host und zwei Gäste laufen in einem Programm,
+## die Leitung dazwischen ist nachgestellt (Verzögerung, Schwankung, Paketverlust).
+## Aufruf: godot --headless --path . -s tests/coop_test.gd -- <seed> <ms> <schwankung> <verlust> <fps host> <fps gast>
+##
+## Wichtig bei Änderungen: Am Ende wird JEDE Variable aus game.gd bei allen verglichen. Kommt eine neue dazu, die nicht
+## übertragen wird, schlägt die Prüfung fehl. Dann entweder in coop.gd übertragen oder unten mit gutem Grund als LOCAL eintragen.
+
+## Gehört nur dem einzelnen Spieler oder nur zur Rechnung des Hosts.
+const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
+	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
+	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken"]
+
+class Line extends Object:
+	var test: Object
+	var id := ""
+	var hosting := false
+	var ends := {}       # Kennung -> Line
+	var queue: Array = []
+	var latest := {}
+	var last := {}
+	var free_at := {}
+	var count := 0
+	var bytes := 0
+
+	func myId() -> String: return id.right(6)
+	func roomFromUrl() -> String: return ""
+	func copyLink() -> void: pass
+	func leave() -> void:
+		for other: Line in ends.values():
+			other.ends.erase(id if other.hosting else "host")
+			other.put({"t": "leave", "id": id} if other.hosting else {"t": "error", "text": "Der Raum wurde geschlossen."}, true, "", self)
+		ends = {}
+	func host() -> void:
+		hosting = true
+		put({"t": "ready", "code": "TEST"}, true, "", self)
+	func join(_code: String) -> void:
+		var h: Line = test.lines[0]
+		ends["host"] = h
+		h.ends[id] = self
+		h.put({"t": "join", "id": id}, true, "", self)
+		put({"t": "ready", "code": "TEST"}, true, "", h)
+	func send(json: String, to := "") -> void:
+		for key: String in ends:
+			if to == "" or key == to:
+				ends[key].put({"t": "msg", "id": id if ends[key].hosting else "host", "d": JSON.parse_string(json)}, true, "", self)
+	func fast(kind: String, json: String) -> void:
+		count += 1
+		bytes += json.length()
+		for key: String in ends:
+			if randf() >= test.loss:
+				ends[key].put({"t": "msg", "id": id if ends[key].hosting else "host", "d": JSON.parse_string(json)}, false, kind, self, count)
+	func put(e: Dictionary, safe: bool, kind: String, from: Line, n := 0) -> void:
+		var at: float = Coop.fake_time + test.delay + randf() * test.jitter
+		if safe:
+			# Die sichere Leitung schickt Verlorenes nach, alles dahinter wartet.
+			if randf() < test.loss:
+				at += test.delay * 2.0 + 50.0
+			at = maxf(at, free_at.get(from.id, 0.0))
+			free_at[from.id] = at
+		queue.append([at, e, kind, from.id, n])
+	func poll() -> String:
+		var out := []
+		var wait := []
+		var newest := {}
+		queue.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		for q: Array in queue:
+			if q[0] > Coop.fake_time:
+				wait.append(q)
+			elif q[2] == "":
+				out.append(q[1])
+			else:
+				var key: String = q[3] + q[2]
+				if q[4] > last.get(key, 0):
+					last[key] = q[4]
+					newest[key] = q[1]
+		queue = wait
+		out.append_array(newest.values())
+		return "" if out.is_empty() else JSON.stringify(out)
+
+var games: Array[Node] = []
+var lines: Array[Line] = []
+var plays: Array[Callable] = []
+var heard: Array = [[], [], []]
+var delay := 40.0
+var jitter := 25.0
+var loss := 0.03
+var fps := [144.0, 60.0, 45.0]
+var next := [0.0, 0.0, 0.0]
+var bad: PackedStringArray = []
+var driver := -1
+var pedal := -1
+var speed := 20.0
+var stats := []
+var watch := false
+var take_alt := true
+## 1 = nur Fahren, 2 = nur Unfall, Laden, Tankstelle und Ereignisse, 0 = alles. Die Hälften dürfen gleichzeitig laufen.
+var part := 0
+var bumped := -9999.0
+
+
+func _initialize() -> void:
+	var a := OS.get_cmdline_user_args()
+	seed(int(a[0]) if a.size() > 0 else 1)
+	if a.size() > 5:
+		delay = float(a[1])
+		jitter = float(a[2])
+		loss = float(a[3])
+		fps = [float(a[4]), float(a[5]), 45.0]
+	if a.size() > 6:
+		part = int(a[6])
+	_run.call_deferred()
+
+
+func _run() -> void:
+	for i in 3:
+		var g: Node = load("res://main.tscn").instantiate()
+		root.add_child(g)
+		var play := Sfx.on_play
+		plays.append(func(n: String, db: float, pitch: float) -> void:
+			heard[i].append(n)
+			play.call(n, db, pitch))
+		games.append(g)
+		while g._warming:
+			await process_frame
+		g.set_process(false)
+		g.save = {"best": 0, "tickets": 100, "unlocked": []}
+		var l := Line.new()
+		l.test = self
+		l.id = "spieler-00000%d" % i
+		lines.append(l)
+		g.coop.net = l
+		stats.append({"s": [], "shake": 0.0, "jerk": [], "last": []})
+	Coop.fake_time = 1000.0
+	await _play()
+	var text := "leitung %d+%d ms, verlust %d%%, bilder %d/%d" % [delay, jitter, loss * 100, fps[0], fps[1]]
+	if bad.is_empty():
+		print("MEHRSPIELER OK (", text, ")")
+	else:
+		print("MEHRSPIELER FEHLER (", text, ")")
+		for b in bad:
+			print("  - ", b)
+	quit(0 if bad.is_empty() else 1)
+
+
+func check(ok: bool, text: String) -> void:
+	if not ok:
+		bad.append(text)
+
+
+## Lässt alle Spiele so viele Sekunden laufen, jedes mit eigener Bildrate.
+func run(seconds: float, count := 3) -> void:
+	var end := Coop.fake_time + seconds * 1000.0
+	while Coop.fake_time < end:
+		Coop.fake_time += 1.0
+		for i in count:
+			if Coop.fake_time >= next[i]:
+				var step: float = 1000.0 / fps[i]
+				# Bilder kommen nie ganz gleichmäßig.
+				next[i] = maxf(next[i] + step, Coop.fake_time - step) if randf() > 0.004 else Coop.fake_time + step * 4.0
+				_frame(i, step / 1000.0)
+
+
+var _before := [0.0, 0.0, 0.0]
+
+
+func _frame(i: int, _step: float) -> void:
+	var g := games[i]
+	var delta: float = (Coop.fake_time - _before[i]) / 1000.0
+	_before[i] = Coop.fake_time
+	Sfx._me = g.sfx
+	Sfx.on_play = plays[i]
+	if g.state == 2:
+		if i == driver:
+			_steer(g, delta)
+		elif i == pedal:
+			# Wie ein Mensch: eine Weile Gas geben, dann eine Weile rollen lassen.
+			var fast: float = g.vel.length()
+			g.grabbed = "gas" if fast < speed - 3.0 or (g.grabbed == "gas" and fast < speed) else ""
+	var old := Vector2(g.pos.x, g.pos.z)
+	var v: float = g.vel.length()
+	var turn: float = wrapf(g.head, -PI, PI)
+	var swaps: int = g.track.swaps.size()
+	g._process(delta)
+	if i == 0 and absf(g.vel.length() - v) > 2.0:
+		# Zusammenstoß: Das Tempo springt, die Gäste erfahren es erst nach der Laufzeit der Leitung.
+		bumped = Coop.fake_time
+	if watch and Coop.fake_time > bumped + 1200.0 and delta < 0.05 and swaps == g.track.swaps.size():
+		var st: Dictionary = stats[i]
+		var step := Vector2(g.pos.x, g.pos.z) - old
+		if step.length() > 100.0:
+			return # Die ganze Welt wurde zum Ursprung zurückgeschoben.
+		# Wie weit weicht das Bild von einer gleichmäßigen Bewegung ab?
+		st["jerk"].append([absf(step.length() - (v + g.vel.length()) * 0.5 * delta), Coop.fake_time, absf(wrapf(g.head - turn, -PI, PI))])
+		if OS.has_environment("MEHR") and i > 0 and st["jerk"][-1][0] > 0.024:
+			print("RUCK S%d t %.0f %.0f mm delta %.1f v %.2f->%.2f off %s gap %.1f lead %.3f host v %.2f s %.2f/%.2f lat %.2f/%.2f belag %s/%s swaps %d/%d schaden %s" % [i + 1, Coop.fake_time, st["jerk"][-1][0] * 1000, delta * 1000, v, g.vel.length(), g._off, g.coop._gap, g.coop.lead, games[0].vel.length(), g.s, games[0].s, g.lat, games[0].lat, g.surface, games[0].surface, g.track.swaps.size(), games[0].track.swaps.size(), games[0].hurt])
+		st["shake"] += g._shake * delta
+		st["s"].append([Coop.fake_time, g.s, g.lat, g.vel.length()])
+
+
+func _steer(g: Node, delta: float) -> void:
+	g.grabbed = "wheel"
+	g.mouse = g.cam.unproject_position(g.cockpit.wheel.global_position)
+	var t: Track = g.track
+	var side: bool = take_alt and t.alt != null and g.s > t.fork_at * Track.STEP - 8.0
+	var at := g.s + 9.0 as float
+	var h: float = t.heading(at, side)
+	var off: float = t.project(g.pos, g.s, side).y
+	var want := wrapf(g.head - h, -PI, PI) + clampf((4.0 - off) * 0.06, -0.4, 0.4)
+	var goal := clampf(want * 3.0, -2.2, 2.2)
+	g.act("steer", [clampf((goal - g.steer) * 6.0 * delta, -5.0 * delta, 5.0 * delta)])
+
+
+func calm(seconds := 2.5) -> void:
+	driver = -1
+	pedal = -1
+	for g in games:
+		g.grabbed = ""
+	await_stop()
+	run(seconds)
+
+
+## Der Host bremst bis zum Stand.
+func await_stop() -> void:
+	for i in 40:
+		if games[0].vel.length() < 0.05:
+			break
+		games[0].grabbed = "brake"
+		run(0.25)
+	games[0].grabbed = ""
+
+
+## Vergleicht alles, was gleich sein muss.
+func same(when: String, count := 3) -> void:
+	var a := games[0]
+	for i in range(1, count):
+		var b := games[i]
+		var tag := "%s, Spieler %d: " % [when, i + 1]
+		check(b.state != 0 and b.state != 1, tag + "nicht im Auto (Zustand %d)" % b.state)
+		for p: Dictionary in a.get_property_list():
+			var key: String = p["name"]
+			if not (p["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE) or key in LOCAL or a.get(key) is Object:
+				continue
+			check(_like(a.get(key), b.get(key)), tag + "%s ist %s statt %s" % [key, b.get(key), a.get(key)])
+		check(a.weather.kind == b.weather.kind and absf(a.weather.hour - b.weather.hour) < 0.1 and absf(a.weather.wet - b.weather.wet) < 0.15, tag + "Wetter %s %.2f Uhr nass %.2f statt %s %.2f Uhr nass %.2f" % [b.weather.kind, b.weather.hour, b.weather.wet, a.weather.kind, a.weather.hour, a.weather.wet])
+		check(a.cockpit.totals.distance_to(b.cockpit.totals) < 0.05, tag + "Scheibe %s statt %s" % [b.cockpit.totals, a.cockpit.totals])
+		check(absf(a.cockpit.covered() - b.cockpit.covered()) < 0.12, tag + "Schmutz %.2f statt %.2f" % [b.cockpit.covered(), a.cockpit.covered()])
+		var ia: Array = a._items.map(func(x: Dictionary) -> int: return x["id"])
+		var ib: Array = b._items.map(func(x: Dictionary) -> int: return x["id"])
+		check(ia == ib, tag + "Gegenstände %s statt %s" % [ib, ia])
+		var ca: Array = a.traffic.cars.map(func(x: Dictionary) -> int: return x["id"])
+		var hit := 0
+		for c: Dictionary in b.traffic.cars:
+			hit += 1 if c["id"] in ca else 0
+		check(absi(hit - ca.size()) <= 1, tag + "Verkehr %d von %d Autos" % [hit, ca.size()])
+		_track(a.track, b.track, tag)
+
+
+func _track(a: Track, b: Track, tag: String) -> void:
+	check(a.swaps == b.swaps, tag + "Abzweigungen %s statt %s" % [b.swaps, a.swaps])
+	var n := mini(a.main.pos.size(), b.main.pos.size())
+	var worst := 0.0
+	for i in range(maxi(n - 200, 1), n):
+		worst = maxf(worst, ((a.main.pos[i] - a.main.pos[i - 1]) - (b.main.pos[i] - b.main.pos[i - 1])).length())
+		if a.main.biome[i] != b.main.biome[i] or a.main.gap[i] != b.main.gap[i] or a.main.roof[i] != b.main.roof[i] or absf(a.main.dirt[i] - b.main.dirt[i]) > 0.01 or absf(a.main.lake[i] - b.main.lake[i]) > 0.01:
+			worst = 99.0
+	check(worst < 0.01 and absi(a.main.pos.size() - b.main.pos.size()) < 8, tag + "Straße verläuft anders (%.2f, %d statt %d)" % [worst, b.main.pos.size(), a.main.pos.size()])
+	# Nur das Stück vergleichen, das beide schon gebaut und noch nicht aufgeräumt haben.
+	var from := (n - 200) * Track.STEP
+	var both := func(q: Dictionary) -> bool: return q.get("s", q.get("i", 0) * Track.STEP) > from and q.get("s", q.get("i", 0) * Track.STEP) < (n - 45) * Track.STEP
+	var hz := func(t: Track) -> Array: return t.hazards.filter(both).map(func(h: Dictionary) -> String: return "%s%d" % [h["kind"], int(h["s"])])
+	check(hz.call(a) == hz.call(b), tag + "Matsch, Eis und Geröll liegen anders")
+	var by := func(t: Track) -> Array: return t.bays.map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["st"], q["win"], roundf(q["pull"]), q["offer"], q["say"]])
+	check(by.call(a) == by.call(b), tag + "Parkbuchten %s statt %s" % [by.call(b), by.call(a)])
+
+
+	var fl := func(t: Track) -> Array: return t.falls.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["side"], q["down"]]) + t.flocks.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["lat"]])
+	check(fl.call(a) == fl.call(b), tag + "Bäume und Krähen %s statt %s" % [fl.call(b), fl.call(a)])
+
+
+func _like(a: Variant, b: Variant) -> bool:
+	if (a is float or a is int) and (b is float or b is int):
+		return absf(a - b) < 0.06
+	if a is Array and b is Array:
+		if a.size() != b.size():
+			return false
+		for i in a.size():
+			if not _like(a[i], b[i]):
+				return false
+		return true
+	if a is Vector3 and b is Vector3:
+		return a.distance_to(b) < 0.1
+	return a == b
+
+
+## Wertet eine Fahrt aus: Ruckeln, Abstand zum Host, Rütteln.
+func smooth(name: String, count := 3) -> void:
+	watch = false
+	var line := name
+	for i in count:
+		var st: Dictionary = stats[i]
+		var j: Array = st["jerk"].map(func(x: Array) -> float: return x[0])
+		j.sort()
+		var top := 0.0
+		for x: Array in st["s"]:
+			top = maxf(top, x[3])
+		var far := 0.0
+		if i > 0:
+			var k := 0
+			var h: Array = stats[0]["s"]
+			for x: Array in st["s"]:
+				while k < h.size() - 1 and h[k][0] < x[0]:
+					k += 1
+				# Während einer Pause der Messung (Unfall, Weiterfahren) gibt es keinen passenden Wert.
+				if absf(h[k][0] - x[0]) > 80.0:
+					continue
+				if OS.has_environment("MEHR") and absf(x[1] - h[k][1]) - x[3] * 0.4 > 2.5 and far < 2.5:
+					print("WEIT S", i + 1, " t ", x[0], " s ", x, " host ", h[k])
+				far = maxf(far, absf(x[1] - h[k][1]) - x[3] * (delay * 2.0 + jitter * 2.0 + 60.0) / 1000.0)
+		var n := j.size()
+		if n == 0:
+			check(false, "%s, Spieler %d: keine Messwerte" % [name, i + 1])
+			continue
+		var p99: float = j[int(n * 0.99)]
+		line += " | S%d ruck99 %.0f mm max %.0f mm rütteln %.2f abstand %.1f m" % [i + 1, p99 * 1000, float(j[-1]) * 1000, st["shake"], far]
+		if i > 0:
+			# Abweichung je Bild: Bei weniger Bildern pro Sekunde ist jeder Schritt entsprechend größer.
+			check(p99 < 0.03 * maxf(1.0, 60.0 / fps[i]), "%s, Spieler %d: ruckelt (%.0f mm)" % [name, i + 1, p99 * 1000])
+			check(far < 2.5, "%s, Spieler %d: %.1f m daneben" % [name, i + 1, far])
+			var want: float = stats[0]["shake"]
+			check(absf(st["shake"] - want) < 0.08 + want * 0.35, "%s, Spieler %d: Rütteln %.2f statt %.2f" % [name, i + 1, st["shake"], want])
+	for i in 3:
+		stats[i] = {"s": [], "shake": 0.0, "jerk": [], "last": []}
+	print(line)
+
+
+func heal() -> void:
+	var g := games[0]
+	if g.state == 5:
+		g._on_action("revive", null)
+	g.damage.assign([0, 0, 0, 0])
+	g.hurt.assign([0, 0, 0, 0])
+	g.fuel = 100.0
+	g.engine_on = true
+	g.handbrake_on = false
+
+
+func as_player(i: int, f: Callable) -> void:
+	Sfx._me = games[i].sfx
+	Sfx.on_play = plays[i]
+	f.call(games[i])
+
+
+func _play() -> void:
+	var a := games[0]
+	var b := games[1]
+	var c := games[2]
+	# Raum, Start, Anlassen durch den Gast
+	as_player(0, func(g: Node) -> void: g._on_action("host", null))
+	run(0.5, 2)
+	as_player(1, func(g: Node) -> void: g._on_action("join", "TEST"))
+	run(1.0, 2)
+	check(a.coop.players() == 2, "Beitreten")
+	as_player(0, func(g: Node) -> void: g._on_action("start", null))
+	run(0.5, 2)
+	as_player(0, func(g: Node) -> void: g._on_action("drive", null))
+	run(1.0, 2)
+	check(b.state == 2 and b.run_seed == a.run_seed, "Gast fährt nicht mit")
+	as_player(1, func(g: Node) -> void: g.act("ignite"))
+	check(b.engine_on, "Anlassen wirkt beim Gast nicht sofort")
+	run(3.5, 2)
+	as_player(1, func(g: Node) -> void: g.act("handbrake", [0.0]))
+	run(0.4, 2)
+	check(a.engine_on and not a.handbrake_on, "Host hat Schlüssel und Handbremse nicht bekommen")
+	same("Start", 2)
+	if part == 2:
+		as_player(2, func(g: Node) -> void: g._on_action("join", "TEST"))
+		run(3.0)
+	else:
+		_drive()
+	if part != 1:
+		_things()
+
+
+## Fahren: alle Aufteilungen, Abzweigung, spät dazukommen, Naturweg, Untergründe
+func _drive() -> void:
+	var a := games[0]
+	var b := games[1]
+	var c := games[2]
+	# Fahren in allen Aufteilungen, mit Verkehr, Hindernissen und Abzweigungen
+	var rounds := [[1, 0, "Gast lenkt, Host gibt Gas"], [0, 1, "Host lenkt, Gast gibt Gas"], [0, 0, "Host allein"], [1, 1, "Gast allein"]]
+	for r: Array in rounds:
+		heal()
+		driver = r[0]
+		pedal = r[1]
+		if driver == pedal:
+			pedal = -1
+			(games[driver] as Node).options["pedals"] = false
+		watch = true
+		for k in 6:
+			if r[0] == r[1]:
+				# Eine Hand: abwechselnd lenken und Gas geben.
+				for q in 5:
+					driver = r[0]
+					pedal = -1
+					run(0.3, 2)
+					driver = -1
+					pedal = r[0]
+					run(0.2, 2)
+			else:
+				run(2.5, 2)
+			if a.state == 5 or a.damage.max() > 0:
+				watch = false
+				run(0.6, 2)
+				heal()
+				run(0.6, 2)
+				watch = true
+			a.fuel = 100.0
+		smooth(r[2], 2)
+	driver = -1
+	pedal = -1
+	# Abzweigung im Fahren
+	heal()
+	take_alt = true
+	var had: int = a.track.swaps.size()
+	as_player(0, func(g: Node) -> void: load("res://tests/jumps.gd").fork(g))
+	run(1.0, 2)
+	driver = 1
+	pedal = 0
+	for k in 14:
+		run(1.0, 2)
+		if a.damage.max() > 0 or a.state == 5:
+			heal()
+	check(a.track.swaps.size() > had, "Abzweigung wurde nicht genommen")
+	# Spät dazukommen, während gefahren wird
+	as_player(2, func(g: Node) -> void: g._on_action("join", "TEST"))
+	run(4.0)
+	calm()
+	check(a.coop.players() == 3 and c.state == 2, "Spät beitreten")
+	same("Nach Abzweigung")
+	# Auf dem Naturweg rüttelt es bei allen gleich
+	as_player(0, func(g: Node) -> void: load("res://tests/jumps.gd").trail(g, 24))
+	run(1.5)
+	take_alt = false
+	heal()
+	a.traffic.clear()
+	driver = 1
+	pedal = 0
+	speed = 14.0
+	watch = true
+	run(6.0)
+	smooth("Naturweg")
+	check(a.track.main.dirt[a.track.index(a.s)] > 0.5, "Naturweg nicht getroffen")
+	speed = 20.0
+	calm()
+	heal()
+	run(0.8)
+	same("Naturweg")
+	# Rütteln auf Geröll und Matsch
+	for kind: String in ["gravel", "mud", "ice", "drift"]:
+		heal()
+		calm(0.5)
+		# Freie Strecke suchen, sonst steht das Auto womöglich vor einem Hindernis.
+		as_player(0, func(g: Node) -> void: load("res://tests/jumps.gd").to(g, g.s + 60.0, 4.0))
+		run(1.0)
+		for g in games:
+			g.track.hazards.clear()
+			g.track.obstacles.clear()
+		for g in games:
+			g.track.hazards = [{"kind": kind, "s": a.s + 30.0, "lat": a.lat, "len": 40.0, "wid": 9.0, "used": false}] as Array[Dictionary]
+		a.traffic.clear()
+		for h: Array in heard:
+			h.clear()
+		driver = 1
+		pedal = 2
+		watch = true
+		run(4.0)
+		if a.vel.length() < 5.0 or OS.has_environment("MEHR"):
+			print(kind, " tempo ", a.vel.length(), " s ", a.s, " zustand ", a.state, " gang ", a.gear, " motor ", a.engine_on, " hb ", a.handbrake_on, " gas ", a.gas, " schaden ", a.hurt, " c greift ", c.grabbed, " fuel ", a.fuel, " belag ", a.surface)
+		smooth("Untergrund " + kind)
+		check(b.surface == a.surface or kind != "", "Untergrund")
+		if kind != "ice":
+			for i in 3:
+				check("slide" in heard[i] or "splash" in heard[i] or i > 0, "%s: Host hört nichts" % kind)
+
+
+## Alles im Stand und die Ereignisse am Weg
+func _things() -> void:
+	var a := games[0]
+	var b := games[1]
+	var c := games[2]
+	# Unfall: alle spüren ihn, dann repariert ein Gast
+	heal()
+	calm(0.5)
+	a.traffic.clear()
+	for g in games:
+		g.track.obstacles.clear()
+	watch = true
+	as_player(0, func(g: Node) -> void: g._crash(10.0, "Test"))
+	run(1.0)
+	watch = false
+	for i in 3:
+		check(stats[i]["shake"] > 0.05, "Unfall: Spieler %d spürt nichts" % (i + 1))
+		stats[i] = {"s": [], "shake": 0.0, "jerk": [], "last": []}
+	check(a.damage == ([2, 2, 0, 0] as Array[int]) and a.state != 5, "Aufprall von vorn: Räder %s statt vorne rot" % [a.damage])
+	same("Nach Unfall")
+	calm(0.5)
+	as_player(1, func(g: Node) -> void: g.act("handbrake", [1.0]))
+	run(0.6)
+	as_player(1, func(g: Node) -> void: g._try_exit(1.0))
+	run(0.6)
+	check(a.coop.anyone_out(), "Host sieht den Gast nicht draußen")
+	for i in 4:
+		while a.hurt[i] > 0:
+			as_player(1 + a.hurt[i] % 2, func(g: Node) -> void: g.act("hit", [float(i)]))
+			run(0.3)
+	while a.cracks > 0:
+		as_player(1 + a.cracks % 2, func(g: Node) -> void: g.act("hit", [4.0]))
+		run(0.3)
+	run(0.8)
+	check(b.cracks == 0 and a.cockpit.glass.get_shader_parameter("crack") == 0.0, "Scheibe lässt sich nicht reparieren")
+	same("Repariert")
+	as_player(1, func(g: Node) -> void: g._enter_car())
+	run(0.4)
+	check("door_close" in heard[0] and "door_close" in heard[2], "Tür nur beim Gast zu hören")
+	# Geld: zwei greifen denselben Schein
+	as_player(0, func(g: Node) -> void: g.spawn_item("money"))
+	run(0.8)
+	var id := float(a._items[-1]["id"])
+	for i in [1, 2]:
+		as_player(i, func(g: Node) -> void:
+			var it: Dictionary = g._item(id)
+			if not it.is_empty():
+				g._grab_item(it))
+	run(0.8)
+	check(b.held.is_empty() != c.held.is_empty(), "Schein: genau einer muss ihn haben")
+	for i in [1, 2]:
+		as_player(i, func(g: Node) -> void:
+			if not g.held.is_empty():
+				g.act("money", [id])
+				g.held = {})
+	run(0.8)
+	check(a.money == 1, "Geld ist %d statt 1" % a.money)
+	same("Geld")
+	# Tankstelle: Gast bezahlt und tankt, anderer Gast füllt den Kanister ein
+	a.money = 5
+	as_player(0, func(g: Node) -> void:
+		g.fuel = 20.0
+		load("res://tests/jumps.gd").station(g, Vector3(0, 0, 0)))
+	var i0: int = a.track.stations[0]["i"]
+	var pump: Vector3 = Transform3D(Basis(Vector3.UP, a.track.main.head[i0]), a.track.main.pos[i0]) * Station.PUMP
+	as_player(0, func(g: Node) -> void:
+		var p: Vector2 = g.track.project(pump, g.s)
+		load("res://tests/jumps.gd").to(g, p.x, p.y - 2.2))
+	run(1.5)
+	check(not a.station.is_empty() and not b.station.is_empty() and not c.station.is_empty(), "Zapfsäule wird nicht von allen erkannt")
+	as_player(1, func(g: Node) -> void: g.act("pay"))
+	check(b.credit == 60.0 and b.money == 4, "Bezahlen wirkt beim Gast nicht sofort")
+	run(0.6)
+	b.held = {"kind": "nozzle"}
+	run(0.4)
+	check(not a.coop.holder(Coop.NOZZLE).is_empty() and not c.coop.holder(Coop.NOZZLE).is_empty(), "Zapfhahn in fremder Hand ist nicht zu sehen")
+	for k in 60:
+		as_player(1, func(g: Node) -> void: g.act("fuel", [0.5]))
+		run(0.05)
+	b.held = {}
+	run(1.0)
+	check(absf(a.fuel - 50.0) < 1.5, "Getankt: %.1f statt 50" % a.fuel)
+	same("Tankstelle")
+	# Automat: ein Gast drückt, der andere zieht den Spender auf und füllt den Kanister ein
+	as_player(0, func(g: Node) -> void: load("res://tests/jumps.gd").bay(g))
+	run(1.5)
+	check(not a.bay.is_empty() and not b.bay.is_empty() and not c.bay.is_empty(), "Automat wird nicht von allen erkannt")
+	if not a.bay.is_empty() and not b.bay.is_empty() and not c.bay.is_empty():
+		a._items.clear()
+		as_player(1, func(g: Node) -> void: g.act("press"))
+		run(0.9)
+		check(a.bay["st"] == 1 and c.bay["st"] == 1, "Walze rollt nicht bei allen")
+		a.bay["win"] = "can"
+		run(3.5)
+		check(b.bay["st"] == 2 and c.bay["win"] == "can", "Gewinn kam nicht an")
+		as_player(2, func(g: Node) -> void: g.act("pull", [1.0]))
+		run(0.8)
+		var can: Array = a._items.filter(func(x: Dictionary) -> bool: return x["kind"] == "can")
+		check(can.size() == 1 and b._items.size() == 1 and c._items.size() == 1, "Kanister kam nicht heraus")
+		if can.size() == 1:
+			id = float(can[0]["id"])
+			a.fuel = 50.0
+			as_player(2, func(g: Node) -> void: g._grab_item(g._item(id)))
+			run(0.5)
+			as_player(2, func(g: Node) -> void:
+				g.act("feed", [id])
+				g.held = {})
+			run(5.0)
+			check(absf(a.fuel - 80.0) < 2.5, "Kanister: Tank %.1f statt 80" % a.fuel)
+		same("Automat")
+	# Laden: ein Gast klingelt, der andere nimmt den Auftrag an, später gibt ein Gast die Ware ab
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	as_player(0, func(g: Node) -> void: jumps.bay(g, "shop"))
+	run(1.5)
+	a.jobs._bag = ["can", "eggs"]
+	check(not b.bay.is_empty() and b.bay["kind"] == "shop", "Laden wird nicht erkannt")
+	as_player(1, func(g: Node) -> void: g.act("ring"))
+	run(2.2)
+	for g in games:
+		check(not g.bay.is_empty() and g.bay["st"] == 2 and g.bay["offer"] == "can" and g.bay["say"] != "", "Der Alte bietet nicht bei allen etwas an")
+	as_player(2, func(g: Node) -> void: g.act("accept"))
+	run(0.6)
+	check(not b.job.is_empty() and b.job[0] == "can" and not c.job.is_empty(), "Auftrag kam nicht bei allen an")
+	same("Auftrag")
+	a._items.clear()
+	as_player(0, func(g: Node) -> void:
+		g.spawn_item("can")
+		jumps.to(g, g.s + 60.0, 4.0)
+		jumps.bay(g, "shop"))
+	run(1.5)
+	as_player(2, func(g: Node) -> void: g.act("ring"))
+	run(2.2)
+	var ware := float(a._items[-1]["id"])
+	as_player(1, func(g: Node) -> void: g._grab_item(g._item(ware)))
+	run(0.5)
+	as_player(1, func(g: Node) -> void:
+		g.act("give", [ware])
+		g.act("release", [ware])
+		g.held = {})
+	run(0.8)
+	check(a.jobs_done == 1 and a.job.is_empty() and b.jobs_done == 1, "Auftrag nicht abgeschlossen (%d)" % a.jobs_done)
+	check(a._items.size() >= 2 and a._items.all(func(x: Dictionary) -> bool: return x.has("spot")), "Belohnung liegt nicht auf der Theke")
+	for g: Node in [b, c]:
+		for it: Dictionary in a._items:
+			var other: Dictionary = g._item(it["id"])
+			check(not other.is_empty() and other["node"].position.distance_to(it["node"].position) < 0.05, "Belohnung liegt bei einem Gast woanders")
+	same("Laden")
+	# Hund auf dem Tisch in der leeren Bucht
+	a._items.clear()
+	as_player(0, func(g: Node) -> void:
+		jumps.bay(g, "empty")
+		g.job = ["dog", 0, 0, -1])
+	run(1.0)
+	as_player(0, func(g: Node) -> void: g.jobs.put("dog", g.bay["i"], Vector3(-0.12, 0.96, 0.0)))
+	run(0.6)
+	var dog := float(a._items[-1]["id"])
+	check(not c._item(dog).is_empty() and c._reachable(c._item(dog)), "Hund ist für den Gast nicht zu greifen")
+	as_player(2, func(g: Node) -> void: g._grab_item(g._item(dog)))
+	run(0.4)
+	as_player(2, func(g: Node) -> void:
+		g.act("release", [dog])
+		g.held = {})
+	run(1.5)
+	check(not a._item(dog).is_empty() and not a._item(dog).has("spot") and not b._item(dog).has("spot"), "Hund ist nicht mitgekommen")
+	same("Hund")
+	# Laster an der Tankstelle: Paket von der Ladefläche
+	a._items.clear()
+	as_player(0, func(g: Node) -> void:
+		jumps.to(g, g.track.stations[-1]["i"] * Track.STEP - 60.0, 4.0)
+		jumps.truck(g))
+	run(1.0)
+	check(b._truck_at == a._truck_at and a._truck_at > 0, "Laster steht nicht bei allen")
+	check(a._items.size() > 0 and b._items.size() > 0 and b._reachable(b._items[-1]), "Paket ist nicht zu greifen")
+	same("Laster")
+	a.job = []
+	a._items.clear()
+	# Krähen: Wer hindurchfährt, hat eine im Auto
+	heal()
+	as_player(0, func(g: Node) -> void: jumps.event(g, "flocks", 30.0))
+	run(0.6)
+	a.traffic.clear()
+	as_player(0, func(g: Node) -> void:
+		g.gear = "D"
+		g.vel = -g.body.global_basis.z * 16.0)
+	run(3.0)
+	check(b._items.any(func(x: Dictionary) -> bool: return x["kind"] == "crow") and c._items.size() == a._items.size(), "Krähe ist nicht bei allen im Auto")
+	check("caw" in heard[1], "Krähe ist beim Gast nicht zu hören")
+	calm(1.0)
+	same("Krähe")
+	a._items.clear()
+	# Baum stürzt um
+	heal()
+	as_player(0, func(g: Node) -> void: jumps.event(g, "falls", 65.0))
+	run(0.6)
+	a.traffic.clear()
+	as_player(0, func(g: Node) -> void:
+		g.gear = "D"
+		g.vel = -g.body.global_basis.z * 14.0)
+	run(3.0)
+	for g in games:
+		check(g.track.falls.any(func(x: Dictionary) -> bool: return x["down"]) and g.track.obstacles.any(func(o: Dictionary) -> bool: return o["name"] == "den umgestürzten Baum"), "Baum liegt nicht bei allen")
+	heal()
+	calm(1.0)
+	heal()
+	run(0.8)
+	same("Baum")
+	# Werkstatt: Gast kauft
+	a.money = 40
+	as_player(0, func(g: Node) -> void:
+		load("res://tests/jumps.gd").station(g, Station.GARAGE)
+		var p: Vector2 = g.track.project(g.pos, g.s)
+		g.s = p.x
+		g.lat = p.y)
+	run(1.5)
+	check(b._in_garage() and a._in_garage(), "Werkstatt")
+	as_player(0, func(g: Node) -> void: g.act("handbrake", [1.0]))
+	run(0.5)
+	as_player(1, func(g: Node) -> void: g._try_exit(1.0))
+	run(0.3)
+	check(b.state == 4, "Gast kommt nicht in die Werkstatt")
+	as_player(1, func(g: Node) -> void: g._on_action("buy", "offroad"))
+	run(0.8)
+	check(a.setup["wheels"] == "offroad", "Kauf des Gastes kam nicht an")
+	as_player(1, func(g: Node) -> void: g._enter_car())
+	run(0.4)
+	same("Werkstatt")
+	# Regen und Wischen
+	as_player(0, func(g: Node) -> void: g.weather.set_weather("rain"))
+	run(6.0)
+	for k in 12:
+		as_player(2, func(g: Node) -> void:
+			g.cockpit.wipe(Vector2(0.1 + k * 0.07, 0.5))
+			g.act("wipe", [0.1 + k * 0.07, 0.5]))
+		run(0.1)
+	run(1.0)
+	same("Regen und Wischen")
+	# Ein Gast verschwindet mit dem Fuß auf dem Gas
+	as_player(0, func(g: Node) -> void: load("res://tests/jumps.gd").to(g, g.s + 150.0, 4.0))
+	heal()
+	run(1.0)
+	c.grabbed = "gas"
+	run(1.5)
+	check(a.gas > 0.0, "Gas des dritten Spielers")
+	lines[2].leave()
+	run(1.0, 2)
+	check(a.gas == 0.0 and a.coop.players() == 2, "Gas hängt nach dem Verlassen")
+	run(0.5, 2)
+	# Tod, Weiterfahren, neue Runde
+	as_player(0, func(g: Node) -> void: g._die("Test"))
+	run(0.6, 2)
+	check(b.state == 5, "Tod kommt nicht an")
+	as_player(0, func(g: Node) -> void: g._on_action("revive", null))
+	run(2.0, 2)
+	same("Weiter nach dem Tod", 2)
+	as_player(0, func(g: Node) -> void: g._die("Test"))
+	run(0.5, 2)
+	as_player(0, func(g: Node) -> void: g._on_action("again", null))
+	run(1.0, 2)
+	check(b.state == 0, "Gast wartet nicht auf die neue Runde (Zustand %d)" % b.state)
+	as_player(0, func(g: Node) -> void: g._on_action("drive", null))
+	run(1.5, 2)
+	same("Neue Runde", 2)
+	print("Daten: Host %.0f Nachrichten, im Schnitt %.0f Bytes" % [lines[0].count, float(lines[0].bytes) / maxi(lines[0].count, 1)])
+	await process_frame

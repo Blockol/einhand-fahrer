@@ -10,6 +10,8 @@ var density := 1.0
 var _timer := 1.0
 var _ids := 0
 var _special := 9.0
+## Fahrzeuge, die auf die Fahrbahn der Spieler geraten, bleiben die Ausnahme.
+var _danger := 70.0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -42,6 +44,7 @@ func spawn(kind: String, s: float, lat: float, v: float, dir: int, type := "") -
 func update(delta: float, ps: float, plat: float, pv: float) -> void:
 	_timer -= delta
 	_special -= delta
+	_danger -= delta
 	var limit := track.main.pos.size() * Track.STEP - 30.0
 	if _timer <= 0.0 and cars.size() < MAX_CARS:
 		_timer = _rng.randf_range(1.2, 3.4) / density
@@ -50,12 +53,16 @@ func update(delta: float, ps: float, plat: float, pv: float) -> void:
 		elif pv > 8.0:
 			_try(func() -> void: spawn("normal", ps + 380.0, [2.1, 6.2][_rng.randi() % 2], _rng.randf_range(9, 14), 1), ps + 380.0, limit)
 	if _special <= 0.0 and cars.size() < MAX_CARS + 3 and pv > 8.0:
-		_special = _rng.randf_range(9, 20) / density
-		special(["wrong", "overtake", "race", "cross", "drunk", "drunk_own"][_rng.randi() % 6], ps, plat, pv)
+		_special = _rng.randf_range(16, 32) / density
+		if _danger <= 0.0:
+			_danger = _rng.randf_range(80, 150)
+			special(["wrong", "cross", "drunk", "drunk_own"][_rng.randi() % 4], ps, plat, pv)
+		else:
+			special(["overtake", "race"][_rng.randi() % 2], ps, plat, pv)
 	for c: Dictionary in cars.duplicate():
 		_drive(c, delta, ps, plat, pv)
 		var d: float = c["s"] - ps
-		if d < -130.0 or d > 520.0 or c["s"] > limit or (c["alt"] and track.alt == null):
+		if d < -130.0 or d > (280.0 if c["kind"] == "freddy" else 520.0) or c["s"] > limit or (c["alt"] and track.alt == null):
 			c["node"].queue_free()
 			cars.erase(c)
 
@@ -109,10 +116,19 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 				if dist < 95.0:
 					goal = 4.0
 			"drunk":
-				goal += sin(c["phase"] * 0.9) * 3.4 + sin(c["phase"] * 2.3) * 0.7
+				goal += sin(c["phase"] * 0.9) * 2.6 + sin(c["phase"] * 2.3) * 0.7
 				want *= 1.0 + sin(c["phase"] * 0.6) * 0.25
 			"race":
 				goal += sin(c["phase"] * 1.4) * 0.5
+			"freddy":
+				# Wechselt ab und zu die Spur, macht aber nie ganz zu.
+				goal = 2.1 if sin(c["phase"] * 0.55) > 0.0 else 6.2
+		# Um einen umgestürzten Baum herumfahren.
+		for f in track.falls:
+			var to: float = (f["i"] * Track.STEP - c["s"]) * c["dir"]
+			if f["t"] > 0.0 and to > -4.0 and to < 75.0 and not c["alt"]:
+				goal = -f["side"] * (5.4 if f["side"] > 0.0 else 5.0)
+				want = minf(want, 10.0)
 		# Hinter langsameren Autos und dem Spieler bremsen.
 		for o in cars:
 			if o != c and o["alt"] == c["alt"] and absf(o["lat"] - c["lat"]) < 2.1:
@@ -151,45 +167,48 @@ func _place(c: Dictionary) -> void:
 	node.rotation = Vector3(atan(track.slope(s)) * c["dir"], c["head"], 0)
 
 
-## Gast: Fahrzeuge aus dem Stand des Hosts nachführen.
+## Gast: Fahrzeuge aus dem Stand des Hosts nachführen. Neue Stände kommen mit fresh, lead ist der Vorsprung des Gastes.
 func follow(list: Array, delta: float, fresh: bool, lead: float) -> void:
-	var known := {}
-	for c in cars:
-		known[c["id"]] = c
-	for d: Array in list:
-		var id := int(d[0])
-		if not Cars.TYPES.has(d[1]):
-			continue
-		if not known.has(id):
-			var node := MeshInstance3D.new()
-			node.mesh = Cars.traffic(d[1], int(d[2]))
-			add_child(node)
-			known[id] = {"id": id, "node": node, "s": d[3] + d[8] * d[7] * lead, "lat": d[4], "rel": d[5]}
-			cars.append(known[id])
-		var c: Dictionary = known[id]
-		if fresh:
-			# Der Gast rechnet sein Auto voraus, der Verkehr muss um dieselbe Zeit voraus sein.
-			c["goal_s"] = d[3] + d[8] * d[7] * lead
+	if fresh:
+		var known := {}
+		for c in cars:
+			known[c["id"]] = c
+			c["seen"] = false
+		for d: Array in list:
+			var id := int(d[0])
+			if not Cars.TYPES.has(d[1]):
+				continue
+			var ahead: float = d[3] + d[8] * d[7] * lead
+			if not known.has(id):
+				var node := MeshInstance3D.new()
+				node.mesh = Cars.traffic(d[1], int(d[2]))
+				add_child(node)
+				known[id] = {"id": id, "type": d[1], "node": node, "s": ahead, "lat": d[4], "rel": d[5], "half": Cars.TYPES[d[1]]["half"], "pos": Vector3.ZERO, "head": 0.0}
+				cars.append(known[id])
+			var c: Dictionary = known[id]
+			c["goal_s"] = ahead
 			c["goal_lat"] = d[4]
 			c["goal_rel"] = d[5]
-			c["alt"] = d[6] == true
+			c["alt"] = d[6] == true and track.alt != null
 			c["dir"] = int(d[7])
 			c["v"] = d[8]
+			c["ghost"] = d[9]
 			c["seen"] = true
-	for c: Dictionary in cars.duplicate():
-		if fresh and not c.get("seen", false):
-			c["node"].queue_free()
-			cars.erase(c)
-			continue
-		if fresh:
-			c["seen"] = false
-		var k := 1.0 - exp(-9.0 * delta)
-		c["goal_s"] += c["v"] * c["dir"] * delta
-		c["s"] = lerpf(c["s"] + c["v"] * c["dir"] * delta, c["goal_s"], k)
+		for c: Dictionary in cars.duplicate():
+			if not c["seen"]:
+				c["node"].queue_free()
+				cars.erase(c)
+	var k := 1.0 - exp(-12.0 * delta)
+	for c in cars:
+		var step: float = c["v"] * c["dir"] * delta
+		c["goal_s"] += step
+		c["s"] = lerpf(c["s"] + step, c["goal_s"], k)
 		c["lat"] = lerpf(c["lat"], c["goal_lat"], k)
 		c["rel"] = lerp_angle(c["rel"], c["goal_rel"], k)
-		c["node"].position = track.at(c["s"], c["lat"], c["alt"])
-		c["node"].rotation = Vector3(atan(track.slope(c["s"])) * c["dir"], track.heading(c["s"], c["alt"]) + c["rel"], 0)
+		c["pos"] = track.at(c["s"], c["lat"], c["alt"])
+		c["head"] = track.heading(c["s"], c["alt"]) + c["rel"]
+		c["node"].position = c["pos"]
+		c["node"].rotation = Vector3(atan(track.slope(c["s"])) * c["dir"], c["head"], 0)
 
 
 func swap_paths() -> void:

@@ -5,14 +5,24 @@ extends Node
 ## Bewegungen gehen oft und klein über die schnelle Leitung, der Rest seltener über die sichere.
 const FAST := 1.0 / 60.0
 const HOST_FAST := 1.0 / 40.0
+const HOST_CARS := 1.0 / 20.0
 const SLOW := 1.0 / 15.0
+## So lange gilt die letzte Eingabe eines Gastes, wenn nichts Neues kommt.
+const STALE := 600
+## Geräusche, die ein Gast selbst auslöst und die die anderen sonst nicht hören würden.
+const NOISES := ["door_open", "door_close", "wipe", "bill"]
+const NOZZLE := -2
+const BILL := -3
 ## Diese Befehle führt ein Gast sofort selbst aus. Der Host bestätigt sie, bis dahin gilt der eigene Stand.
-const PREDICT := {"handbrake": "hb", "ignite": "en", "gear": "gear", "hit": "hurt", "pay": "money", "money": "items", "radio": "radio"}
-const TINTS := [Color(0.93, 0.95, 0.99), Color(1.0, 0.72, 0.6), Color(0.62, 0.85, 1.0), Color(0.75, 0.95, 0.65)]
-const BUSY := ["", "wheel", "gas", "brake", "lever", "nitro", "glass", "volume", "handbrake", "horn", "money", "key"]
+const PREDICT := {"handbrake": "hb", "ignite": "en", "gear": "gear", "hit": "hurt", "pay": "money", "money": "items", "take": "items", "release": "items", "feed": "items", "radio": "radio", "press": "bay", "pull": "bay"}
+const TINTS := [Color.WHITE, Color(1.0, 0.50, 0.42), Color(0.50, 0.82, 1.05), Color(0.72, 0.98, 0.55)]
+const BUSY := ["", "wheel", "gas", "brake", "lever", "nitro", "glass", "volume", "handbrake", "horn", "money", "key", "drawer"]
 
 var game: Node
-var net: JavaScriptObject
+## Im Browser web/net.js, im Test eine nachgestellte Leitung (tests/coop_test.gd).
+var net: Object
+## Testuhr in Millisekunden, sonst gilt die echte Zeit.
+static var fake_time := -1.0
 var hosting := false
 var guest := false
 var room := ""
@@ -21,14 +31,18 @@ var target := {}
 var synced := false
 var fresh_car := false
 var fresh_world := false
+var fresh_cars := false
+## Wann der letzte Stand vom Host ankam.
+var heard := 0
 ## Zeit, die der Gast dem Stand des Hosts voraus ist.
 var lead := 0.0
 var _timer := 0.0
 var _slow := 0.0
+var _cars_t := 0.0
 var _events: Array = []
 var _origin := ""
 ## Gast: Summen statt einzelner Schritte, so schadet kein verlorenes Paket.
-var _steer := 0.0
+var steered := 0.0
 var _fuel := 0.0
 var _out: Array = []
 var _number := 0
@@ -70,7 +84,8 @@ func leave() -> void:
 	target = {}
 	fresh_car = false
 	fresh_world = false
-	_steer = 0.0
+	fresh_cars = false
+	steered = 0.0
 	_fuel = 0.0
 	_out = []
 	_events = []
@@ -89,8 +104,10 @@ func players() -> int:
 
 func _remove(id: String) -> void:
 	var m: Dictionary = mates[id]
-	if m["item"] >= 0:
-		game.apply("release", [m["item"]])
+	if m["item"] >= 0 and hosting:
+		game.who = id.right(6)
+		game.apply("release", [float(m["item"])])
+		game.who = "host"
 	m["hand"].queue_free()
 	mates.erase(id)
 
@@ -101,7 +118,7 @@ func _mate(id: String, color: int) -> Dictionary:
 		h.tint = TINTS[clampi(color, 0, 3)]
 		game.body.add_child(h)
 		h.visible = false
-		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "item": -1, "color": color, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
+		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "item": -1, "color": color, "mouth": false, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
 	return mates[id]
 
 
@@ -109,6 +126,8 @@ func _mate(id: String, color: int) -> Dictionary:
 
 func grabbing(what: String) -> bool:
 	for m: Dictionary in mates.values():
+		if hosting and now() - m["at"] > STALE:
+			continue
 		if m["grab"] == what or m.get(what, false) == true:
 			return true
 	return false
@@ -121,11 +140,23 @@ func anyone_out() -> bool:
 	return false
 
 
+## Wer hält gerade Zapfhahn oder Schein? Leer, wenn niemand außer einem selbst.
+func holder(what: int) -> Dictionary:
+	for m: Dictionary in mates.values():
+		if m["item"] == what:
+			return m
+	return {}
+
+
+static func now() -> int:
+	return int(fake_time) if fake_time >= 0.0 else Time.get_ticks_msec()
+
+
 # --- Senden ---
 
 func command(cmd: String, args: Array) -> void:
 	if cmd == "steer":
-		_steer += args[0]
+		steered += args[0]
 	elif cmd == "fuel":
 		_fuel += args[0]
 	else:
@@ -160,8 +191,15 @@ func _start_message() -> Dictionary:
 func _hand_data() -> Array:
 	var h: Hand = game.hand
 	var q := h.basis.get_rotation_quaternion()
-	var item: int = game.held["item"]["id"] if game.held.get("kind", "") == "item" else -1
-	return [_r(h.position.x), _r(h.position.y), _r(h.position.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(h.target_curl), game.grabbed, game.is_out(), item, h.visible]
+	var item := -1
+	match game.held.get("kind", ""):
+		"item":
+			item = game.held["item"]["id"]
+		"nozzle":
+			item = NOZZLE
+		"bill":
+			item = BILL
+	return [_r(h.position.x), _r(h.position.y), _r(h.position.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(h.target_curl), _r(h.target_flat), h.target_press, game.grabbed, game.is_out(), item, h.visible, game._mouth_open]
 
 
 static func _r(v: float) -> float:
@@ -187,16 +225,22 @@ func process(delta: float) -> void:
 		if tick:
 			_timer = maxf(_timer + FAST, 0.0)
 			_input += 1
-			_sent[_input] = Time.get_ticks_msec()
+			_sent[_input] = now()
 			_sent.erase(_input - 240)
-			net.fast(JSON.stringify({"i": _input, "h": _hand_data(), "s": snappedf(_steer, 0.0001), "f": _r(_fuel), "g": game.own_gas, "b": game.own_brake}))
+			net.fast("in", JSON.stringify({"i": _input, "h": _hand_data(), "s": snappedf(steered, 0.0001), "f": _r(_fuel), "g": game.own_gas, "b": game.own_brake}))
 		if not _out.is_empty() and (tick or _out[-1][0] != "wipe"):
 			net.send(JSON.stringify({"c": _number, "l": _out}))
 			_out = []
+	elif not mates.is_empty() and game.state in [0, 1]:
+		_events = []
 	elif not mates.is_empty():
+		_cars_t -= delta
 		if tick:
 			_timer = maxf(_timer + HOST_FAST, 0.0)
-			net.fast(JSON.stringify(_car_state()))
+			net.fast("car", JSON.stringify(_car_state()))
+		if _cars_t <= 0.0:
+			_cars_t = maxf(_cars_t + HOST_CARS, 0.0)
+			net.fast("cars", JSON.stringify(_cars_state()))
 		if _slow <= 0.0:
 			_slow = maxf(_slow + SLOW, 0.0)
 			net.send(JSON.stringify(_world_state()))
@@ -255,7 +299,9 @@ func _message(id: String, d: Dictionary) -> void:
 		synced = false
 		game.follow_start(int(str(d["start"])), d.get("swaps", []), float(d.get("s", 120.0)))
 	elif d.has("lobby"):
-		game.follow_lobby()
+		target = {}
+		synced = false
+		game.follow_lobby(str(d.get("text", "")))
 	elif d.get("ev") is Array:
 		var own := str(net.myId())
 		for ev: Array in d["ev"]:
@@ -267,9 +313,20 @@ func _message(id: String, d: Dictionary) -> void:
 					Sfx.play(str(ev[1][0]), ev[1][1], ev[1][2])
 				"toast":
 					game.ui.toast(str(ev[1][0]), str(ev[1][1]))
+				"drop":
+					game._drop()
+				"punch":
+					if mates.has(str(ev[1][0])):
+						mates[str(ev[1][0])]["hand"].punch = 1.0
 				"wipe":
 					game.cockpit.wipe(Vector2(ev[1][0], ev[1][1]))
-	elif d.has("car") or d.has("world"):
+	elif d.has("cars"):
+		# Gehört der Stand noch zur alten Straße vor einer Abzweigung, passt er nicht mehr.
+		if d["run"] == game.run_seed and int(d["sw"]) == game.track.swaps.size():
+			target["traffic"] = d["cars"]
+			fresh_cars = true
+	elif (d.has("car") or d.has("world")) and d["run"] == game.run_seed:
+		heard = now()
 		var acks: Array = d["ack"].get(str(net.myId()), [0, 0, 0])
 		target.merge(d, true)
 		if d.has("car"):
@@ -283,7 +340,7 @@ func _message(id: String, d: Dictionary) -> void:
 				_seen += 1
 				_gap = gap if _seen == 1 or absf(gap - _gap) > 400.0 else lerpf(_gap, gap, maxf(0.04, 1.0 / _seen))
 				target["at"] = int(d["t"] + _gap)
-				var ahead := (Time.get_ticks_msec() - int(target["at"])) / 1000.0
+				var ahead := (now() - int(target["at"])) / 1000.0
 				lead = lerpf(lead, clampf(ahead, 0.0, 0.5), 0.1 if lead > 0.0 else 1.0)
 		else:
 			fresh_world = true
@@ -292,9 +349,9 @@ func _message(id: String, d: Dictionary) -> void:
 
 
 func _read_hand(m: Dictionary, h: Array) -> void:
-	if h.size() < 12:
+	if h.size() < 15:
 		return
-	for i in 8:
+	for i in 10:
 		if not h[i] is float or not is_finite(h[i]):
 			return
 	m["pos"] = Vector3(h[0], h[1], h[2]).clampf(-6.0, 6.0)
@@ -302,10 +359,13 @@ func _read_hand(m: Dictionary, h: Array) -> void:
 	if q.length_squared() > 0.5:
 		m["rot"] = q.normalized()
 	m["hand"].target_curl = clampf(h[7], 0.0, 1.0)
-	m["grab"] = str(h[8]) if str(h[8]) in BUSY else ""
-	m["out"] = h[9] == true
-	m["item"] = int(h[10])
-	m["hand"].visible = h[11] == true
+	m["hand"].target_flat = clampf(h[8], 0.0, 1.0)
+	m["hand"].target_press = clampf(h[9], 0.0, 1.0)
+	m["grab"] = str(h[10]) if str(h[10]) in BUSY else ""
+	m["out"] = h[11] == true
+	m["item"] = int(h[12]) if h[12] is float else -1
+	m["hand"].visible = h[13] == true
+	m["mouth"] = h[14] == true
 
 
 func _read_input(id: String, d: Dictionary) -> void:
@@ -314,7 +374,7 @@ func _read_input(id: String, d: Dictionary) -> void:
 			return
 	var m: Dictionary = mates[id]
 	m["input"] = int(d["i"])
-	m["at"] = Time.get_ticks_msec()
+	m["at"] = now()
 	m["gas"] = d.get("g") == true
 	m["brake"] = d.get("b") == true
 	var turned: float = d["s"] - m["steer"]
@@ -331,7 +391,7 @@ func _read_input(id: String, d: Dictionary) -> void:
 
 ## Befehle kommen aus fremden Browsern: nur Bekanntes mit passenden Zahlen zulassen.
 func _guest_command(id: String, cmd: String, args: Array) -> void:
-	var counts := {"radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1}
+	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "press": 0, "pull": 1, "ring": 0, "accept": 0, "give": 1}
 	if game.state in [0, 1, 5, 6] or counts.get(cmd, -1) != args.size():
 		return
 	for i in args.size():
@@ -340,10 +400,16 @@ func _guest_command(id: String, cmd: String, args: Array) -> void:
 				return
 		elif not (args[i] is float) or not is_finite(args[i]):
 			return
-	if cmd == "hit":
-		mates[id]["hand"].punch = 1.0
-	_origin = id.right(6) if PREDICT.has(cmd) or cmd in ["wipe", "horn"] else ""
-	game.apply(cmd, args)
+	_origin = id.right(6) if PREDICT.has(cmd) or cmd in ["wipe", "horn", "noise"] else ""
+	game.who = id.right(6)
+	if cmd == "noise":
+		Sfx.play(NOISES[clampi(int(args[0]), 0, NOISES.size() - 1)], clampf(args[1], -40.0, 6.0), clampf(args[2], 0.5, 2.0))
+	else:
+		if cmd == "hit":
+			mates[id]["hand"].punch = 1.0
+			share("punch", [id.right(6)])
+		game.apply(cmd, args)
+	game.who = "host"
 	_origin = ""
 
 
@@ -352,7 +418,7 @@ func _acks() -> Dictionary:
 	var out := {}
 	for id: String in mates:
 		var m: Dictionary = mates[id]
-		out[id.right(6)] = [m["input"], m["cmd"], Time.get_ticks_msec() - m["at"]]
+		out[id.right(6)] = [m["input"], m["cmd"], game.stamp - m["at"]]
 	return out
 
 
@@ -364,23 +430,30 @@ func _car_state() -> Dictionary:
 		var m: Dictionary = mates[id]
 		var p: Vector3 = m["pos"]
 		var q: Quaternion = m["rot"]
-		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), m["grab"], m["out"], m["item"], m["hand"].visible, m["color"]]
-	return {"car": 1, "t": Time.get_ticks_msec(), "ack": _acks(), "s": _r(g.s), "lat": _r(g.lat), "rh": snappedf(g.head - g.track.heading(g.s), 0.0001), "v": _r(g.vel.dot(Track.dir(g.head))), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y), "fall": g._fall > 0.0, "sw": g.track.swaps.size(),
+		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["hand"].visible, m["mouth"], m["color"]]
+	return {"car": 1, "run": g.run_seed, "n": g.track.main.pos.size(), "swaps": g.track.swaps, "t": g.stamp, "ack": _acks(), "s": _r(g.s), "lat": _r(g.lat), "rh": snappedf(g.head - g.track.heading(g.s), 0.0001), "v": _r(g.vel.dot(Track.dir(g.head))), "vr": _r(g.vel.dot(Track.side(g.head))), "swing": snappedf(g.swing, 0.001), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y), "fall": _r(g._fall), "shk": _r(g._shake),
 		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
 
 
-## Größer und seltener: Verkehr, Gegenstände, Wetter, Zustand des Autos.
-func _world_state() -> Dictionary:
+## Verkehr
+func _cars_state() -> Dictionary:
 	var g := game
 	var cars := []
 	for c: Dictionary in g.traffic.cars:
-		cars.append([c["id"], c["type"], c["variant"], _r(c["s"]), _r(c["lat"]), _r(c["head"] - g.track.heading(c["s"], c["alt"])), c["alt"], c["dir"], _r(c["v"])])
+		cars.append([c["id"], c["type"], c["variant"], _r(c["s"]), _r(c["lat"]), _r(c["head"] - g.track.heading(c["s"], c["alt"])), c["alt"], c["dir"], _r(c["v"]), _r(c["ghost"])])
+	return {"cars": cars, "run": g.run_seed, "sw": g.track.swaps.size()}
+
+
+## Größer und seltener: Gegenstände, Wetter, Zustand des Autos.
+func _world_state() -> Dictionary:
+	var g := game
 	var items := []
 	for it: Dictionary in g._items:
 		var p: Vector3 = it["node"].position
-		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), it["held"], _r(it["feed"])])
-	return {"world": 1, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
-		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "swaps": g.track.swaps, "cars": cars, "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
+		var e: Vector3 = it["node"].rotation
+		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), _r(e.x), _r(e.y), _r(e.z), it.get("by", ""), _r(it["feed"]), [it["bay"], _r(it["spot"].x), _r(it["spot"].y), _r(it["spot"].z), it.has("home")] if it.has("spot") else null])
+	return {"world": 1, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
+		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
 
 
 ## Gäste: den eigenen Eintrag nicht doppelt zeichnen.
@@ -390,7 +463,7 @@ func show_hands(own: String) -> void:
 		if id == own:
 			continue
 		var h: Array = hands[id]
-		_read_hand(_mate(id, int(h[12])), h)
+		_read_hand(_mate(id, int(h[15])), h)
 	for id: String in mates.keys():
 		if not hands.has(id):
 			mates[id]["hand"].queue_free()

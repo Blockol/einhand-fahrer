@@ -1,0 +1,8 @@
+# Einhand-Fahrer: Regeln für Änderungen
+
+- **Mehrspieler bleibt synchron:** Der Host rechnet, Gäste sagen voraus. Jede neue Spielgröße in `scripts/coop.gd` übertragen, aus `run_seed` und Strecke ableiten oder mit gutem Grund in `tests/coop_test.gd` unter `LOCAL` eintragen. Zufall, der alle betrifft, nur beim Host oder mit `track._rng`.
+- **Neue Funktion, neuer Testabschnitt:** Was im Auto oder an der Straße passiert, in `tests/coop_test.gd` ergänzen (`_drive` oder `_things`).
+- `build.sh` lässt den Mehrspielertest vor jedem Export laufen und bricht bei Abweichungen ab. Nicht umgehen.
+- Vor größeren Veröffentlichungen auch andere Leitungen prüfen: `godot --headless --audio-driver Dummy --path . -s tests/coop_test.gd -- <seed> <ms> <schwankung> <verlust> <fps host> <fps gast> <hälfte 1|2>`, etwa `2 0 0 0 60 60`, `3 120 60 0.05 144 60`, `4 40 25 0.03 30 144`.
+- Ändert sich das Nachrichtenformat unverträglich, den Raum-Präfix in `web/net.js` erhöhen.
+- Nach Änderungen an Formen: `tools/bake.gd` ergänzen. Nach Änderungen an Shadern oder Materialien: `web/shader.json.gz` neu aufzeichnen (siehe README).

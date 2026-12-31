@@ -13,6 +13,7 @@ const TAKES := {
 	"start": [["motorstart"], 0.0], "gear": [["gang"], 0.0], "brake_on": [["handbremse_1", "handbremse_2"], 0.0], "brake_off": [["handbremse_los"], -2.0],
 	"tires": [["reifen_1", "reifen_2", "reifen_3"], -7.0], "bill": [["geldschein"], -4.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
 	"radio_on": [["radio_an"], -4.0], "radio_off": [["radio_aus"], -4.0], "forest": [["nachtwald"], -18.0], "cricket": [["grille"], -22.0],
+	"caw": [["kraehe_1", "kraehe_2", "kraehe_3", "kraehe_4"], -5.0], "wings": [["fluegel_1", "fluegel_2", "fluegel_3"], -3.0],
 }
 const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht", "pour": "eingiessen"}
 const SILENT := -60.0
@@ -50,6 +51,16 @@ func _ready() -> void:
 	_sounds["ratchet"] = _make(0.06, func(t: float) -> float: return (randf_range(-0.5, 0.5) + sin(t * 9000.0) * 0.4) * exp(-t * 90.0))
 	_sounds["gulp"] = _make(0.22, func(t: float) -> float: return sin(TAU * (150.0 * t + 900.0 * t * t)) * sin(minf(t / 0.22, 1.0) * PI) * 0.8)
 	_sounds["burp"] = _make(0.45, func(t: float) -> float: return signf(sin(TAU * (95.0 - 40.0 * t) * t)) * (0.6 + 0.4 * sin(t * 150.0)) * sin(t / 0.45 * PI) * 0.35)
+	# Klingel, Gebrummel des Alten, knarzender Baum
+	_sounds["bell"] = _make(1.1, func(t: float) -> float: return (sin(TAU * 2093.0 * t) + sin(TAU * 4186.0 * 1.003 * t) * 0.45 + sin(TAU * 5650.0 * t) * 0.22) * exp(-t * 5.0) * 0.38)
+	_sounds["mumble"] = _make(1.7, func(t: float) -> float:
+		var word := maxf(sin(t * 17.0) * 0.6 + sin(t * 7.3) * 0.5, 0.0)
+		var pitch := 104.0 + sin(t * 5.1) * 22.0 + sin(t * 13.0) * 9.0
+		var buzz := fposmod(t * pitch, 1.0) * 2.0 - 1.0
+		return buzz * (0.55 + 0.45 * sin(TAU * (430.0 + sin(t * 9.0) * 170.0) * t)) * word * minf(1.0, (1.7 - t) * 5.0) * 0.30)
+	_sounds["creak"] = _make(1.6, func(t: float) -> float:
+		var tick := exp(-fposmod(t * (9.0 + t * 26.0), 1.0) * 7.0)
+		return (randf_range(-0.6, 0.6) + sin(TAU * (190.0 - t * 40.0) * t) * 0.7) * tick * minf(t * 4.0, 1.0) * minf(1.0, (1.6 - t) * 6.0))
 	_sounds["wipe"] = _make(0.16, func(t: float) -> float: return randf_range(-0.22, 0.22) * sin(t / 0.16 * PI))
 	for sound: String in TAKES:
 		var list: Array[AudioStream] = []
@@ -229,7 +240,7 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 	_loop("drive", lerpf(-25.0, -5.5, rolling) - push * 4.0 if moving else SILENT, delta, pitch)
 	_loop("push", lerpf(-11.0, -3.0, rolling) if moving and push > 0.05 else SILENT, delta, pitch)
 	_loop("air", lerpf(-40.0, -20.0, clampf((v - 6.0) / 24.0, 0.0, 1.0)) if here and inside and v > 6.0 else SILENT, delta)
-	_loop("stones", lerpf(-22.0, -5.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["stones"] and v > 1.0 else SILENT, delta, 0.9 + minf(v, 25.0) * 0.012)
+	_loop("stones", lerpf(-22.0, -5.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["stones"] and v > 1.0 else (lerpf(-32.0, -17.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["trail"] and v > 1.0 else SILENT), delta, 0.9 + minf(v, 25.0) * 0.012)
 	_loop("rain", (-19.0 if inside else -21.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
 	_loop("wind", (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
 	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
@@ -250,7 +261,18 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 		_cricket_t -= delta
 		if _cricket_t <= 0.0:
 			_cricket_t = randf_range(25.0, 60.0)
-			_night_calls.append(_start("cricket", -6.0 if inside else 0.0, randf_range(0.95, 1.05)))
+			# Leises Zirpen, das langsam auftaucht und ebenso wieder verschwindet.
+			var call := _start("cricket", -14.0 if inside else -8.0, randf_range(0.95, 1.05))
+			_night_calls.append(call)
+			if call:
+				var full := call.volume_db
+				var long: float = call.stream.get_length()
+				var fade := minf(2.5, long * 0.35)
+				call.volume_db = full - 30.0
+				var tw := call.create_tween()
+				tw.tween_property(call, "volume_db", full, fade)
+				tw.tween_interval(maxf(long - fade * 2.0, 0.0))
+				tw.tween_property(call, "volume_db", full - 30.0, fade)
 		_forest_t -= delta
 		if _forest_t <= 0.0:
 			_forest_t = randf_range(70.0, 160.0)

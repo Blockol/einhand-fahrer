@@ -3,6 +3,8 @@ class_name Station
 
 const PUMP := Vector3(17.5, 0, 14)
 const GARAGE := Vector3(24.5, 0, -30)
+## Linke Kante der Ladefläche, falls hier der Laster ohne Benzin steht.
+const TRUCK := Vector3(19.6, 0, 33)
 const GARAGE_HALF := Vector2(5.5, 5.0)
 ## Überdachte Bereiche als Mitte und halbe Größe, dort regnet es nicht.
 const ROOFS := [[Vector3(17.0, 2.4, 14), Vector3(4.2, 2.5, 5.9)], [Vector3(24.5, 2.3, -30), Vector3(5.9, 2.5, 5.4)], [Vector3(30, 1.8, 14), Vector3(3.9, 1.9, 6.9)]]
@@ -17,6 +19,46 @@ static func build(root: Node3D, track: Track, i: int, local: Vector3, head: floa
 	look.mesh = _mesh()
 	n.add_child(look)
 	_details(n, track, i, head)
+
+
+## Pritschenwagen ohne Benzin, Ladefläche zur Fahrbahn hin offen. Ursprung an der linken Kante der Ladefläche.
+static func truck() -> ArrayMesh:
+	var k := Kit.new()
+	var paint := Color(0.36, 0.42, 0.33)
+	k.use(Kit.METAL, 0.5, 0.01)
+	k.box(Vector3(1.15, 0.72, -0.4), Vector3(1.1, 0.22, 7.0), Color(0.15, 0.15, 0.15))
+	k.use(Kit.LEATHER, 0.2, 0.0)
+	for z: float in [-3.1, 1.2, 2.3]:
+		for x: float in [0.18, 2.12]:
+			k.cyl(Vector3(x, 0.5, z), 0.5, 0.5, 0.34, 26, Color(0.075, 0.075, 0.08), Vector3(0, 0, PI / 2))
+			k.cyl(Vector3(x, 0.5, z), 0.25, 0.25, 0.36, 18, Color(0.45, 0.42, 0.37), Vector3(0, 0, PI / 2))
+	# Ladefläche: links heruntergeklappt
+	k.use(Kit.WOOD, 0.9, 0.008)
+	for n in 9:
+		k.box(Vector3(0.13 + n * 0.257, 1.0, 1.0), Vector3(0.25, 0.07, 4.9), Color(0.40, 0.31, 0.21).darkened(0.07 * (n % 3)))
+	k.use(Kit.PAINT, 0.8, 0.012)
+	k.box(Vector3(2.32, 1.33, 1.0), Vector3(0.06, 0.6, 4.9), paint)
+	for z: float in [-1.45, 3.45]:
+		k.box(Vector3(1.15, 1.38, z), Vector3(2.35, 0.7, 0.06), paint.darkened(0.08))
+	k.box(Vector3(-0.045, 0.70, 1.0), Vector3(0.05, 0.56, 4.8), paint)
+	# Führerhaus
+	k.use(Kit.PAINT, 0.8, 0.09)
+	k.box(Vector3(1.15, 1.15, -2.85), Vector3(2.2, 0.95, 2.1), paint)
+	k.box(Vector3(1.15, 1.95, -2.55), Vector3(2.05, 0.95, 1.45), paint)
+	k.box(Vector3(1.15, 1.02, -4.0), Vector3(1.9, 0.7, 0.5), paint.darkened(0.05))
+	k.use(Kit.GLASS, 0.0, 0.01)
+	k.box(Vector3(1.15, 1.98, -3.27), Vector3(1.75, 0.58, 0.05), Color(0.07, 0.09, 0.10))
+	for x: float in [0.12, 2.18]:
+		k.box(Vector3(x, 1.98, -2.55), Vector3(0.05, 0.56, 1.0), Color(0.07, 0.09, 0.10))
+	k.use(Kit.METAL, 0.4, 0.01)
+	k.box(Vector3(1.15, 0.62, -4.32), Vector3(2.2, 0.24, 0.16), Color(0.48, 0.47, 0.44))
+	for x: float in [0.45, 1.85]:
+		k.cyl(Vector3(x, 1.02, -4.27), 0.13, 0.13, 0.06, 18, Color(0.80, 0.78, 0.66), Vector3(PI / 2, 0, 0))
+	# Restliche Fracht
+	k.use(Kit.WOOD, 0.8, 0.012)
+	for d: Array in [[1.75, 0.35, -0.9, 0.7], [1.7, 0.3, 0.1, 0.6], [1.7, 0.42, 2.7, 0.8], [0.75, 0.3, 2.9, 0.6], [1.75, 0.27, 1.5, 0.5]]:
+		k.box(Vector3(d[0], 1.04 + d[1], d[2]), Vector3(d[3], d[1] * 2.0, d[3]), Color(0.45, 0.34, 0.22).darkened(0.1 * d[1]), Vector3(0, d[2] * 0.2, 0))
+	return k.mesh()
 
 
 static var _cached: ArrayMesh
@@ -67,10 +109,6 @@ static func _build_mesh() -> ArrayMesh:
 		k.box(p + Vector3(-0.37, 1.3, z), Vector3(0.12, 0.9, 0.03), steel)
 	k.box(p + Vector3(-0.37, 1.74, 0.4), Vector3(0.12, 0.03, 0.38), steel)
 	k.box(p + Vector3(-0.4, 1.17, 0.4), Vector3(0.1, 0.03, 0.2), steel)
-	# Ablage mit Platz für den Reservekanister
-	k.box(p + Vector3(-0.4, 0.98, -0.98), Vector3(0.42, 0.04, 0.5), steel)
-	k.box(p + Vector3(-0.2, 0.55, -0.98), Vector3(0.08, 0.85, 0.4), dark)
-	g.box(p + Vector3(-0.615, 0.98, -0.98), Vector3(0.012, 0.03, 0.46), Color(1.0, 0.6, 0.15))
 	for z: float in [-1.75, 1.75]:
 		k.cyl(p + Vector3(-0.35, 0.55, z), 0.09, 0.09, 1.0, 8, Color(0.85, 0.62, 0.1))
 		k.cyl(p + Vector3(-0.35, 0.75, z), 0.095, 0.095, 0.14, 8, dark)

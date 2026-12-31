@@ -4,7 +4,7 @@ extends Node3D
 enum State { LOBBY, SHOP, DRIVE, OUT, GARAGE, DEAD, PAUSE }
 
 const START_S := 120.0
-const MAX_STEER := 2.2
+const MAX_STEER := 3.6
 const TOP_SPEED := 30.0
 const CAR_HALF := Vector2(0.84, 1.95)
 const REVIVE := 5
@@ -13,7 +13,8 @@ const PUMP_RATE := 11.0
 const HURT_MAX := 9
 const HURT_LOOSE := 4
 const SLOT := Vector3(-0.41, 0.88, -0.2)
-const CAN_STAND := Vector3(-0.42, 1.12, -0.98)
+## So viele Schläge braucht eine gesprungene Scheibe.
+const CRACKS := 5
 const SAVE_PATH := "user://einhand.cfg"
 const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
 
@@ -27,6 +28,19 @@ var body := Node3D.new()
 var outside := PlayerCar.new()
 var cockpit := Cockpit.new()
 var hand := Hand.new()
+var slots := Slots.new()
+var shop := Shop.new()
+var events := RoadEvents.new()
+var jobs := Jobs.new(self)
+## Laufender Auftrag des alten Kauzes, siehe jobs.gd
+var job: Array = []
+var jobs_done := 0
+var _truck := MeshInstance3D.new()
+var _truck_at := -1
+var _spoken := ""
+## Parkbucht, neben der das Auto gerade steht.
+var bay := {}
+var _pull_from := 0.0
 var cam := Camera3D.new()
 var coop := Coop.new()
 var run_seed := 0
@@ -81,6 +95,16 @@ var hurt: Array[int] = [0, 0, 0, 0]
 ## Drückt die eigene Hand oder Taste gerade Gas oder Bremse?
 var own_gas := false
 var own_brake := false
+## Wer die Handlung gerade ausführt: "host" oder die Kennung eines Gastes.
+var who := "host"
+## Eigenes Getriebe eines Gastes, solange im fremden Auto das des Hosts gilt.
+var _my_gearbox := -1
+var _knock := 0.0
+var _tunnel := 0.0
+## Zeitpunkt, für den der gerechnete Stand gilt.
+var stamp := 0
+## Schleudern: wie schnell sich das Auto gerade von selbst dreht.
+var swing := 0.0
 var _head_lamp := SpotLight3D.new()
 var _cabin_lamp := OmniLight3D.new()
 var _bill := Node3D.new()
@@ -127,6 +151,18 @@ func _ready() -> void:
 	add_child(body)
 	body.add_child(outside)
 	body.add_child(cockpit)
+	add_child(slots)
+	slots.visible = false
+	add_child(shop)
+	shop.visible = false
+	events.game = self
+	add_child(events)
+	_truck.visible = false
+	add_child(_truck)
+	# Dieselbe Scheibe von außen, damit man Risse und Schmutz auch dort sieht.
+	var pane := cockpit.pane.duplicate() as MeshInstance3D
+	pane.position = Vector3(0, 0.022, -0.022)
+	outside.add_child(pane)
 	add_child(cam)
 	cam.near = 0.04
 	cam.far = 1000
@@ -151,7 +187,10 @@ func _ready() -> void:
 	coop.game = self
 	add_child(coop)
 	Sfx.on_play = func(n: String, db: float, pitch: float) -> void:
-		if n != "click":
+		# Schlucken hört jeder am eigenen Trinken, Klicken gehört nur zum Menü.
+		if coop.guest and n in Coop.NOISES:
+			coop.command("noise", [Coop.NOISES.find(n), db, pitch])
+		elif n not in ["click", "gulp", "ratchet"]:
 			coop.share("snd", [n, db, pitch])
 	add_child(ui)
 	ui.action.connect(_on_action)
@@ -205,9 +244,16 @@ func _warm_up() -> void:
 			n += 1
 	track.show_props(stage)
 	Station.build(stage, track, 40, Vector3(-18, 0, -30), 0.0)
+	var machine := Slots.new()
+	stage.add_child(machine)
+	machine.display({"st": 2, "win": "can", "t": 0.0, "pull": 0.5}, Transform3D(Basis(Vector3.UP, PI / 2), Vector3(2, -0.5, -4)), 1.0)
+	var hut := Shop.new()
+	stage.add_child(hut)
+	hut.display({"st": 2, "offer": "can", "say": "", "t": 0.0}, Transform3D(Basis(Vector3.UP, PI / 2), Vector3(-3, -0.5, -5)), Vector3.ZERO, 1.0, 1.0)
+	_truck.mesh = Kit.baked("truck_flat", Station.truck)
 	track.obstacles.clear()
 	var things: Array[Node3D] = []
-	for kind: String in ["money", "weed"]:
+	for kind: String in ["money", "weed", "can", "crow", "dog", "radio", "parcel", "eggs", "note"]:
 		things.append(_item_node(kind))
 	sfx.warm_up()
 	_warming = true
@@ -294,7 +340,7 @@ func _store() -> void:
 	var c := ConfigFile.new()
 	for key: String in save:
 		c.set_value("save", key, save[key])
-	c.set_value("options", "gearbox", options["gearbox"])
+	c.set_value("options", "gearbox", _my_gearbox if _my_gearbox >= 0 else options["gearbox"])
 	c.save(SAVE_PATH)
 
 
@@ -320,6 +366,7 @@ func _new_run(fixed_seed := -1) -> void:
 	head = track.heading(s)
 	vel = Vector3.ZERO
 	steer = 0.0
+	swing = 0.0
 	gear = 1
 	_lever_pos = 0.0 if options["gearbox"] == 0 else 0.4
 	handbrake_on = true
@@ -334,6 +381,11 @@ func _new_run(fixed_seed := -1) -> void:
 	cracks = 0
 	credit = 0.0
 	station = {}
+	job = []
+	jobs_done = 0
+	jobs.reset()
+	events.reset()
+	_truck_at = -1
 	_awarded = 0
 	_nitro = 3.0
 	_fall = 0.0
@@ -367,10 +419,12 @@ func _on_action(id: String, value: Variant) -> void:
 			options[id] = value
 			_store()
 			_show_lobby()
-		"start":
+		"start", "again":
 			_new_run()
 			state = State.SHOP
 			ui.shop(save, setup, false)
+			if coop.hosting:
+				coop.net.send(JSON.stringify({"lobby": 1, "text": "Gleich geht es los, das Auto wird gerade ausgesucht"}))
 		"prebuy":
 			save["tickets"] -= Parts.TICKET_PRICE
 			setup[Parts.ITEMS[value]["slot"]] = value
@@ -404,19 +458,17 @@ func _on_action(id: String, value: Variant) -> void:
 			ui.toast("Einladungslink kopiert", "", 2.0)
 		"leave_room":
 			coop.leave()
+			_own_gearbox_back()
 			_new_run()
 			_to_lobby()
 		"lobby":
 			if coop.guest:
 				coop.leave()
+				_own_gearbox_back()
 			elif coop.hosting:
 				coop.net.send(JSON.stringify({"lobby": 1}))
 			_new_run()
 			_to_lobby()
-		"again":
-			_new_run()
-			state = State.SHOP
-			ui.shop(save, setup, false)
 		"revive":
 			if not coop.guest:
 				save["tickets"] -= REVIVE
@@ -439,6 +491,12 @@ func _on_action(id: String, value: Variant) -> void:
 			_enter_car()
 
 
+func _own_gearbox_back() -> void:
+	if _my_gearbox >= 0:
+		options["gearbox"] = _my_gearbox
+	_my_gearbox = -1
+
+
 func _revive() -> void:
 	traffic.clear()
 	s = maxf(s, START_S)
@@ -448,6 +506,7 @@ func _revive() -> void:
 	head = track.heading(s)
 	vel = Vector3.ZERO
 	steer = 0.0
+	swing = 0.0
 	damage = [0, 0, 0, 0]
 	hurt = [0, 0, 0, 0]
 	cracks = 0
@@ -487,7 +546,7 @@ func _die(reason: String) -> void:
 	death_text = reason
 	_dead_t = 0.0
 	_drop()
-	cockpit.glass.set_shader_parameter("crack", 2.0)
+	cockpit.glass.set_shader_parameter("crack", float(CRACKS))
 	var won := maxi(int(dist / 1000.0) - _awarded, 0)
 	_awarded += won
 	save["tickets"] += won
@@ -501,7 +560,7 @@ func _die(reason: String) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		mouse = event.position
+		mouse = _aim(event.position)
 		if event.pressed:
 			if state == State.DRIVE:
 				_press()
@@ -521,7 +580,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouse:
-		mouse = event.position
+		mouse = _aim(event.position)
+
+
+## „Fahr wie ich“: Links und rechts, oben und unten sind vertauscht.
+func _aim(at: Vector2) -> Vector2:
+	if state in [State.DRIVE, State.OUT] and not job.is_empty() and job[0] == "drunk" and job[2] == 0:
+		return get_viewport().get_visible_rect().size - at
+	return at
+
 
 
 func _ray() -> Array[Vector3]:
@@ -533,6 +600,10 @@ func _near(node: Node3D, radius: float) -> bool:
 	return not cam.is_position_behind(node.global_position) and cam.unproject_position(node.global_position).distance_to(mouse) < radius
 
 
+func _spot_near(at: Vector3, radius: float) -> bool:
+	return not cam.is_position_behind(at) and cam.unproject_position(at).distance_to(mouse) < radius
+
+
 func _press() -> void:
 	if money > 0 and _bill_move.is_empty() and _at_stack():
 		held = {"kind": "bill"}
@@ -540,15 +611,35 @@ func _press() -> void:
 		return
 	# Lose Dinge zuerst, sie fliegen vor allem anderen.
 	for it in _items:
-		if _near(it["node"], 95.0):
+		if _near(it["node"], 95.0) and _reachable(it):
 			_grab_item(it)
 			return
 	if not station.is_empty() and _looking_at_pump():
 		if _near(_nozzle, 90.0):
-			if credit <= 0.0 and fuel < 99.0:
+			if not coop.holder(Coop.NOZZLE).is_empty():
+				ui.toast("Den Zapfhahn hält schon jemand", "", 2.0)
+			elif credit <= 0.0 and fuel < 99.0:
 				ui.toast("Erst bezahlen", "Nimm einen Schein vom Stapel unten rechts und schieb ihn in den Schlitz", 3.0)
 			else:
 				held = {"kind": "nozzle"}
+			return
+	if not bay.is_empty() and bay["kind"] == "shop" and _looking_at_pump():
+		if _spot_near(shop.bell(), 80.0):
+			hand.punch = 0.7
+			act("ring")
+			return
+		if bay["st"] == 2 and bay["offer"] != "" and _spot_near(shop.slip(), 110.0):
+			hand.punch = 0.5
+			act("accept")
+			return
+	if not bay.is_empty() and bay["kind"] == "slots" and _looking_at_pump():
+		if bay["st"] == 0 and _spot_near(slots.global_transform * Slots.BUTTON, 75.0):
+			hand.punch = 0.6
+			act("press")
+			return
+		if bay["st"] == 2 and _spot_near(slots.handle(), 110.0):
+			grabbed = "drawer"
+			_pull_from = mouse.y - bay["pull"] * 110.0
 			return
 	var r := _ray()
 	var hit := cockpit.pick(r[0], r[1])
@@ -578,6 +669,8 @@ func _press() -> void:
 func _drop() -> void:
 	if held.get("kind", "") == "item":
 		var it: Dictionary = held["item"]
+		if not bay.is_empty() and bay["kind"] == "shop" and bay["st"] == 2 and _looking_at_pump() and it["kind"] in Jobs.REST and (_spot_near(shop.give(), 230.0) or _spot_near(shop.slip(), 230.0)):
+			act("give", [float(it["id"])])
 		act("release", [float(it["id"])])
 	elif held.get("kind", "") == "bill":
 		_bill_move = {"t": 0.0, "slot": _pump_zone(SLOT, 0.24), "from": _bill.global_transform}
@@ -595,7 +688,9 @@ func act(cmd: String, args: Array = []) -> void:
 		if cmd == "horn":
 			Sfx.play("horn")
 		elif cmd == "steer" or Coop.PREDICT.has(cmd):
+			who = str(coop.net.myId())
 			apply(cmd, args)
+			who = "host"
 	else:
 		apply(cmd, args)
 
@@ -639,33 +734,42 @@ func apply(cmd: String, args: Array) -> void:
 			coop.share("wipe", args)
 		"money":
 			var it := _item(args[0])
-			if not it.is_empty() and it["kind"] == "money":
+			if not it.is_empty() and it["kind"] == "money" and it.get("by", "") == who:
 				money += 1
 				Sfx.play("coin")
 				it["node"].queue_free()
 				_items.erase(it)
 		"take":
 			var it := _item(args[0])
-			if not it.is_empty() and it["feed"] <= 0.0:
+			# Greifen zwei zugleich, bekommt es der Erste.
+			if not it.is_empty() and it.get("feed", 0.0) <= 0.0 and it.get("by", "") in ["", who]:
+				it["by"] = who
 				it["held"] = true
-				it["stand"] = false
+				it.erase("spot")
 				it["fly"] = false
 				it["stay"] = false
 		"release":
 			var it := _item(args[0])
-			if it.is_empty():
+			if it.is_empty() or it.get("by", "") != who:
 				return
+			it["by"] = ""
 			it["held"] = false
 			var from: Vector3 = it["node"].position
-			if it["kind"] == "can" and from.x > 0.85 and not station.is_empty():
-				it["stand"] = true
-			if it["kind"] != "can":
+			if it.has("home") and not bay.is_empty():
+				# Am Automaten losgelassen: zurück in den Spender.
+				it["spot"] = it["home"]
+				return
+			if it["kind"] == "crow":
+				Sfx.play("caw", 0.0)
+				Sfx.play("wings", 0.0)
+			if not it["kind"] in Jobs.REST:
 				var side := signf(from.x + 0.01)
 				it.merge({"fly": true, "t": 0.0, "time": 0.6, "from": from, "via": from + Vector3(side * 0.8, 0.3, -0.2), "to": from + Vector3(side * 3.0, 0.3, 1.0)}, true)
 		"feed":
 			# Das Maul hält den Kanister selbst fest und trinkt ihn in einem Zug leer.
 			var it := _item(args[0])
-			if not it.is_empty() and it["kind"] == "can" and it["feed"] <= 0.0 and fuel < 99.0:
+			if not it.is_empty() and it["kind"] == "can" and it.get("feed", 0.0) <= 0.0 and fuel < 99.0 and it.get("by", "") == who:
+				it["by"] = ""
 				it["held"] = false
 				it["fly"] = false
 				it["feed"] = CAN_FUEL
@@ -686,7 +790,38 @@ func apply(cmd: String, args: Array) -> void:
 					Sfx.play("burp")
 					shout("Ausgetrunken", "Häng den Zapfhahn zurück: einfach loslassen")
 		"hit":
-			_hit_wheel(clampi(int(args[0]), 0, 3))
+			if int(args[0]) == 4:
+				_hit_glass()
+			else:
+				_hit_wheel(clampi(int(args[0]), 0, 3))
+		"ring":
+			if not bay.is_empty() and bay["kind"] == "shop":
+				jobs.ring(bay)
+		"accept":
+			if not bay.is_empty() and bay["kind"] == "shop":
+				jobs.accept(bay)
+		"give":
+			var it := _item(args[0])
+			if not it.is_empty() and it.get("by", "") == who and not bay.is_empty() and bay["kind"] == "shop":
+				jobs.give(bay, it)
+		"press":
+			if not bay.is_empty() and bay["kind"] == "slots" and bay["st"] == 0:
+				bay["st"] = 1
+				bay["t"] = 0.0
+				bay["win"] = "" if coop.guest else Slots.pick_win(randf())
+				Sfx.play("click", 4.0)
+		"pull":
+			if not bay.is_empty() and bay["kind"] == "slots" and bay["st"] == 2:
+				bay["pull"] = clampf(maxf(bay["pull"], args[0]), 0.0, 1.0)
+				if bay["pull"] >= 1.0 and not coop.guest:
+					bay["st"] = 3
+					Sfx.play("gear")
+					var win: Array = {"money": ["money"], "two": ["money", "money"], "can": ["can"]}[bay["win"]]
+					for n in win.size():
+						spawn_item(win[n])
+						var spot := Slots.TRAY + Vector3(-0.02 * n, 0.05 if win[n] == "money" else 0.09, (n - (win.size() - 1) * 0.5) * 0.3)
+						_items[-1].merge({"spot": spot, "home": spot, "bay": bay["i"], "fly": false}, true)
+					shout("Gewonnen", {"money": "Ein Geldschein", "two": "Zwei Geldscheine", "can": "Ein voller Kanister"}[bay["win"]] + ". Greif zu")
 		"buy":
 			var item: Dictionary = Parts.ITEMS[args[0]]
 			if money >= item["price"] and _in_garage():
@@ -732,7 +867,9 @@ func _wheel_angle() -> float:
 # --- Hauptschleife ---
 
 func _process(delta: float) -> void:
-	delta = minf(delta, 0.05)
+	# Stockt der Rechner kurz, holt die Fahrt die Zeit in kleinen Schritten nach. Sonst zöge es im Mehrspieler alle anderen zurück.
+	delta = minf(delta, 0.3 if coop.guest or coop.hosting else 0.05)
+	_shake = maxf(_shake - delta * 1.6, 0.0)
 	if _warming:
 		_present(delta)
 		return
@@ -740,10 +877,11 @@ func _process(delta: float) -> void:
 	if coop.guest and state not in [State.LOBBY, State.SHOP]:
 		_follow(delta)
 	elif state != State.PAUSE or coop.hosting:
-		var steps := 2 if delta > 0.02 else 1
+		var steps := maxi(ceili(delta / 0.02), 1)
 		for i in steps:
 			_simulate(delta / steps)
-	_present(delta)
+	stamp = Coop.now()
+	_present(minf(delta, 0.05))
 
 
 func _simulate(delta: float) -> void:
@@ -772,7 +910,7 @@ func _simulate(delta: float) -> void:
 			_die("Du bist in den Canyon gefallen")
 	elif running or state == State.DEAD:
 		_drive(delta)
-	if state != State.LOBBY and state != State.SHOP:
+	if state not in [State.LOBBY, State.SHOP]:
 		traffic.density = 1.0 + dist / 7000.0
 		traffic.update(delta, s, lat, vel.dot(Track.dir(track.heading(s))))
 		if _fall == 0.0 and state != State.GARAGE:
@@ -789,6 +927,7 @@ func _simulate(delta: float) -> void:
 		pos += off
 	if running:
 		_update_items(delta)
+		jobs.update(delta)
 		_update_station(delta)
 		_update_glass(delta)
 		dist = maxf(dist, s - START_S)
@@ -804,14 +943,26 @@ func _part(slot: String, key: String) -> float:
 	return Parts.ITEMS[setup[slot]].get(key, 1.0)
 
 
-func _drive(delta: float) -> void:
+## live: echtes Fahren. Beim Nachrechnen eines Gastes ändert sich nur die Bewegung.
+func _drive(delta: float, live := true) -> void:
 	var f := Track.dir(head)
 	var r := Track.side(head)
 	vel.y = 0.0
 	var vf := vel.dot(f)
 	var vr := vel.dot(r)
 	_find_surface()
-	var grip: float = Parts.GRIP[surface][setup["wheels"]]
+	var grip: float = Parts.GRIP["wet" if surface == "trail" else surface][setup["wheels"]]
+	# Auf Geröll greift die Lenkung schlecht, und wer zu schnell hineinfährt, gerät ins Schleudern.
+	var hold := 1.0
+	if surface == "gravel":
+		hold = lerpf(0.5, 1.0, clampf((grip - 0.4) / 0.5, 0.0, 1.0))
+		var wild := clampf((absf(vf) - lerpf(12.0, 22.0, clampf((grip - 0.3) / 0.6, 0.0, 1.0))) / 9.0, 0.0, 1.0)
+		swing = clampf(swing + (sin(s * 0.21) * 1.5 + steer / MAX_STEER * 2.5) * wild * 2.4 * delta, -1.5, 1.5)
+	else:
+		swing = move_toward(swing * exp(-1.7 * delta), 0.0, 0.05 * delta)
+	if absf(vf) < 5.0:
+		swing = move_toward(swing, 0.0, 4.0 * delta)
+	var loose := 1.0 - 0.8 * clampf(absf(swing) * 1.4, 0.0, 1.0)
 	var broken := 0.0
 	var pull := 0.0
 	for i in 4:
@@ -858,9 +1009,9 @@ func _drive(delta: float) -> void:
 
 	if grabbed != "wheel" and not coop.grabbing("wheel"):
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
-	var angle := (steer / MAX_STEER) * 0.52 * lerpf(1.0, 0.33, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
+	var angle := (steer / MAX_STEER) * 0.7 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
-	var max_turn := grip * 9.0 / maxf(absf(vf), 1.0)
+	var max_turn := grip * hold * 11.5 / maxf(absf(vf), 1.0)
 	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
 	_slide_t -= delta
 	# Nur starkes, anhaltendes Einschlagen in voller Fahrt zählt, kleine Lenkbewegungen nicht.
@@ -877,14 +1028,15 @@ func _drive(delta: float) -> void:
 			Sfx.play("slide")
 	turn = clampf(turn, -max_turn, max_turn)
 	vel = f * vf + r * vr
-	head -= turn * delta
+	head -= (turn * lerpf(1.0, 0.6, 1.0 - loose) + swing) * delta
 	f = Track.dir(head)
 	r = Track.side(head)
 	vf = vel.dot(f)
-	vr = move_toward(vel.dot(r), 0.0, grip * 12.0 * delta)
+	vr = move_toward(vel.dot(r), 0.0, grip * loose * 12.0 * delta)
 	vel = f * vf + r * vr
 	pos += vel * delta
-	outside.roll(vf * delta / 0.33)
+	if live:
+		outside.roll(vf * delta / 0.33)
 
 	var p := track.project(pos, s)
 	s = p.x
@@ -898,19 +1050,20 @@ func _drive(delta: float) -> void:
 
 func _find_surface() -> void:
 	surface = {"clear": "dry", "fog": "dry", "rain": "wet", "snow": "snow"}[weather.kind]
+	if track.main.dirt[track.index(s)] > 0.5:
+		surface = "snow" if track.biome_at(s) == Track.Biome.SNOW else "trail"
+		_shake = maxf(_shake, vel.length() * 0.0035)
 	for h in track.hazards:
 		if absf(h["s"] - s) < h["len"] * 0.5 + 1.0 and absf(h["lat"] - lat) < h["wid"] + 0.3:
 			surface = h["kind"]
-			if coop.guest:
-				continue
 			var v := vel.length()
-			if not h["used"] and v > 5.0 and state == State.DRIVE:
+			if not coop.guest and not h["used"] and v > 5.0 and state == State.DRIVE:
 				h["used"] = true
 				if surface == "mud":
-					cockpit.totals.y += 0.95
+					cockpit.totals.y += 0.12
 					Sfx.play("splash", 2.0)
 				elif surface == "drift":
-					cockpit.totals.x += 0.55
+					cockpit.totals.x += 0.22
 					Sfx.play("splash", 0.0, 1.5)
 				elif surface == "gravel":
 					Sfx.play("slide")
@@ -953,7 +1106,7 @@ func _rails(_delta: float) -> void:
 			if vel.length() > 2.0 and gear > 0 and forward > 0.0:
 				head = lerp_angle(head, h, clampf(hit * 0.06, 0.02, 0.5))
 			if not coop.guest:
-				_crash(hit * 1.35, "die Leitplanke")
+				_crash(hit * 1.35, "das Dickicht" if track.main.dirt[i] > 0.4 else "die Leitplanke", -out)
 
 
 func _collide() -> void:
@@ -989,28 +1142,38 @@ func _bounce(push: Vector2, other: Vector3, what: String) -> void:
 	var hit := -(vel - other).dot(n)
 	if hit > 0.0:
 		vel += n * hit * 1.15
-		_crash(hit, what)
+		_crash(hit, what, n)
 
 
-func _crash(hit: float, what: String) -> void:
+## away zeigt vom Hindernis zum Auto. Ohne Angabe gilt es als Aufprall von vorn.
+func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 	if hit < 1.5 or state not in [State.DRIVE, State.PAUSE]:
 		return
 	_shake = maxf(_shake, minf(hit * 0.05, 1.0))
+	jobs.bump(hit)
 	if hit < 6.5:
 		Sfx.play("tap" if hit < 3.0 else "bump", minf(hit, 6.0) - 6.0, randf_range(0.93, 1.07))
 		return
 	Sfx.play("crash")
 	_drop()
-	var broken := damage.count(2)
-	if hit > 18.0 or (broken >= 2 and hit > 8.0):
+	coop.share("drop", [])
+	# Ein Unfall beendet die Fahrt nur, wenn schon alle vier Räder kaputt sind und es noch einmal heftig kracht.
+	if damage.count(2) == 4 and hit > 14.0:
 		_die("Du bist mit %d km/h in %s gefahren" % [int(hit * 3.6), what])
 		return
-	cracks = 1
-	cockpit.glass.set_shader_parameter("crack", 1.0)
-	_hurt_wheel(2 if hit > 9.0 else 1)
-	if hit > 12.0:
-		_hurt_wheel(2)
-	shout("Dein Auto ist beschädigt!", "Halt an, zieh die Handbremse und steig aus, um die Räder zu reparieren")
+	var along := away.dot(Track.dir(head)) if away != Vector3.ZERO else -1.0
+	if along < -0.5:
+		# Von vorn trifft es genau die beiden Vorderräder.
+		_break_wheel(0, 2)
+		_break_wheel(1, 2)
+		cracks = CRACKS
+	else:
+		# Sonst das Rad auf der getroffenen Seite, von hinten ein Hinterrad.
+		var left := away.dot(Track.side(head)) > 0.0
+		_break_wheel((2 if along > 0.5 else 0) + (0 if left else 1), 2 if hit > 11.0 else 1)
+		cracks = maxi(cracks, 2)
+	cockpit.glass.set_shader_parameter("crack", float(cracks))
+	shout("Dein Auto ist beschädigt!", "Halt an, zieh die Handbremse und steig aus, um Räder und Scheibe zu reparieren")
 
 
 func _hurt_wheel(level: int) -> void:
@@ -1022,6 +1185,13 @@ func _hurt_wheel(level: int) -> void:
 		return
 	# Vorderräder trifft es zuerst.
 	var i: int = ok[0] if randf() < 0.6 else ok[randi() % ok.size()]
+	_break_wheel(i, level)
+
+
+## 0 vorne links, 1 vorne rechts, 2 hinten links, 3 hinten rechts
+func _break_wheel(i: int, level: int) -> void:
+	if damage[i] >= level:
+		return
 	damage[i] = level
 	hurt[i] = HURT_MAX if level == 2 else HURT_LOOSE
 	outside.show_damage(damage, hurt)
@@ -1072,6 +1242,12 @@ func _use_hand(delta: float) -> void:
 				if _key_turn >= 1.0:
 					act("ignite")
 					grabbed = ""
+		"drawer":
+			var pulled := clampf((mouse.y - _pull_from) / 110.0, 0.0, 1.0)
+			if bay.is_empty() or bay["st"] != 2:
+				grabbed = ""
+			elif pulled > bay["pull"] + 0.03 or (pulled >= 1.0 and bay["pull"] < 1.0):
+				act("pull", [snappedf(pulled, 0.01)])
 		"handbrake":
 			_hb_pull = clampf(_hb_from.y + (mouse.y - _hb_from.x) / 75.0, 0.0, 1.0)
 			var want := _hb_want
@@ -1144,6 +1320,11 @@ func _money_view(delta: float) -> void:
 	_stack_mat.albedo_color.a = strong
 	_bill.visible = held.get("kind", "") == "bill" or not _bill_move.is_empty()
 	if _bill_move.is_empty():
+		var m := coop.holder(Coop.BILL)
+		if held.get("kind", "") != "bill" and not m.is_empty():
+			var h: Hand = m["hand"]
+			_bill.visible = true
+			_bill.global_transform = body.global_transform * Transform3D(h.basis.orthonormalized() * Basis(Vector3.BACK, 0.3), h.position + Vector3(0, 0, -0.03))
 		return
 	_bill_move["t"] += delta / (0.55 if _bill_move["slot"] else 0.3)
 	var t := minf(_bill_move["t"], 1.0)
@@ -1191,9 +1372,6 @@ func _move_lever() -> void:
 	var t := clampf((mouse.y - a.y) / maxf(b.y - a.y, 1.0), 0.0, 1.0)
 	if options["gearbox"] == 0:
 		var want := 1 if t < 0.5 else -1
-		if want != gear and absf(vel.dot(Track.dir(head))) > 2.5:
-			ui.toast("Erst anhalten, dann den Gang wechseln", "", 2.0)
-			return
 		if want != gear:
 			act("gear", [float(want), 0.0 if want > 0 else 1.0])
 	else:
@@ -1204,8 +1382,6 @@ func _move_lever() -> void:
 			return
 		if options["gearbox"] == 2 and not Input.is_physical_key_pressed(KEY_SHIFT):
 			ui.toast("Kupplung!", "Zum Schalten die Umschalttaste halten", 2.0)
-			return
-		if want == -1 and vel.length() > 2.5:
 			return
 		act("gear", [float(want), slot / 6.0])
 
@@ -1244,19 +1420,19 @@ func _update_items(delta: float) -> void:
 				n.queue_free()
 				_items.erase(it)
 			continue
-		if it["stand"]:
-			if station.is_empty():
+		if it.has("spot"):
+			# Liegt noch im Spender des Automaten.
+			var ahead := absi(it["bay"]) * Track.STEP - s
+			if ahead < -70.0 or (it["kind"] in ["money", "can"] and ahead < -25.0):
 				n.queue_free()
 				_items.erase(it)
 			else:
-				var tf := body.global_transform.affine_inverse() * _pump_frame()
-				n.position = tf * CAN_STAND
-				n.basis = tf.basis.orthonormalized() * Basis(Vector3.UP, PI / 2)
+				_lay(it)
 			continue
 		if it["held"]:
-			for m: Dictionary in coop.mates.values():
-				if m["item"] == it["id"]:
-					n.position = m["pos"] + Vector3(0, 0, -0.05)
+			for id: String in coop.mates:
+				if id.right(6) == it.get("by", ""):
+					n.position = coop.mates[id]["hand"].position + Vector3(0, 0, -0.05)
 			continue
 		if it["fly"]:
 			it["t"] += delta / it["time"]
@@ -1271,9 +1447,36 @@ func _update_items(delta: float) -> void:
 				else:
 					n.queue_free()
 					_items.erase(it)
-		elif it["kind"] == "can":
-			n.position = n.position.lerp(Cockpit.SEAT, 1.0 - exp(-8.0 * delta))
-			n.rotation = Vector3(0, 0.3, 0)
+		elif it["kind"] in Jobs.REST:
+			n.position = n.position.lerp(Jobs.REST[it["kind"]], 1.0 - exp(-8.0 * delta))
+			n.rotation = REST_TURN.get(it["kind"], Vector3(0, 0.3, 0))
+		elif it["kind"] == "crow":
+			# Flattert vor dem Gesicht herum, bis sie jemand packt.
+			var a: float = it.get("wild", 0.0) + delta
+			it["wild"] = a
+			var spot := Vector3(sin(a * 1.9) * 0.30 + sin(a * 4.3) * 0.07, 1.02 + sin(a * 3.1) * 0.10, -0.42 + sin(a * 1.3) * 0.10)
+			n.position = n.position.lerp(spot, 1.0 - exp(-7.0 * delta))
+			n.rotation = Vector3(0.3 + sin(a * 5.0) * 0.25, sin(a * 1.9 + 1.2) * 1.4, sin(a * 3.7) * 0.4)
+			if fmod(a, 1.9) < delta:
+				Sfx.play("wings", -4.0, randf_range(0.95, 1.15))
+			if fmod(a + 0.8, 3.1) < delta:
+				Sfx.play("caw", -2.0, randf_range(0.93, 1.08))
+
+
+const REST_TURN := {"dog": Vector3(0, 2.6, 0), "radio": Vector3(0, 0.25, 0), "parcel": Vector3(0, 0.2, 0), "note": Vector3(-1.1, 0, 0.1)}
+
+
+## Liegt noch im Automaten, auf Tisch, Theke oder Ladefläche. Rechnet jeder für sich, damit in der Fahrt nichts zittert.
+func _lay(it: Dictionary) -> void:
+	var tf := body.global_transform.affine_inverse() * track.place_frame(it["bay"])
+	it["node"].position = tf * it["spot"]
+	var turn := Vector3(0, PI / 2, 0.25) if it["kind"] == "money" else Vector3(0, PI / 2 if it["kind"] == "dog" else -PI / 2, 0)
+	it["node"].basis = tf.basis.orthonormalized() * Basis.from_euler(turn)
+
+
+## Was draußen liegt, erreicht man nur aus dem stehenden Auto direkt daneben.
+func _reachable(it: Dictionary) -> bool:
+	return not it.has("spot") or (vel.length() < 2.0 and it["node"].position.length() < 3.4)
 
 
 ## Kanister über dem Maul kippen, sodass der Ausguss genau über dem Strahl liegt.
@@ -1310,7 +1513,66 @@ func _item_node(kind: String) -> Node3D:
 				var a := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
 				var b := (a + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.55).normalized()
 				k.use(Kit.WOOD).rod(a * 0.17, b * 0.17, 0.004, Color(0.50, 0.40, 0.24), 5)
-	k.node(node)
+		"crow":
+			var bird := Crow.new()
+			bird.flap = 1.0
+			bird.pace = 24.0
+			bird.scale = Vector3.ONE * 0.92
+			node.add_child(bird)
+		"dog":
+			var fur := Color(0.50, 0.32, 0.17)
+			var pale := Color(0.78, 0.66, 0.48)
+			k.use(Kit.CLOTH, 0.3, 0.0)
+			k.blob(Vector3(0, -0.02, 0.05), Vector3(0.095, 0.125, 0.11), fur, 3, 16, 10, 0.12)
+			k.blob(Vector3(0, 0.03, -0.045), Vector3(0.07, 0.10, 0.06), pale, 5, 14, 10, 0.12)
+			k.blob(Vector3(0, 0.165, -0.06), Vector3(0.068, 0.064, 0.072), fur, 6, 16, 10, 0.08)
+			k.blob(Vector3(0, 0.145, -0.135), Vector3(0.036, 0.032, 0.048), pale, 7, 14, 9, 0.06)
+			k.blob(Vector3(0, 0.160, -0.182), Vector3(0.016, 0.012, 0.012), Color(0.05, 0.04, 0.04), 1, 10, 8, 0.0)
+			k.blob(Vector3(0.008, 0.112, -0.165), Vector3(0.014, 0.006, 0.024), Color(0.72, 0.30, 0.30), 1, 10, 7, 0.0)
+			for x: float in [-1.0, 1.0]:
+				k.blob(Vector3(x * 0.066, 0.165, -0.045), Vector3(0.018, 0.058, 0.032), fur.darkened(0.35), 4, 12, 8, 0.1)
+				k.blob(Vector3(x * 0.028, 0.182, -0.120), Vector3(0.011, 0.012, 0.008), Color(0.04, 0.03, 0.03), 1, 10, 8, 0.0)
+				k.rod(Vector3(x * 0.045, 0.02, -0.06), Vector3(x * 0.05, -0.145, -0.085), 0.021, fur, 10)
+				k.blob(Vector3(x * 0.05, -0.145, -0.10), Vector3(0.026, 0.016, 0.034), pale, 2, 10, 8, 0.05)
+				k.blob(Vector3(x * 0.085, -0.11, 0.02), Vector3(0.038, 0.045, 0.07), fur, 8, 12, 8, 0.08)
+			k.tube(PackedVector3Array([Vector3(0, -0.07, 0.14), Vector3(0.03, 0.0, 0.22), Vector3(0.05, 0.09, 0.22)]), PackedFloat32Array([0.022, 0.018, 0.010]), fur, 10)
+			k.use(Kit.LEATHER, 0.4, 0.0).ring(Vector3(0, 0.105, -0.035), 0.062, 0.010, Color(0.55, 0.12, 0.09), Basis(Vector3.RIGHT, 0.35), 22, 8)
+			k.use(Kit.METAL, 0.1, 0.0).cyl(Vector3(0, 0.085, -0.105), 0.013, 0.013, 0.005, 12, Color(0.75, 0.62, 0.25), Vector3(PI / 2, 0, 0))
+		"radio":
+			k.use(Kit.WOOD, 0.7, 0.014).box(Vector3.ZERO, Vector3(0.32, 0.20, 0.13), Color(0.42, 0.24, 0.12))
+			k.use(Kit.CLOTH, 0.4, 0.004).box(Vector3(-0.055, 0.01, 0.062), Vector3(0.17, 0.145, 0.012), Color(0.55, 0.46, 0.31))
+			k.use(Kit.PLASTER, 0.0, 0.004).box(Vector3(0.092, 0.042, 0.064), Vector3(0.095, 0.06, 0.01), Color(0.80, 0.72, 0.48))
+			k.use(Kit.METAL, 0.2, 0.002)
+			for x: float in [0.065, 0.12]:
+				k.cyl(Vector3(x, -0.045, 0.074), 0.019, 0.016, 0.022, 16, Color(0.60, 0.50, 0.30), Vector3(PI / 2, 0, 0))
+			k.tube(PackedVector3Array([Vector3(-0.12, 0.10, 0), Vector3(-0.09, 0.15, 0), Vector3(0.09, 0.15, 0), Vector3(0.12, 0.10, 0)]), PackedFloat32Array([0.007, 0.008, 0.008, 0.007]), Color(0.25, 0.18, 0.12), 8)
+			k.rod(Vector3(0.13, 0.09, -0.04), Vector3(0.21, 0.34, -0.05), 0.0035, Color(0.70, 0.68, 0.62), 6)
+		"parcel":
+			k.use(Kit.PLASTER, 0.1, 0.008).box(Vector3.ZERO, Vector3(0.30, 0.22, 0.24), Color(0.56, 0.41, 0.25))
+			k.use(Kit.CLOTH, 0.2, 0.002)
+			k.box(Vector3.ZERO, Vector3(0.306, 0.226, 0.018), Color(0.75, 0.66, 0.48))
+			k.box(Vector3.ZERO, Vector3(0.018, 0.226, 0.246), Color(0.75, 0.66, 0.48))
+			k.use(Kit.PLASTER, 0.0, 0.0).box(Vector3(0.07, 0.112, 0.06), Vector3(0.10, 0.004, 0.07), Color(0.85, 0.82, 0.72), Vector3(0, 0.1, 0))
+		"eggs":
+			k.use(Kit.PLASTER, 0.2, 0.012).box(Vector3(0, -0.02, 0), Vector3(0.26, 0.05, 0.18), Color(0.50, 0.47, 0.42))
+			for x in 4:
+				for z in 3:
+					k.blob(Vector3(-0.09 + x * 0.06, 0.022, -0.056 + z * 0.056), Vector3(0.021, 0.029, 0.021), Color(0.84, 0.68, 0.52).lightened(0.12 * ((x + z) % 3)), 1, 12, 9, 0.0)
+		"note":
+			k.use(Kit.PLASTER, 0.0, 0.0).box(Vector3.ZERO, Vector3(0.15, 0.10, 0.003), Color(0.93, 0.62, 0.72))
+			for z: float in [1.0, -1.0]:
+				var l := Label3D.new()
+				l.text = "Okay, du hast mich\ngeschlagen. Ich geb\nmich geschlagen!\nFreddy"
+				l.font = UI.font()
+				l.font_size = 40
+				l.pixel_size = 0.00036
+				l.outline_size = 0
+				l.modulate = Color(0.22, 0.06, 0.14)
+				l.position.z = 0.0022 * z
+				l.rotation.y = 0.0 if z > 0.0 else PI
+				node.add_child(l)
+	if not k.verts.is_empty():
+		k.node(node)
 	cockpit.add_child(node)
 	return node
 
@@ -1319,12 +1581,12 @@ func spawn_item(kind: String) -> void:
 	var node := _item_node(kind)
 	var side := -1.0 if randf() < 0.5 else 1.0
 	_item_ids += 1
-	var it := {"id": _item_ids, "kind": kind, "node": node, "t": 0.0, "fly": true, "held": false, "stay": kind != "money", "feed": 0.0, "stand": false, "time": 4.2,
-		"from": Vector3(side * 1.7, 1.45, -1.3), "via": Vector3(side * 0.1, 1.05, -0.35), "to": Vector3(-side * 1.7, 1.35, 0.0)}
+	var it := {"id": _item_ids, "kind": kind, "node": node, "t": 0.0, "fly": true, "held": false, "stay": not kind in ["money", "note"], "feed": 0.0, "time": 4.6,
+		"from": Vector3(side * 4.6, 1.7, -1.6), "via": Vector3(side * 0.1, 0.85, -0.45), "to": Vector3(-side * 4.0, 1.6, -0.6)}
 	if kind == "can":
 		it["fly"] = false
 		it["from"] = Cockpit.SEAT
-	elif kind == "weed":
+	elif kind in ["weed", "crow"]:
 		it["to"] = Vector3(-side * randf_range(0.0, 0.25), 1.12, -0.42)
 		it["time"] = 1.0
 	node.position = it["from"]
@@ -1378,26 +1640,58 @@ func _find_station() -> void:
 		station = {}
 	if station.is_empty() and held.get("kind", "") in ["bill", "nozzle"]:
 		held = {}
+	bay = {}
+	for b in track.bays:
+		if absf(b["i"] * Track.STEP - s) < 12.0 and vel.length() < 5.0:
+			var d := body.global_transform.affine_inverse() * track.bay_frame(b["i"]).origin
+			if d.x > 1.1 and d.x < 3.8 and absf(d.z + 0.1) < 2.4:
+				bay = b
+
+
+## Steht rechts etwas zum Bedienen? Dann sein Ort vom Auto aus gesehen, sonst null.
+func _beside() -> Vector3:
+	if not station.is_empty():
+		return body.global_transform.affine_inverse() * _pump_frame().origin
+	if not bay.is_empty():
+		return body.global_transform.affine_inverse() * track.bay_frame(bay["i"]).origin
+	if _truck_at >= 0 and absf(_truck_at * Track.STEP - s) < 60.0:
+		var d := body.global_transform.affine_inverse() * track.place_frame(-_truck_at) * Vector3(0, 0, 0.4)
+		if d.x > 0.8 and d.x < 3.4 and absf(d.z) < 2.6:
+			return d
+	return Vector3.ZERO
 
 
 func _update_station(_delta: float) -> void:
-	var before := station.is_empty()
-	_find_station()
-	if before and not station.is_empty() and vel.length() < 4.0:
-		ui.toast("Tankstelle", "Halt an und schau nach rechts. Nimm unten rechts einen Schein und schieb ihn in den Schlitz" if money > 0 else "Du hast kein Geld. Fang Scheine, die durchs Fenster fliegen", 6.0)
+	_station_hints()
 	if station.is_empty():
 		credit = 0.0
-	elif not station.get("can", false) and vel.length() < 1.0 and not _items.any(func(i: Dictionary) -> bool: return i["kind"] == "can"):
-		# An jeder Zapfsäule steht ein voller Reservekanister.
-		station["can"] = true
-		spawn_item("can")
-		_items[-1]["stand"] = true
+	for b in track.bays:
+		if b["st"] == 1 and b["kind"] == "slots":
+			b["t"] += _delta
+			if b["t"] >= Slots.ROLL:
+				b["st"] = 2
+				Sfx.play("coin")
+
+
+## Gilt für alle im Auto, auch für Gäste.
+func _station_hints() -> void:
+	var before := station.is_empty()
+	var bay_before := bay.is_empty()
+	_find_station()
+	if bay_before and not bay.is_empty() and bay["kind"] == "shop" and bay["st"] == 0:
+		ui.toast("Krimskrams", "Halt an, schau nach rechts und drück die Klingel auf der Theke", 5.0)
+	elif bay_before and not bay.is_empty() and bay["kind"] == "slots" and bay["st"] < 3:
+		ui.toast("Preisstopp", "Halt an, schau nach rechts und drück den grünen Knopf", 5.0)
+	if before and not station.is_empty() and vel.length() < 4.0:
+		ui.toast("Tankstelle", "Halt an und schau nach rechts. Nimm unten rechts einen Schein und schieb ihn in den Schlitz" if money > 0 else "Du hast kein Geld. Fang Scheine, die durchs Fenster fliegen", 6.0)
 	if _in_garage() and vel.length() < 1.0 and handbrake_on:
 		ui.toast("Werkstatt", "Steig links oder rechts aus, um die Umbauten zu sehen", 0.5)
 
 
 func _update_glass(delta: float) -> void:
 	var moving := 0.4 + clampf(vel.length() / 20.0, 0.0, 1.0)
+	if track.roofed(s):
+		return
 	if weather.kind == "snow":
 		cockpit.totals.x += delta / 38.0 * moving
 	elif weather.kind == "rain":
@@ -1421,8 +1715,14 @@ func _present(delta: float) -> void:
 	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest):
 		if state in [State.DRIVE, State.OUT]:
 			ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1])
+	_tunnel = move_toward(_tunnel, 1.0 if track.roofed(s) else 0.0, delta * 1.6)
 	if weather.kind in ["rain", "snow"]:
 		var roofs: Array[Transform3D] = [body.global_transform * Transform3D(Basis.from_scale(Vector3(0.82, 0.66, 1.45)), Vector3(0, 0.95, 0.35))]
+		var here := track.index(s)
+		for step: int in [0, 6, 12]:
+			var q := mini(here + step, track.main.pos.size() - 1)
+			if track.main.roof[q]:
+				roofs.append(Transform3D(Basis(Vector3.UP, track.main.head[q]), track.main.pos[q] + Vector3.UP * 4.0) * Transform3D(Basis.from_scale(Vector3(9.5, 5.0, 15.0)), Vector3.ZERO))
 		for st in track.stations:
 			if absf(st["i"] * Track.STEP - s) < 90.0:
 				var at := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]])
@@ -1430,30 +1730,33 @@ func _present(delta: float) -> void:
 					roofs.append(at * Transform3D(Basis.from_scale(roof[1]), roof[0]))
 				break
 		weather.shelter(roofs)
-	var dark := 1.0 - weather.daylight
+	var dark := maxf(1.0 - weather.daylight, _tunnel * 0.9)
 	var strong: bool = setup["lamps"] != ""
 	_head_lamp.light_energy = clampf(dark * 1.4 - 0.1, 0.0, 1.0) * (30.0 if strong else 18.0)
 	_head_lamp.spot_range = 110.0 if strong else 72.0
 	_head_lamp.visible = _head_lamp.light_energy > 0.0
-	_cabin_lamp.light_energy = lerpf(1.1, 1.25, dark)
+	_cabin_lamp.light_energy = lerpf(2.3, 1.7, dark)
 	_cabin_lamp.light_color = Color(0.82, 0.88, 1.0).lerp(Color(1, 0.86, 0.66), dark)
 	_exit_flash = maxf(_exit_flash - delta, 0.0)
-	_shake = maxf(_shake - delta * 1.6, 0.0)
+	_knock = maxf(_knock - delta * 1.6, 0.0)
 	_camera(delta, inside)
 	_mirror_view(inside)
 	_tools()
+	_show_bay()
+	if state != State.PAUSE or coop.hosting or coop.guest:
+		events.update(delta)
 	_hand_and_cursor(inside)
 	_money_view(delta)
 	_pour = maxf(_pour - delta, 0.0)
 	sfx.ambience(delta, state in [State.DRIVE, State.OUT, State.GARAGE], inside, engine_on and _crank <= 0.0 and fuel > 0.0,
-		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "rain": weather.kind == "rain", "night": weather.daylight < 0.25, "pour": _pour > 0.0 or (drinking() and held.get("kind", "") == "nozzle")})
+		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "trail": track.main.dirt[track.index(s)] > 0.5, "rain": weather.kind == "rain", "night": weather.daylight < 0.25, "pour": _pour > 0.0 or (drinking() and (held.get("kind", "") == "nozzle" or not coop.holder(Coop.NOZZLE).is_empty()))})
 	var nitro_text := ""
 	if setup["nitro"] != "":
 		nitro_text = "%d s" % ceili(-_nitro) if _nitro < 0.0 else "%d%%" % int(_nitro / 3.0 * 100.0)
-	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": _pour, "gas": gas, "brake": brake, "mouth": _mouth_open,
+	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": _pour, "gas": gas, "brake": brake, "mouth": _mouth_open or coop.mates.values().any(func(m: Dictionary) -> bool: return m["mouth"]),
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
-		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, weather.daylight)})
+		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, 1.0 - dark)})
 	ui.hud(state in [State.DRIVE, State.OUT, State.GARAGE, State.PAUSE], dist, money, handbrake_on, state == State.GARAGE)
 	if state == State.DEAD:
 		_dead_t += delta
@@ -1476,7 +1779,7 @@ func _mirror_view(inside: bool) -> void:
 func _camera(delta: float, inside: bool) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var n := (mouse / view * 2.0 - Vector2.ONE).clampf(-1.0, 1.0)
-	var jolt := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.05
+	var jolt := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * maxf(_shake, _knock) * 0.05
 	if state == State.LOBBY:
 		var t := Time.get_ticks_msec() * 0.00012
 		var target := pos + Vector3(0, 0.8, 0)
@@ -1488,17 +1791,18 @@ func _camera(delta: float, inside: bool) -> void:
 			var edge := smoothstep(0.6, 0.97, absf(n.x))
 			var far := 0.8
 			# An der Zapfsäule bleibt der Blick dort, bis die Hand ganz nach links geht.
-			if station.is_empty() or vel.length() > 1.0 or n.x < -0.85:
+			var beside := _beside()
+			if beside == Vector3.ZERO or vel.length() > 1.0 or n.x < -0.85:
 				_pump_view = false
 			elif n.x > 0.8:
 				_pump_view = true
 			if _pump_view:
 				edge = 1.0
 				n.x = 1.0
-			if not station.is_empty() and n.x > 0.0:
-				var d := body.global_transform.affine_inverse() * _pump_frame().origin - Cockpit.EYE
+			if beside != Vector3.ZERO and n.x > 0.0:
+				var d := beside - Cockpit.EYE
 				far = clampf(atan2(d.x, -d.z), 0.8, 2.1)
-				pitch = lerpf(pitch, -0.16, edge)
+				pitch = lerpf(pitch, -0.16 if bay.is_empty() else 0.02, edge)
 			yaw = -signf(n.x) * edge * far
 			pitch -= smoothstep(0.75, 1.0, n.y) * 0.2
 		if grabbed == "handbrake":
@@ -1511,7 +1815,9 @@ func _camera(delta: float, inside: bool) -> void:
 		var spots := [[Vector3(-2.2, 2.5, -3.7), Vector3(0.3, 0.75, -0.7)], [Vector3(-4.4, 1.35, -0.3), Vector3(0, 0.95, 0.1)], [Vector3(-2.7, 1.8, 3.9), Vector3(0.1, 0.8, 0.7)]]
 		_glide(delta, spots[garage_view][0], spots[garage_view][1])
 	else:
-		_glide(delta, Vector3(out_side * 3.1, 1.1, n.x * 1.0 * -out_side), Vector3(0, 0.75, n.x * 1.6 * -out_side))
+		# Zur Motorhaube hin schwenkt der Blick nach vorn, damit man die Scheibe erreicht.
+		var nose := smoothstep(0.2, 0.75, n.x * out_side)
+		_glide(delta, Vector3(out_side * 3.1, 1.1, n.x * 1.0 * -out_side).lerp(Vector3(out_side * 2.0, 1.85, -3.0), nose), Vector3(0, 0.75, n.x * 1.6 * -out_side).lerp(Vector3(0, 0.95, -0.75), nose))
 
 
 func _holding(kind: String) -> bool:
@@ -1523,6 +1829,41 @@ func _glide(delta: float, from: Vector3, to: Vector3) -> void:
 	cam.global_transform = cam.global_transform.interpolate_with(goal, 1.0 - exp(-8.0 * delta))
 
 
+## Der nächste Automat an der Strecke.
+func _show_bay() -> void:
+	var hut := {}
+	for b in track.bays:
+		if b["kind"] == "shop" and b["i"] < track.main.pos.size() - 2 and (hut.is_empty() or absf(b["i"] * Track.STEP - s) < absf(hut["i"] * Track.STEP - s)):
+			hut = b
+	shop.visible = not hut.is_empty() and absf(hut["i"] * Track.STEP - s) < 480.0
+	if shop.visible:
+		shop.display(hut, track.bay_frame(hut["i"]), cam.global_position, get_process_delta_time(), 1.0 - weather.daylight)
+	# Was der Alte sagt, steht für alle im Auto oben im Bild.
+	var words: String = bay["say"] if not bay.is_empty() and bay["kind"] == "shop" and bay["st"] == 2 else ""
+	if words != _spoken:
+		_spoken = words
+		if words != "":
+			ui.toast("Der alte Kauz", words, 4.0 + words.length() * 0.06)
+	# Der Laster ohne Benzin steht nur während des Auftrags da.
+	var at: int = job[3] if not job.is_empty() and job[0] == "parcel" else _truck_at
+	if at >= 0 and at * Track.STEP < s - 160.0:
+		at = -1
+	if at != _truck_at:
+		_truck_at = at
+		if at >= 0:
+			track.obstacles.append({"pos": track.place_frame(-at) * Vector3(1.15, 0, -0.4), "head": track.main.head[at], "half": Vector2(1.2, 3.9), "i": at, "name": "den Laster"})
+	_truck.visible = _truck_at >= 0
+	if _truck.visible:
+		_truck.global_transform = track.place_frame(-_truck_at)
+	var best := {}
+	for b in track.bays:
+		if b["kind"] == "slots" and b["i"] < track.main.pos.size() - 2 and (best.is_empty() or absf(b["i"] * Track.STEP - s) < absf(best["i"] * Track.STEP - s)):
+			best = b
+	slots.visible = not best.is_empty() and absf(best["i"] * Track.STEP - s) < 480.0
+	if slots.visible:
+		slots.display(best, track.bay_frame(best["i"]), weather.daylight)
+
+
 func _tools() -> void:
 	var show := state == State.DRIVE and not station.is_empty()
 	_nozzle.visible = show
@@ -1532,6 +1873,11 @@ func _tools() -> void:
 	var frame := _pump_frame()
 	if held.get("kind", "") != "nozzle":
 		_nozzle.global_transform = frame * Transform3D(Basis(Vector3.UP, PI / 2).scaled(Vector3.ONE * 2.4), Vector3(-0.46, 1.36, 0.4))
+		# Hält ein anderer den Zapfhahn, hängt er an dessen Hand.
+		var m := coop.holder(Coop.NOZZLE)
+		if not m.is_empty():
+			var h: Hand = m["hand"]
+			_nozzle.global_transform = body.global_transform * Transform3D(h.basis.orthonormalized(), h.position + Vector3(0, 0, -0.04))
 	var a := frame * Vector3(-0.36, 0.45, 0.45)
 	var b := _nozzle.global_position - _nozzle.global_basis.y.normalized() * 0.1
 	var d := b - a
@@ -1565,12 +1911,33 @@ func _hand_and_cursor(inside: bool) -> void:
 		hint = HINTS.get(id, "")
 		if id.begins_with("exit"):
 			hint = "Aussteigen" if handbrake_on and vel.length() < 0.6 else "Zieh die Handbremse, um auszusteigen"
+		if not bay.is_empty() and bay["kind"] == "shop" and _looking_at_pump() and id in ["", "glass", "exit_r"]:
+			hint = ""
+			target = r[0] + r[1] * 1.1
+			if _spot_near(shop.bell(), 80.0):
+				hint = "Klingeln"
+				target = body.to_local(shop.bell()) - r[1] * 0.1
+			elif bay["st"] == 2 and bay["offer"] != "" and _spot_near(shop.slip(), 110.0):
+				hint = "Auftrag annehmen: " + Jobs.JOBS[bay["offer"]]["title"]
+				target = body.to_local(shop.slip()) - r[1] * 0.08
+		if not bay.is_empty() and bay["kind"] == "slots" and _looking_at_pump() and id in ["", "glass", "exit_r"]:
+			hint = ""
+			target = r[0] + r[1] * 1.1
+			if bay["st"] == 0 and _spot_near(slots.global_transform * Slots.BUTTON, 75.0):
+				hint = "Knopf drücken"
+				target = body.to_local(slots.global_transform * Slots.BUTTON) - r[1] * 0.1
+			elif bay["st"] == 2:
+				hint = "Greif den Spender und zieh ihn nach unten"
+				if _spot_near(slots.handle(), 110.0):
+					target = body.to_local(slots.handle()) - r[1] * 0.08
 		if not station.is_empty() and _looking_at_pump() and id in ["", "glass", "exit_r"]:
 			hint = "Zapfhahn" if _near(_nozzle, 90.0) else ""
 			target = r[0] + r[1] * 0.7
 		for it in _items:
-			if _near(it["node"], 95.0):
-				hint = {"money": "Greifen und auf den Stapel unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen"}[it["kind"]]
+			if _near(it["node"], 95.0) and _reachable(it):
+				hint = {"money": "Greifen und auf den Stapel unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen", "crow": "Packen und hinauswerfen", "dog": "Den Hund mitnehmen" if it.has("spot") else "Schraube", "radio": "Das alte Radio", "parcel": "Das Paket für den Alten", "eggs": "Rohe Eier: nicht anstoßen", "note": "Freddys Zettel: Fang ihn für den Alten"}[it["kind"]]
+				if held.is_empty() and it["kind"] in Jobs.REST and not bay.is_empty() and bay["kind"] == "shop":
+					hint = "Nimm es und leg es auf die Theke" if not it.has("spot") else "Mitnehmen"
 				target = it["node"].position - r[1] * 0.08
 		match grabbed:
 			"wheel":
@@ -1591,6 +1958,10 @@ func _hand_and_cursor(inside: bool) -> void:
 				basis = basis * Basis(Vector3.BACK, -_key_turn * 1.1)
 				hand.target_curl = 0.75
 				hint = "Nach rechts ziehen zum Starten" if not engine_on else "Motor läuft"
+			"drawer":
+				target = body.to_local(slots.handle()) - r[1] * 0.06
+				hand.target_curl = 0.8
+				hint = "Nach unten ziehen"
 			"handbrake":
 				target = cockpit.handbrake.transform * Vector3(0, 0.055, -0.15)
 				hand.target_curl = 0.8
@@ -1639,8 +2010,10 @@ func _hand_and_cursor(inside: bool) -> void:
 		hint = hit["hint"]
 		target = hit["pos"] - r[1] * 0.1
 		var over_wheel := body.to_global(PlayerCar.WHEEL_POS[maxi(hit["wheel"], 0)] + Vector3(out_side * 0.2, 0.52, 0))
+		if hit["glass"]:
+			over_wheel = body.to_global(Vector3(0.45 * out_side, 1.75, -0.7))
 		ui.note(hit["count"], cam.unproject_position(over_wheel) if hit["count"] != "" else Vector2.ZERO)
-		hand.target_curl = 1.0 if hit["wheel"] >= 0 and damage[hit["wheel"]] > 0 else 0.12
+		hand.target_curl = 1.0 if hit["glass"] or (hit["wheel"] >= 0 and damage[hit["wheel"]] > 0) else 0.12
 	var follow := 1.0 - exp(-28.0 * get_process_delta_time())
 	hand.position = hand.position.lerp(target, follow if hand.position.distance_to(target) < 3.0 else 1.0)
 	hand.basis = hand.basis.orthonormalized().slerp(basis.orthonormalized(), follow)
@@ -1651,7 +2024,7 @@ func _hand_and_cursor(inside: bool) -> void:
 # --- Draußen ---
 
 func _pick_outside(r: Array[Vector3]) -> Dictionary:
-	var out := {"wheel": -1, "door": false, "hint": "", "pos": r[0] + r[1] * 2.4, "count": ""}
+	var out := {"wheel": -1, "glass": false, "door": false, "hint": "", "pos": r[0] + r[1] * 2.4, "count": ""}
 	for i in 4:
 		var w := PlayerCar.WHEEL_POS[i]
 		if w.x * out_side < 0.0:
@@ -1665,6 +2038,14 @@ func _pick_outside(r: Array[Vector3]) -> Dictionary:
 				out["count"] = str(hurt[i])
 			else:
 				out["hint"] = "Rad in Ordnung"
+			return out
+	if cracks > 0:
+		var pane: Variant = AABB(Vector3(-0.72, 0.98, -1.0), Vector3(1.44, 0.6, 0.72)).intersects_ray(r[0], r[1])
+		if pane != null:
+			out["glass"] = true
+			out["pos"] = pane
+			out["hint"] = "Scheibe gesprungen, draufschlagen"
+			out["count"] = str(cracks)
 			return out
 	var door: Variant = AABB(Vector3(-0.85, 0.4, -0.8), Vector3(1.7, 1.1, 1.4)).intersects_ray(r[0], r[1])
 	if door != null:
@@ -1683,12 +2064,24 @@ func _press_outside() -> void:
 	if hit["door"]:
 		_enter_car()
 		return
-	var i: int = hit["wheel"]
-	if i < 0 or damage[i] == 0:
+	var i: int = 4 if hit["glass"] else hit["wheel"]
+	if i < 0 or (i < 4 and damage[i] == 0):
 		return
 	hand.punch = 1.0
-	_shake = 0.2
+	_knock = 0.2
 	act("hit", [float(i)])
+
+
+func _hit_glass() -> void:
+	if cracks == 0:
+		return
+	cracks -= 1
+	Sfx.play("thud", 0.0, randf_range(1.3, 1.6))
+	cockpit.glass.set_shader_parameter("crack", float(cracks))
+	if cracks == 0:
+		Sfx.play("coin")
+		if damage.max() == 0:
+			shout("Alles repariert", "Steig wieder ein und fahr weiter")
 
 
 func _hit_wheel(i: int) -> void:
@@ -1717,6 +2110,7 @@ func on_room_ready() -> void:
 
 
 func on_room_closed(text: String) -> void:
+	_own_gearbox_back()
 	_new_run()
 	state = State.LOBBY
 	_show_lobby(text)
@@ -1729,32 +2123,35 @@ func on_mates_changed() -> void:
 		ui.toast("%d Hände im Auto" % coop.players(), "", 3.0)
 
 
-func follow_lobby() -> void:
+func follow_lobby(text := "") -> void:
 	_new_run()
-	_to_lobby()
+	state = State.LOBBY
+	_show_lobby(text)
 
 
 ## Gast: gleiche Strecke wie der Host aufbauen und einsteigen.
 func follow_start(new_seed: int, swaps: Array, at_s: float) -> void:
 	_new_run(new_seed)
-	for i in _items:
-		i["node"].queue_free()
-	_items.clear()
+	if _my_gearbox < 0:
+		_my_gearbox = options["gearbox"]
 	track.replay(at_s, swaps)
+	track.cap = track.main.pos.size()
 	s = at_s
 	pos = track.at(s, lat)
 	track.update(s, true)
 	ui.close()
 	state = State.DRIVE
 	_past.clear()
-	_moved = [0.0, 0.0, 0.0, 0.0, 0.0]
-	_error = [0.0, 0.0, 0.0, 0.0, 0.0]
+	_sim = [s, lat, 0.0, 0.0, 0.0, 0.0, 0.0]
+	_off = [0.0, 0.0, 0.0, 0.0]
 	ui.toast("Du fährst mit", "Ihr teilt euch ein Auto. Sprecht ab, wer lenkt und wer Gas gibt")
 
 
 ## Gast: Das Auto fährt hier mit den eigenen Eingaben sofort mit, statt auf den Host zu warten.
-## Trifft dessen Stand ein, wird er mit dem eigenen Stand von genau damals verglichen und der Unterschied weich ausgeglichen.
+## Jeder Stand des Hosts gilt für einen Augenblick, der schon etwas her ist. Von dort aus werden die eigenen Eingaben
+## seitdem noch einmal gerechnet. Bleibt ein Unterschied zum Bild, wird er weich ausgeblendet statt zu springen.
 func _follow(delta: float) -> void:
+	_load_sim()
 	gas = 0.0
 	brake = 0.0
 	if state == State.DRIVE:
@@ -1765,111 +2162,197 @@ func _follow(delta: float) -> void:
 	own_gas = gas > 0.0
 	own_brake = brake > 0.0
 	if not coop.synced:
+		_sim[4] = steer
 		return
 	var t := coop.target
+	var fresh := coop.fresh_car
 	if coop.fresh_world:
 		_read_world(t)
-	if coop.fresh_car:
+	if fresh:
 		_read_car(t)
-	if t["hg"] or coop.grabbing("gas"):
-		gas = 1.0
-	if t["hbr"] or coop.grabbing("brake"):
-		brake = 1.0
-	if track.replay(t["s"], t["swaps"]):
-		# Der andere Ast der Gabelung ist jetzt die Hauptstraße, alte Vergleichswerte gelten nicht mehr.
-		var p := track.project(pos, s)
-		s = p.x
-		lat = p.y
-		_past.clear()
-		_error = [0.0, 0.0, 0.0, 0.0, 0.0]
-	if t["fall"]:
-		var k := 1.0 - exp(-12.0 * delta)
-		s = lerpf(s, t["s"], k)
-		lat = lerpf(lat, t["lat"], k)
-		head = lerp_angle(head, track.heading(s) + t["rh"], k)
-		vel = Track.dir(head) * float(t["v"])
-		_past.clear()
-	else:
-		var steps := 2 if delta > 0.02 else 1
-		for i in steps:
-			_drive(delta / steps)
-		if coop.fresh_car and int(t["at"]) > 0 and int(t["sw"]) == track.swaps.size():
-			_compare(t)
-		var k := 1.0 - exp(-9.0 * delta)
-		var step := []
-		for i in 5:
-			var d: float = _error[i] * k
-			step.append(d)
-			_error[i] -= d
-			_moved[i] += d
-		s += step[0]
-		lat += step[1]
-		head += track.heading(s) - track.heading(s - step[0]) + step[2]
-		vel += Track.dir(head) * step[3]
-		steer = clampf(steer + step[4], -MAX_STEER, MAX_STEER)
-		_past.append([Time.get_ticks_msec(), _state_now()])
-		if _past.size() > 200:
-			_past.pop_front()
-	pos = track.at(s, lat) + Vector3.UP * t["fy"]
+	coop.fresh_car = false
+	coop.fresh_world = false
+	var turned: float = coop.steered - _steered
+	_steered = coop.steered
+	_note(delta, turned)
+	if fresh and int(t["at"]) > 0:
+		_rewind(t, delta)
+	elif t["fall"] > 0.0:
+		_fall += delta
+	elif Coop.now() - coop.heard < 700:
+		_pedals(own_gas, own_brake)
+		_move(delta, true)
+	_sim = [s, lat, wrapf(head - track.heading(s), -PI, PI), vel.dot(Track.dir(head)), steer, vel.dot(Track.side(head)), swing]
+	_pedals(own_gas, own_brake)
+	# Ab hier zählt, was man sieht.
+	var k := exp(-4.0 * delta)
+	for i in 4:
+		_off[i] *= k
+	s += _off[0]
+	lat += _off[1]
+	head = track.heading(s) + _sim[2] + _off[2]
+	steer = clampf(steer + _off[3], -MAX_STEER, MAX_STEER)
+	vel = Track.dir(head) * float(_sim[3]) + Track.side(head) * float(_sim[5])
+	_fy = lerpf(_fy, t["fy"], 1.0 - exp(-18.0 * delta)) if t["fall"] > 0.0 else 0.0
+	pos = track.at(s, lat) + Vector3.UP * _fy
 	if Vector2(pos.x, pos.z).length() > 2500.0:
 		var off := -pos
 		track.shift(off)
 		pos += off
 	track.update(s)
-	traffic.follow(t["cars"], delta, coop.fresh_world, coop.lead)
-	coop.fresh_car = false
-	coop.fresh_world = false
-	_find_station()
+	traffic.follow(t.get("traffic", []), delta, coop.fresh_cars, coop.lead)
+	coop.fresh_cars = false
+	if state in [State.DRIVE, State.OUT, State.GARAGE]:
+		_station_hints()
+	else:
+		_find_station()
+	for b in track.bays:
+		if b["st"] == 1 and b["kind"] == "slots":
+			b["t"] += delta
+	_drink_t = maxf(_drink_t, 0.0)
 	var k2 := 1.0 - exp(-14.0 * delta)
 	for it in _items:
-		if held.get("item", {}).get("id", -1) != it["id"]:
-			if it.get("pouring", 0.0) > 0.0:
-				_pose_pour(it["node"], 1.0, it["pouring"], delta)
-				_pour = 0.12 if it["pouring"] < CAN_FUEL - 0.5 else 0.0
-				continue
-			it["node"].position = it["node"].position.lerp(it["goal"], k2)
-			it["node"].rotation += Vector3(1.3, 2.1, 0.8) * delta * (1.0 if it["kind"] == "money" else 0.0)
+		if held.get("item", {}).get("id", -1) == it["id"]:
+			continue
+		var n: Node3D = it["node"]
+		if it.get("pouring", 0.0) > 0.0:
+			it["pour"] = it.get("pour", 0.0) + delta
+			_pose_pour(n, smoothstep(0.0, 0.55, it["pour"]), it["pouring"], delta)
+			_pour = 0.12 if it["pour"] > 0.6 and it["pouring"] > 0.8 else 0.0
+			continue
+		if it.has("spot"):
+			_lay(it)
+			continue
+		var at: Vector3 = it["goal"]
+		# Hält es ein anderer, klebt es an dessen Hand.
+		if it.get("by", "") != "":
+			for id: String in coop.mates:
+				if id == it["by"]:
+					at = coop.mates[id]["hand"].position + Vector3(0, 0, -0.05)
+		n.position = n.position.lerp(at, k2)
+		n.basis = Basis(n.basis.get_rotation_quaternion().slerp(it["turn"], k2))
 
 
-## Eigener Verlauf als [Zeit, Werte ohne Korrekturen], Summe der Korrekturen, noch offener Unterschied.
-## Werte: Strecke, Seite, Winkel zur Straße, Tempo, Lenkung.
+## Der gerechnete Stand (Strecke, Seite, Winkel zur Straße, Tempo, Lenkung) und wie weit das Bild davon noch abweicht.
+var _sim: Array = [START_S, 6.2, 0.0, 0.0, 0.0, 0.0, 0.0]
+var _off: Array = [0.0, 0.0, 0.0, 0.0]
+## Eigene Eingaben der letzten Zeit: [Ende in ms, Dauer, gelenkt, Gas, Bremse]
 var _past: Array = []
-var _moved: Array = [0.0, 0.0, 0.0, 0.0, 0.0]
-var _error: Array = [0.0, 0.0, 0.0, 0.0, 0.0]
+var _steered := 0.0
+var _fy := 0.0
 
 
-func _state_now() -> Array:
-	var now := [s, lat, wrapf(head - track.heading(s), -PI, PI), vel.dot(Track.dir(head)), steer]
-	for i in 5:
-		now[i] -= _moved[i]
-	return now
+func _load_sim() -> void:
+	s = _sim[0]
+	lat = _sim[1]
+	head = track.heading(s) + _sim[2]
+	vel = Track.dir(head) * float(_sim[3]) + Track.side(head) * float(_sim[5])
+	steer = _sim[4]
+	swing = _sim[6]
+	pos = track.at(s, lat)
 
 
-func _compare(t: Dictionary) -> void:
-	var at: int = t["at"]
-	var i := _past.size() - 1
-	while i > 0 and _past[i][0] > at:
-		i -= 1
-	var host := [t["s"], t["lat"], t["rh"], t["v"], t["steer"]]
-	if i < 0 or absf(t["s"] - s) > 25.0:
-		s = t["s"]
-		lat = t["lat"]
-		head = track.heading(s) + t["rh"]
-		vel = Track.dir(head) * float(t["v"])
-		steer = t["steer"]
-		_past.clear()
-		_error = [0.0, 0.0, 0.0, 0.0, 0.0]
+## Kurze Bilder werden zusammengefasst, das spart beim Nachrechnen Zeit.
+func _note(delta: float, turned: float) -> void:
+	var last: Array = _past[-1] if not _past.is_empty() else []
+	if not last.is_empty() and last[1] + delta < 0.017 and last[3] == own_gas and last[4] == own_brake:
+		last[0] = Coop.now()
+		last[1] += delta
+		last[2] += turned
+	else:
+		_past.append([Coop.now(), delta, turned, own_gas, own_brake])
+	while _past.size() > 1 and _past[0][0] < Coop.now() - 1000:
+		_past.pop_front()
+
+
+func _pedals(own_g: bool, own_b: bool) -> void:
+	gas = 1.0 if own_g or coop.target["hg"] or coop.grabbing("gas") else 0.0
+	brake = 1.0 if own_b or coop.target["hbr"] or coop.grabbing("brake") else 0.0
+
+
+func _move(delta: float, live: bool) -> void:
+	var steps := maxi(ceili(delta / 0.02), 1)
+	for i in steps:
+		_drive(delta / steps, live)
+		_touch()
+
+
+func _rewind(t: Dictionary, delta: float) -> void:
+	var seen := [s + _off[0], lat + _off[1], wrapf(head - track.heading(s), -PI, PI) + _off[2], steer + _off[3]]
+	# Das Bild, das jetzt gezeichnet wird, wäre ohne neuen Stand schon ein Stück weiter.
+	seen[0] += (_sim[3] * cos(_sim[2]) + _sim[5] * sin(_sim[2])) * delta
+	seen[1] += (_sim[5] * cos(_sim[2]) - _sim[3] * sin(_sim[2])) * delta
+	s = t["s"]
+	lat = t["lat"]
+	head = track.heading(s) + t["rh"]
+	vel = Track.dir(head) * float(t["v"]) + Track.side(head) * float(t["vr"])
+	swing = t["swing"]
+	steer = t["steer"]
+	pos = track.at(s, lat)
+	_fall = t["fall"]
+	if _fall == 0.0:
+		var keep := [rpm, fuel, _crank, _scrape_t, _slide_t, _slip, _shake]
+		for e: Array in _past:
+			var left := minf(e[0] - int(t["at"]), e[1] * 1000.0) / 1000.0
+			if left <= 0.0:
+				continue
+			steer = clampf(steer + e[2] * left / maxf(e[1], 0.001), -MAX_STEER, MAX_STEER)
+			_pedals(e[3], e[4])
+			_move(left, false)
+		rpm = keep[0]
+		fuel = keep[1]
+		_crank = keep[2]
+		_scrape_t = keep[3]
+		_slide_t = keep[4]
+		_slip = keep[5]
+		_shake = keep[6]
+		# Was nur im echten Bild zählt: Motordrehzahl, Rütteln, rollende Räder.
+		outside.roll(vel.dot(Track.dir(head)) * delta / 0.33)
+		rpm = lerpf(rpm, clampf(0.12 + vel.length() / 30.0 * 0.75 + (0.12 if own_gas else 0.0), 0.0, 1.1) if engine_on and _crank <= 0.0 else 0.0, 1.0 - exp(-4.0 * delta))
+		if surface == "gravel":
+			_shake = maxf(_shake, vel.length() * 0.012)
+		elif track.main.dirt[track.index(s)] > 0.5:
+			_shake = maxf(_shake, vel.length() * 0.0035)
+	_off = [seen[0] - s, seen[1] - lat, wrapf(seen[2] - wrapf(head - track.heading(s), -PI, PI), -PI, PI), seen[3] - steer]
+	if absf(_off[0]) > 15.0:
+		_off = [0.0, 0.0, 0.0, 0.0]
+
+
+## Gast: an Hindernissen und Autos genauso abprallen wie beim Host, ohne Schaden zu berechnen. Den meldet der Host.
+func _touch() -> void:
+	if state == State.GARAGE:
 		return
-	var a: Array = _past[i]
-	var b: Array = _past[mini(i + 1, _past.size() - 1)]
-	var f := clampf(float(at - a[0]) / maxf(b[0] - a[0], 1.0), 0.0, 1.0)
-	for n in 5:
-		_error[n] = host[n] - (lerpf(a[1][n], b[1][n], f) + _moved[n])
-	_error[2] = wrapf(_error[2], -PI, PI)
+	var here := Vector2(pos.x, pos.z)
+	for o in track.obstacles:
+		_push_off(Traffic.overlap(here, head, CAR_HALF, Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"]), Vector3.ZERO)
+	for c in traffic.cars:
+		if absf(c["s"] - s) < 12.0 and c["ghost"] <= 0.0:
+			_push_off(Traffic.overlap(here, head, CAR_HALF, Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"]), Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"])
+
+
+func _push_off(push: Vector2, other: Vector3) -> void:
+	if push == Vector2.ZERO:
+		return
+	var n := Vector3(push.x, 0, push.y)
+	pos += n
+	n = n.normalized()
+	vel += n * maxf(-(vel - other).dot(n), 0.0) * 1.15
+	var p := track.project(pos, s)
+	s = p.x
+	lat = p.y
 
 
 func _read_car(t: Dictionary) -> void:
 	coop.show_hands(str(coop.net.myId()))
+	if t["swaps"].size() != track.swaps.size() and track.replay(t["s"], t["swaps"]):
+		# Der andere Ast der Gabelung ist jetzt die Hauptstraße: eigenen Stand darauf umrechnen.
+		traffic.swap_paths()
+		var seen := track.at(s + _off[0], lat + _off[1], true)
+		var p := track.project(seen, s)
+		_off[0] = p.x - s
+		_off[1] = p.y - lat
+	track.cap = int(t["n"])
+	_shake = maxf(_shake, t["shk"])
 	if coop.settled("gear", false):
 		gear = int(t["gear"])
 		_lever_pos = t["lev"]
@@ -1894,7 +2377,10 @@ func _read_world(t: Dictionary) -> void:
 	dist = t["dist"]
 	if coop.settled("radio", true):
 		sfx.follow_radio(t["radio"][0], int(t["radio"][1]), t["radio"][2])
-	weather.hour = t["hour"]
+	if absf(weather.hour - t["hour"]) > 0.03:
+		weather.hour = t["hour"]
+	if absf(weather.wet - t["wet"]) > 0.05:
+		weather.wet = t["wet"]
 	if weather.kind != t["w"]:
 		weather.set_weather(t["w"])
 		ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1])
@@ -1907,7 +2393,7 @@ func _read_world(t: Dictionary) -> void:
 		for i in 4:
 			damage[i] = 2 if hurt[i] > HURT_LOOSE else (1 if hurt[i] > 0 else 0)
 		outside.show_damage(damage, hurt)
-	if int(t["crack"]) != cracks:
+	if int(t["crack"]) != cracks and coop.settled("hurt", true):
 		cracks = int(t["crack"])
 		cockpit.glass.set_shader_parameter("crack", float(cracks))
 	if setup != t["setup"]:
@@ -1915,18 +2401,56 @@ func _read_world(t: Dictionary) -> void:
 		outside.apply(setup)
 		if state == State.GARAGE:
 			_show_garage()
+	if coop.settled("bay", true):
+		for d: Array in t["bays"]:
+			for b in track.bays:
+				if b["i"] == int(d[0]):
+					if b["st"] != int(d[1]) or absf(b["t"] - d[3]) > 0.4:
+						b["t"] = d[3]
+					b["st"] = int(d[1])
+					b["win"] = str(d[2])
+					b["pull"] = maxf(b["pull"], d[4])
+					b["offer"] = str(d[5]) if Jobs.JOBS.has(d[5]) else ""
+					b["say"] = str(d[6]).left(260)
+	for b in track.bays:
+		if b["kind"] == "shop" and b["st"] > 0 and not t["bays"].any(func(d: Array) -> bool: return int(d[0]) == b["i"]):
+			b["st"] = 0
+			b["say"] = ""
+			b["offer"] = ""
+	jobs_done = int(t["jobs"])
+	job = [] if t["job"].is_empty() or not Jobs.JOBS.has(t["job"][0]) else [str(t["job"][0]), int(t["job"][1]), int(t["job"][2]), int(t["job"][3])]
+	for d: Array in t["falls"]:
+		for f in track.falls:
+			if f["i"] == int(d[0]) and f["t"] <= 0.0:
+				f["t"] = maxf(float(d[1]), 0.001)
 	var seen := {}
 	for d: Array in t["items"]:
 		var it := _item(d[0])
 		var p := Vector3(d[2], d[3], d[4])
+		var turn := Basis.from_euler(Vector3(d[5], d[6], d[7])).get_rotation_quaternion()
 		if it.is_empty():
 			if not coop.settled("items", true):
 				continue
-			it = {"id": int(d[0]), "kind": d[1], "node": _item_node(d[1]), "goal": p}
+			it = {"id": int(d[0]), "kind": d[1], "node": _item_node(d[1])}
 			it["node"].position = p
+			it["node"].basis = Basis(turn)
 			_items.append(it)
 		it["goal"] = p
-		it["pouring"] = float(d[6])
+		it["turn"] = turn
+		it["pouring"] = float(d[9])
+		it["feed"] = float(d[9])
+		if d[10] is Array and coop.settled("items", true):
+			it["bay"] = int(d[10][0])
+			it["spot"] = Vector3(d[10][1], d[10][2], d[10][3])
+			if d[10][4]:
+				it["home"] = it["spot"]
+		elif coop.settled("items", true):
+			it.erase("spot")
+		if coop.settled("items", true):
+			it["by"] = str(d[8])
+			# Jemand anderes war schneller.
+			if held.get("item", {}).get("id", -1) == it["id"] and d[8] != str(coop.net.myId()):
+				held = {}
 		seen[it["id"]] = true
 	for it: Dictionary in _items.duplicate():
 		if not seen.has(it["id"]):
