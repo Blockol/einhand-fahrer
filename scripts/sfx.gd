@@ -1,12 +1,27 @@
 class_name Sfx
 extends Node
-## Alle Töne werden beim Start berechnet. Eigene Radiomusik kommt aus res://radio.
+## Aufnahmen aus res://sounds, einige kleine Töne werden berechnet. Eigene Radiomusik kommt aus res://radio.
 
 const RATE := 22050
 static var _me: Sfx
 static var on_play := Callable()
 
-var engine := AudioStreamPlayer.new()
+## Jeder Name kann mehrere Aufnahmen haben, sie wechseln sich zufällig ab. Zweiter Wert: Lautstärke.
+const TAKES := {
+	"horn": [["hupe"], 0.0], "crash": [["crash_1", "crash_2"], 3.0], "tap": [["stoss_klein"], 0.0], "bump": [["stoss_mittel"], 0.0],
+	"door_open": [["tuer_auf_1", "tuer_auf_2"], 0.0], "door_close": [["tuer_zu_1", "tuer_zu_2"], 0.0],
+	"start": [["motorstart"], 0.0], "gear": [["gang"], 0.0], "brake_on": [["handbremse_1", "handbremse_2"], 0.0], "brake_off": [["handbremse_los"], -2.0],
+	"tires": [["reifen_1", "reifen_2", "reifen_3"], -5.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
+	"radio_on": [["radio_an"], -4.0], "radio_off": [["radio_aus"], -4.0], "forest": [["nachtwald"], -18.0], "cricket": [["grille"], -22.0],
+}
+const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht"}
+const SILENT := -60.0
+
+var _loops := {}
+var _last_take := {}
+var _forest_t := 60.0
+var _night_calls: Array = []
+var _cricket_t := 12.0
 var radio := AudioStreamPlayer.new()
 var tape := AudioStreamPlayer.new()
 var radio_on := false
@@ -30,16 +45,23 @@ func _ready() -> void:
 	_sounds["gulp"] = _make(0.22, func(t: float) -> float: return sin(TAU * (150.0 * t + 900.0 * t * t)) * sin(minf(t / 0.22, 1.0) * PI) * 0.8)
 	_sounds["burp"] = _make(0.45, func(t: float) -> float: return signf(sin(TAU * (95.0 - 40.0 * t) * t)) * (0.6 + 0.4 * sin(t * 150.0)) * sin(t / 0.45 * PI) * 0.35)
 	_sounds["wipe"] = _make(0.16, func(t: float) -> float: return randf_range(-0.22, 0.22) * sin(t / 0.16 * PI))
-	var loop := _make(0.5, func(t: float) -> float:
-		var v := 0.0
-		for h in 6:
-			v += sin(TAU * 40.0 * (h + 1) * t + h) / (h + 1.5)
-		return v * 0.35)
-	loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	loop.loop_end = loop.data.size() / 2
-	engine.stream = loop
-	engine.volume_db = -60
-	add_child(engine)
+	for sound: String in TAKES:
+		var list: Array[AudioStream] = []
+		for file: String in TAKES[sound][0]:
+			if ResourceLoader.exists("res://sounds/%s.ogg" % file):
+				list.append(load("res://sounds/%s.ogg" % file))
+		if not list.is_empty():
+			_sounds[sound] = list
+	for sound: String in LOOPS:
+		if not ResourceLoader.exists("res://sounds/%s.ogg" % LOOPS[sound]):
+			continue
+		var p := AudioStreamPlayer.new()
+		var stream: AudioStreamOggVorbis = load("res://sounds/%s.ogg" % LOOPS[sound])
+		stream.loop = true
+		p.stream = stream
+		p.volume_db = SILENT
+		add_child(p)
+		_loops[sound] = p
 
 	# Kleiner Autolautsprecher: wenig Bass, Höhen weg, leicht übersteuert.
 	var bus := AudioServer.bus_count
@@ -123,9 +145,18 @@ func _melody() -> AudioStreamWAV:
 
 ## Jeden Ton einmal unhörbar abspielen, damit der erste echte nicht ruckelt.
 func warm_up() -> void:
+	var all: Array[AudioStream] = []
 	for sound: String in _sounds:
+		if _sounds[sound] is Array:
+			all.append_array(_sounds[sound])
+		else:
+			all.append(_sounds[sound])
+	for p: AudioStreamPlayer in _loops.values():
+		p.volume_db = -80
+		p.play()
+	for stream in all:
 		var p := AudioStreamPlayer.new()
-		p.stream = _sounds[sound]
+		p.stream = stream
 		p.volume_db = -80
 		add_child(p)
 		p.finished.connect(p.queue_free)
@@ -137,25 +168,88 @@ static func play(sound: String, db := 0.0, pitch := 1.0) -> void:
 		return
 	if on_play.is_valid():
 		on_play.call(sound, db, pitch)
+	_me._start(sound, db, pitch)
+
+
+## Nur hier hörbar, wird nicht an Mitspieler geschickt.
+func _start(sound: String, db: float, pitch: float) -> AudioStreamPlayer:
+	if not _sounds.has(sound):
+		return null
 	var p := AudioStreamPlayer.new()
-	p.stream = _me._sounds[sound]
+	if _sounds[sound] is Array:
+		var list: Array = _sounds[sound]
+		var i := randi() % list.size()
+		if list.size() > 1 and i == _last_take.get(sound, -1):
+			i = (i + 1) % list.size()
+		_last_take[sound] = i
+		p.stream = list[i]
+		db += TAKES[sound][1]
+	else:
+		p.stream = _sounds[sound]
 	p.volume_db = db - 6.0
 	p.pitch_scale = pitch
-	_me.add_child(p)
+	add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()
+	return p
 
 
-func set_engine(running: bool, rpm: float) -> void:
-	if running and not engine.playing:
-		engine.play()
-	engine.volume_db = lerpf(engine.volume_db, (-22.0 + rpm * 7.0) if running else -60.0, 0.1)
-	engine.pitch_scale = 0.7 + rpm * 1.6
+## Blendet jeden Dauerton weich ein und aus. soft: je kleiner, desto langsamer der Übergang.
+func _loop(sound: String, db: float, delta: float, pitch := 1.0, soft := 3.5) -> void:
+	if not _loops.has(sound):
+		return
+	var p: AudioStreamPlayer = _loops[sound]
+	if db > SILENT and not p.playing:
+		p.volume_db = -45.0
+		p.play()
+	p.volume_db = lerpf(p.volume_db, db, 1.0 - exp(-soft * delta))
+	p.pitch_scale = pitch
+	if db <= SILENT and p.playing and p.volume_db < -52.0:
+		p.stop()
+
+
+## Dauergeräusche mischen. here: in der Fahrt (nicht im Menü), inside: im Auto, engine: Motor läuft.
+func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionary) -> void:
+	var v: float = g["speed"]
+	var rolling := clampf(v / 5.0, 0.0, 1.0)
+	var push: float = clampf(g["gas"], 0.0, 1.0)
+	engine = engine and here
+	_loop("idle_in", lerpf(-24.0, -44.0, maxf(rolling, push)) if engine and inside else SILENT, delta)
+	_loop("idle_out", -24.0 if engine and not inside else SILENT, delta)
+	var pitch: float = 0.78 + g["rpm"] * 0.42
+	var moving := engine and inside and (rolling > 0.02 or push > 0.0)
+	_loop("drive", lerpf(-30.0, -11.0, rolling) - push * 5.0 if moving else SILENT, delta, pitch)
+	_loop("push", lerpf(-16.0, -8.0, rolling) if moving and push > 0.05 else SILENT, delta, pitch)
+	_loop("air", lerpf(-40.0, -20.0, clampf((v - 6.0) / 24.0, 0.0, 1.0)) if here and inside and v > 6.0 else SILENT, delta)
+	_loop("stones", lerpf(-22.0, -5.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["stones"] and v > 1.0 else SILENT, delta, 0.9 + minf(v, 25.0) * 0.012)
+	_loop("rain", (-12.0 if inside else -15.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
+	_loop("wind", (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
+	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
+	# Grillen und Tierrufe: leise, selten und mit zufälligen Pausen, aber nie ohne den ruhigen Nachtklang darunter.
+	var bed: AudioStreamPlayer = _loops.get("night")
+	var night_heard: bool = here and g["night"] and bed != null and bed.playing and bed.volume_db > -40.0
+	for p: Variant in _night_calls.duplicate():
+		if not is_instance_valid(p) or p.is_queued_for_deletion():
+			_night_calls.erase(p)
+		elif not night_heard:
+			p.volume_db -= 40.0 * delta
+			if p.volume_db < -65.0:
+				_night_calls.erase(p)
+				p.queue_free()
+	if night_heard:
+		_cricket_t -= delta
+		if _cricket_t <= 0.0:
+			_cricket_t = randf_range(25.0, 60.0)
+			_night_calls.append(_start("cricket", -6.0 if inside else 0.0, randf_range(0.95, 1.05)))
+		_forest_t -= delta
+		if _forest_t <= 0.0:
+			_forest_t = randf_range(70.0, 160.0)
+			_night_calls.append(_start("forest", 0.0 if not inside else -6.0, 1.0))
 
 
 func toggle_radio() -> void:
 	radio_on = not radio_on
-	play("click")
+	play("radio_on" if radio_on else "radio_off")
 	if radio_on:
 		_start_song()
 	else:

@@ -13,6 +13,8 @@ const SEAT := Vector3(0.42, 0.5, -0.12)
 var wheel := Node3D.new()
 var lever := Node3D.new()
 var handbrake := Node3D.new()
+var key := Node3D.new()
+var _key_label: Label3D
 var gas := Node3D.new()
 var brake := Node3D.new()
 var mouth_flap := Node3D.new()
@@ -162,6 +164,18 @@ func _ready() -> void:
 	nk.node(nitro)
 	_nitro_label = _label("", Vector3(0, 0.055, 0.01), 40, Color(1, 0.8, 0.3), nitro)
 
+	var lock := Kit.new()
+	lock.box(Vector3(0, 0.01, -0.03), Vector3(0.12, 0.1, 0.05), Color(0.08, 0.09, 0.15))
+	lock.cyl(Vector3.ZERO, 0.034, 0.032, 0.02, 12, Color(0.6, 0.62, 0.68), Vector3(PI / 2, 0, 0))
+	key.position = Vector3(0.135, 0.65, -0.43)
+	lock.node(self, key.position)
+	add_child(key)
+	var kk := Kit.new()
+	kk.box(Vector3(0, 0, 0.02), Vector3(0.008, 0.02, 0.03), Color(0.85, 0.8, 0.6))
+	kk.box(Vector3(0, 0, 0.05), Vector3(0.014, 0.062, 0.035), Color(0.85, 0.2, 0.14))
+	kk.node(key)
+	_key_label = _label("START", Vector3(0.215, 0.65, -0.43), 40, Color(1, 0.75, 0.3), self)
+
 	var rk := Kit.new()
 	rk.cyl(Vector3.ZERO, 0.02, 0.018, 0.025, 10, Color(0.75, 0.35, 0.12), Vector3(PI / 2, 0, 0))
 	rk.node(self, Vector3(-0.115, 0.745, -0.475))
@@ -239,6 +253,7 @@ func _ready() -> void:
 		"radio": AABB(Vector3(-0.15, 0.7, -0.5), Vector3(0.32, 0.095, 0.05)),
 		"volume": AABB(Vector3(0.19, 0.695, -0.5), Vector3(0.065, 0.105, 0.05)),
 		"lever": AABB(Vector3(-0.05, 0.6, -0.38), Vector3(0.1, 0.17, 0.18)),
+		"key": AABB(Vector3(0.075, 0.595, -0.46), Vector3(0.12, 0.1, 0.09)),
 		"nitro": AABB(Vector3(-0.68, 0.81, -0.53), Vector3(0.1, 0.1, 0.06)),
 		"exit_l": AABB(Vector3(-0.8, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 		"exit_r": AABB(Vector3(0.75, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
@@ -385,6 +400,8 @@ func update(delta: float, g: Dictionary) -> void:
 	var pos: float = g["lever"]
 	lever.rotation.x = lerpf(lever.rotation.x, lerpf(-0.55, 0.55, pos), 1.0 - exp(-16.0 * delta))
 	handbrake.rotation.x = lerpf(handbrake.rotation.x, g["pull"] * 0.85, 1.0 - exp(-24.0 * delta))
+	key.rotation.z = -g["key"] * 1.2
+	_key_label.visible = not g["engine"]
 	gas.rotation.x = -0.45 - g["gas"] * 0.35
 	brake.rotation.x = -0.45 - g["brake"] * 0.35
 	_gulp += delta * 11.0

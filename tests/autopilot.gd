@@ -20,6 +20,7 @@ func _run() -> void:
 	game._on_action("start", null)
 	game._on_action("drive", null)
 	game.handbrake_on = false
+	game.engine_on = true
 	var t0 := Time.get_ticks_msec()
 	var worst := 0
 	var had := false
@@ -67,6 +68,7 @@ func _run() -> void:
 			deaths[why] = deaths.get(why, 0) + 1
 			game._revive()
 			game.handbrake_on = false
+			game.engine_on = true
 		if game.damage.max() > 0:
 			game.damage.assign([0, 0, 0, 0])
 	print("ERGEBNIS dist=%d ticks=%d echt=%d ms schlimmster=%d us biome=%d gabeln=%d rast=%d verkehr=%s tode=%s" % [game.dist, ticks, Time.get_ticks_msec() - t0, worst, seen.size(), forks, game.track.stations.size(), kinds.keys(), deaths])

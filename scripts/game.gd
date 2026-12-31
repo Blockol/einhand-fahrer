@@ -12,7 +12,7 @@ const CAN_FUEL := 30.0
 const PUMP_RATE := 11.0
 const CAN_STAND := Vector3(-0.42, 1.12, -0.98)
 const SAVE_PATH := "user://einhand.cfg"
-const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "glass": ""}  # Hinweise an der Hand
+const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
 
 var state := State.LOBBY
 var track: Track
@@ -43,6 +43,7 @@ var gas := 0.0
 var brake := 0.0
 var gear := 1
 var handbrake_on := true
+var engine_on := false
 var fuel := 100.0
 var money := 0
 var dist := 0.0
@@ -84,6 +85,11 @@ var _dead_t := 0.0
 var _mouth_open := false
 var _pump_view := false
 var _hb_pull := 1.0
+var _key_turn := 0.0
+var _key_from := 0.0
+var _crank := 0.0  # Restzeit, bis der Motor nach dem Drehen läuft
+var _slide_t := 0.0
+var _scrape_t := 0.0
 var _hb_from := Vector2.ZERO
 var _hb_want := true
 var _drink_t := 0.0
@@ -279,6 +285,9 @@ func _new_run(fixed_seed := -1) -> void:
 	gear = 1
 	_lever_pos = 0.0 if options["gearbox"] == 0 else 0.4
 	handbrake_on = true
+	engine_on = false
+	_crank = 0.0
+	_key_turn = 0.0
 	fuel = 100.0
 	money = 0
 	dist = 0.0
@@ -341,7 +350,7 @@ func _on_action(id: String, value: Variant) -> void:
 			state = State.DRIVE
 			ui.close()
 			coop.send_start()
-			ui.toast("Handbremse lösen, dann Gas halten", "Du hast nur eine Hand: lenken oder Pedal, nicht beides")
+			ui.toast("Zündschlüssel drehen, Handbremse lösen, Gas halten", "Du hast nur eine Hand: lenken oder Pedal, nicht beides")
 		"host":
 			_show_lobby("Raum wird erstellt ...")
 			coop.host()
@@ -429,7 +438,7 @@ func _enter_car() -> void:
 	ui.close()
 	ui.note("")
 	state = State.DRIVE
-	Sfx.play("thud")
+	Sfx.play("door_close")
 
 
 func _die(reason: String) -> void:
@@ -514,6 +523,9 @@ func _press() -> void:
 			grabbed = "handbrake"
 			_hb_from = Vector2(mouse.y, 1.0 if handbrake_on else 0.0)
 			_hb_want = handbrake_on
+		"key":
+			grabbed = "key"
+			_key_from = mouse.x
 		"radio":
 			sfx.toggle_radio()
 		"exit_l", "exit_r":
@@ -558,13 +570,18 @@ func apply(cmd: String, args: Array) -> void:
 			if handbrake_on == (args[0] > 0.5):
 				return
 			handbrake_on = args[0] > 0.5
-			Sfx.play("thud", -4.0, 1.6)
+			Sfx.play("brake_on" if handbrake_on else "brake_off")
+		"ignite":
+			if not engine_on:
+				engine_on = true
+				_crank = 2.7
+				Sfx.play("start")
 		"horn":
 			_horn()
 		"gear":
 			gear = clampi(int(args[0]), -1, 5 if options["gearbox"] > 0 else 1)
 			_lever_pos = clampf(args[1], 0.0, 1.0)
-			Sfx.play("click", 3.0, 0.8)
+			Sfx.play("gear")
 		"wipe":
 			cockpit.wipe(Vector2(args[0], args[1]))
 			coop.share("wipe", args)
@@ -644,7 +661,7 @@ func _try_exit(side: float) -> void:
 		ui.toast("Zieh die Handbremse, um auszusteigen")
 		return
 	out_side = side
-	Sfx.play("thud")
+	Sfx.play("door_open")
 	_hits.clear()
 	if _in_garage():
 		state = State.GARAGE
@@ -764,13 +781,16 @@ func _drive(delta: float) -> void:
 		accel = power * pullg * gas * (1.0 - pow(minf(vf / top, 1.0), 2.0)) if ratio < 1.0 else -2.5
 	else:
 		ratio = gas * 0.9
-	if fuel <= 0.0:
+	_crank = maxf(_crank - delta, 0.0)
+	_scrape_t -= delta
+	var runs := engine_on and _crank <= 0.0
+	if fuel <= 0.0 or not runs:
 		accel = minf(accel, 0.0) if vf > 0.0 and accel < 0.0 else 0.0
 	if _nitro_on:
 		accel += 11.0
 		top *= 1.35
 	accel = clampf(accel, -9.0 * grip, 9.0 * grip + (9.0 if _nitro_on else 0.0))
-	rpm = lerpf(rpm, clampf(0.12 + ratio * 0.75 + gas * 0.12, 0.0, 1.1), 1.0 - exp(-9.0 * delta))
+	rpm = lerpf(rpm, clampf(0.12 + ratio * 0.75 + gas * 0.12, 0.0, 1.1) if runs else 0.0, 1.0 - exp(-9.0 * delta))
 	vf += accel * delta
 	vf -= 9.8 * 0.55 * track.slope(s) * cos(head - track.heading(s)) * delta * (0.0 if handbrake_on and absf(vf) < 0.3 else 1.0)
 	var slow := 0.14 + absf(vf) * 0.012 + broken * 0.25
@@ -787,6 +807,16 @@ func _drive(delta: float) -> void:
 	var angle := (steer / MAX_STEER) * 0.52 * lerpf(1.0, 0.33, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
 	var max_turn := grip * 9.0 / maxf(absf(vf), 1.0)
+	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
+	_slide_t -= delta
+	if _slide_t <= 0.0 and absf(vf) > 7.0:
+		var slips := absf(turn) > max_turn * 1.02 or handbrake_on
+		if surface in ["dry", "wet"] and slips:
+			_slide_t = 1.5
+			Sfx.play("tires", 0.0, randf_range(0.94, 1.06))
+		elif surface == "gravel" and (slips or brake > 0.0):
+			_slide_t = 1.4
+			Sfx.play("slide")
 	turn = clampf(turn, -max_turn, max_turn)
 	vel = f * vf + r * vr
 	head -= turn * delta
@@ -823,7 +853,7 @@ func _find_surface() -> void:
 					cockpit.totals.x += 0.55
 					Sfx.play("splash", 0.0, 1.5)
 				elif surface == "gravel":
-					Sfx.play("splash", 0.0, 0.7)
+					Sfx.play("slide")
 					if v > 14.0 and setup["wheels"] != "offroad" and randf() < 0.3:
 						_hurt_wheel(1)
 			if surface == "gravel":
@@ -855,6 +885,9 @@ func _rails(_delta: float) -> void:
 		if hit > 0.0:
 			vel -= out * hit * 1.25
 			vel *= 0.985
+			if vel.length() > 4.0 and _scrape_t <= 0.0:
+				_scrape_t = 1.3
+				Sfx.play("scrape", 0.0, randf_range(0.9, 1.1))
 			# Das Auto an der Leitplanke entlang ausrichten.
 			var forward := 1.0 if vel.dot(Track.dir(h)) >= 0.0 else -1.0
 			if vel.length() > 2.0 and gear > 0 and forward > 0.0:
@@ -903,7 +936,7 @@ func _crash(hit: float, what: String) -> void:
 		return
 	_shake = maxf(_shake, minf(hit * 0.05, 1.0))
 	if hit < 6.5:
-		Sfx.play("thud", minf(hit, 6.0) - 4.0)
+		Sfx.play("tap" if hit < 3.0 else "bump", minf(hit, 6.0) - 6.0, randf_range(0.93, 1.07))
 		return
 	Sfx.play("crash")
 	_drop()
@@ -971,11 +1004,14 @@ func _use_hand(delta: float) -> void:
 			sfx.set_radio_volume(inverse_lerp(0.712, 0.778, r[0].y + r[1].y * t))
 		"lever":
 			_move_lever()
+		"key":
+			if not engine_on:
+				_key_turn = clampf((mouse.x - _key_from) / 60.0, 0.0, 1.0)
+				if _key_turn >= 1.0:
+					act("ignite")
+					grabbed = ""
 		"handbrake":
-			var before := _hb_pull
 			_hb_pull = clampf(_hb_from.y + (_hb_from.x - mouse.y) / 85.0, 0.0, 1.0)
-			if int(before * 6.0) != int(_hb_pull * 6.0):
-				Sfx.play("ratchet", -2.0, 0.8 + _hb_pull * 0.5)
 			var want := _hb_want
 			if _hb_pull > 0.7:
 				want = true
@@ -986,6 +1022,8 @@ func _use_hand(delta: float) -> void:
 				act("handbrake", [1.0 if want else 0.0])
 	if grabbed != "glass":
 		_last_uv = -Vector2.ONE
+	if grabbed != "key" or engine_on:
+		_key_turn = move_toward(_key_turn, (1.0 if _crank > 0.0 else 0.6) if engine_on else 0.0, delta * 5.0)
 	if grabbed != "handbrake":
 		_hb_pull = move_toward(_hb_pull, 1.0 if handbrake_on else 0.0, delta * 8.0)
 	if not coop.guest and not _nitro_on and not coop.grabbing("nitro") and _nitro < 3.0:
@@ -1266,11 +1304,12 @@ func _present(delta: float) -> void:
 	_mirror_view(inside)
 	_tools()
 	_hand_and_cursor(inside)
-	sfx.set_engine(inside and fuel > 0.0 and state == State.DRIVE, rpm)
+	sfx.ambience(delta, state in [State.DRIVE, State.OUT, State.GARAGE], inside, engine_on and _crank <= 0.0 and fuel > 0.0,
+		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "rain": weather.kind == "rain", "night": weather.daylight < 0.25})
 	var nitro_text := ""
 	if setup["nitro"] != "":
 		nitro_text = "%d s" % ceili(-_nitro) if _nitro < 0.0 else "%d%%" % int(_nitro / 3.0 * 100.0)
-	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "drink": drinking(), "gas": gas, "brake": brake, "mouth": _mouth_open,
+	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "gas": gas, "brake": brake, "mouth": _mouth_open,
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
 		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, weather.daylight)})
@@ -1304,7 +1343,7 @@ func _camera(delta: float, inside: bool) -> void:
 	elif inside:
 		var yaw := 0.0
 		var pitch := -0.36
-		if state == State.DRIVE and grabbed not in ["wheel", "gas", "brake", "lever", "nitro", "glass", "handbrake"] and not _holding("money"):
+		if state == State.DRIVE and grabbed not in ["wheel", "gas", "brake", "lever", "nitro", "glass", "handbrake", "key"] and not _holding("money"):
 			var edge := smoothstep(0.6, 0.97, absf(n.x))
 			var far := 0.8
 			# An der Zapfsäule bleibt der Blick dort, bis die Hand ganz nach links geht.
@@ -1378,7 +1417,7 @@ func _hand_and_cursor(inside: bool) -> void:
 	var basis := body.global_basis.inverse() * look
 	hand.target_curl = 0.12
 	hand.target_flat = 0.0
-	hand.target_press = 1.0 if grabbed in ["gas", "brake", "lever", "handbrake", "horn", "nitro"] else 0.0
+	hand.target_press = 1.0 if grabbed in ["gas", "brake", "lever", "handbrake", "horn", "nitro", "key"] else 0.0
 	_lean = lerpf(_lean, clampf((_mouse_before.x - mouse.x) * 0.03, -0.6, 0.6), 1.0 - exp(-10.0 * get_process_delta_time()))
 	_mouse_before = mouse
 	if inside:
@@ -1403,10 +1442,17 @@ func _hand_and_cursor(inside: bool) -> void:
 				hand.target_curl = 0.6
 			"gas", "brake":
 				target = Vector3(-0.2 if grabbed == "gas" else -0.42, 0.43, -0.6)
+				if grabbed == "gas" and not engine_on:
+					hint = "Erst den Zündschlüssel drehen"
 				hand.target_curl = 0.05
 			"lever":
 				target = cockpit.lever.transform * Vector3(0, 0.2, 0.045)
 				hand.target_curl = 0.75
+			"key":
+				target = cockpit.key.position + Vector3(0, 0, 0.06)
+				basis = basis * Basis(Vector3.BACK, -_key_turn * 1.1)
+				hand.target_curl = 0.75
+				hint = "Nach rechts ziehen zum Starten" if not engine_on else "Motor läuft"
 			"handbrake":
 				target = cockpit.handbrake.transform * Vector3(0, 0.055, -0.15)
 				hand.target_curl = 0.8
@@ -1610,6 +1656,8 @@ func _read_snapshot(t: Dictionary) -> void:
 	_lever_pos = t["lev"]
 	options["gearbox"] = int(t["gb"])
 	handbrake_on = t["hb"]
+	engine_on = t["en"]
+	_crank = t["crank"]
 	if t["drink"]:
 		_drink_t = 0.25
 	gas = t["gas"]

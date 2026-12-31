@@ -4,7 +4,7 @@ extends Node
 
 const RATE := 1.0 / 20.0
 const TINTS := [Color(0.93, 0.95, 0.99), Color(1.0, 0.72, 0.6), Color(0.62, 0.85, 1.0), Color(0.75, 0.95, 0.65)]
-const BUSY := ["", "wheel", "gas", "brake", "lever", "nitro", "glass", "volume", "handbrake", "horn", "money"]
+const BUSY := ["", "wheel", "gas", "brake", "lever", "nitro", "glass", "volume", "handbrake", "horn", "money", "key"]
 
 var game: Node
 var net: JavaScriptObject
@@ -230,7 +230,7 @@ func _read_hand(m: Dictionary, h: Array) -> void:
 
 ## Befehle kommen aus fremden Browsern: nur Bekanntes mit passenden Zahlen zulassen.
 func _guest_command(id: String, cmd: String, args: Array) -> void:
-	var counts := {"steer": 1, "handbrake": 1, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "fuel": 1, "feed": 1, "hit": 1, "buy": 1}
+	var counts := {"steer": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "fuel": 1, "feed": 1, "hit": 1, "buy": 1}
 	if game.state in [0, 1, 5, 6] or counts.get(cmd, -1) != args.size():
 		return
 	for i in args.size():
@@ -260,7 +260,7 @@ func _snapshot() -> Dictionary:
 		var q: Quaternion = m["rot"]
 		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), m["grab"], m["out"], m["item"], m["hand"].visible, m["color"]]
 	return {"q": 1, "st": g.state, "s": _r(g.s), "lat": _r(g.lat), "rh": _r(g.head - g.track.heading(g.s)), "v": _r(g.vel.dot(Track.dir(g.head))), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y),
-		"steer": _r(g.steer), "gear": g.gear, "lev": _r(g._lever_pos), "gb": g.options["gearbox"], "hb": g.handbrake_on, "drink": g.drinking(), "gas": g.gas, "brk": g.brake, "fuel": _r(g.fuel), "money": g.money, "dist": _r(g.dist), "dmg": g.damage, "crack": g.cracks,
+		"steer": _r(g.steer), "gear": g.gear, "lev": _r(g._lever_pos), "gb": g.options["gearbox"], "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "gas": g.gas, "brk": g.brake, "fuel": _r(g.fuel), "money": g.money, "dist": _r(g.dist), "dmg": g.damage, "crack": g.cracks,
 		"setup": g.setup, "credit": _r(g.credit), "w": g.weather.kind, "hour": _r(g.weather.hour), "tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "nitro": _r(g._nitro), "rpm": _r(g.rpm),
 		"swaps": g.track.swaps, "cars": cars, "items": items, "hands": hands, "why": g.death_text, "me": mates.keys().map(func(i: String) -> String: return i.right(6))}
 
