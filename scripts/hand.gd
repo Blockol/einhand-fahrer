@@ -29,6 +29,8 @@ func _ready() -> void:
 	_mat.emission_enabled = true
 	_mat.emission = tint
 	_mat.emission_energy_multiplier = 0.1
+	_mat.use_z_clip_scale = true
+	_mat.z_clip_scale = 0.3
 	# Handfläche liegt am Ursprung, Finger zeigen nach oben, der Handrücken zur Kamera.
 	_limb(_model, [[-0.098, 0.022, 0.015], [-0.09, 0.0255, 0.0175], [-0.062, 0.0225, 0.0165], [-0.042, 0.0285, 0.0185], [-0.015, 0.0385, 0.02], [0.012, 0.0415, 0.0185], [0.032, 0.039, 0.0155], [0.043, 0.03, 0.01]], 12)
 	var heel := _limb(_model, [[-0.03, 0.006, 0.006], [-0.022, 0.014, 0.014], [0.0, 0.0165, 0.0165], [0.02, 0.012, 0.012], [0.028, 0.005, 0.005]], 8)
@@ -85,6 +87,7 @@ func _limb(parent: Node3D, rings: Array, sides: int) -> MeshInstance3D:
 	var n := MeshInstance3D.new()
 	n.mesh = st.commit()
 	n.material_override = _mat
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(n)
 	return n
 

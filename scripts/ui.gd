@@ -44,8 +44,8 @@ func _ready() -> void:
 	_setup_label(_dist, 40, Control.PRESET_CENTER_TOP, Vector2(-200, 14), Vector2(400, 50))
 	_setup_label(_money, 32, Control.PRESET_TOP_RIGHT, Vector2(-190, 14), Vector2(170, 46))
 	_money.add_theme_color_override("font_color", Color(0.55, 0.95, 0.5))
-	_setup_label(_brake, 24, Control.PRESET_BOTTOM_RIGHT, Vector2(-420, -60), Vector2(400, 40))
-	_brake.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_setup_label(_brake, 24, Control.PRESET_BOTTOM_LEFT, Vector2(24, -60), Vector2(400, 40))
+	_brake.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_setup_label(_center_note, 60, Control.PRESET_CENTER, Vector2(-100, -190), Vector2(200, 80))
 	_center_note.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_center_note.custom_minimum_size = Vector2(86, 0)

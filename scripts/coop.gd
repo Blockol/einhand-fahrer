@@ -252,7 +252,7 @@ func _snapshot() -> Dictionary:
 	var items := []
 	for it: Dictionary in g._items:
 		var p: Vector3 = it["node"].position
-		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), it["held"]])
+		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), it["held"], _r(it["feed"])])
 	var hands := {"host": _hand_data() + [0]}
 	for id: String in mates:
 		var m: Dictionary = mates[id]

@@ -11,10 +11,10 @@ const TAKES := {
 	"horn": [["hupe"], 0.0], "crash": [["crash_1", "crash_2"], 3.0], "tap": [["stoss_klein"], 0.0], "bump": [["stoss_mittel"], 0.0],
 	"door_open": [["tuer_auf_1", "tuer_auf_2"], 0.0], "door_close": [["tuer_zu_1", "tuer_zu_2"], 0.0],
 	"start": [["motorstart"], 0.0], "gear": [["gang"], 0.0], "brake_on": [["handbremse_1", "handbremse_2"], 0.0], "brake_off": [["handbremse_los"], -2.0],
-	"tires": [["reifen_1", "reifen_2", "reifen_3"], -5.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
+	"tires": [["reifen_1", "reifen_2", "reifen_3"], -7.0], "bill": [["geldschein"], -4.0], "slide": [["schotter_1", "schotter_2", "schotter_3"], -2.0], "scrape": [["kratzen"], -3.0],
 	"radio_on": [["radio_an"], -4.0], "radio_off": [["radio_aus"], -4.0], "forest": [["nachtwald"], -18.0], "cricket": [["grille"], -22.0],
 }
-const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht"}
+const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht", "pour": "eingiessen"}
 const SILENT := -60.0
 
 var _loops := {}
@@ -218,13 +218,14 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 	_loop("idle_out", -24.0 if engine and not inside else SILENT, delta)
 	var pitch: float = 0.78 + g["rpm"] * 0.42
 	var moving := engine and inside and (rolling > 0.02 or push > 0.0)
-	_loop("drive", lerpf(-30.0, -11.0, rolling) - push * 5.0 if moving else SILENT, delta, pitch)
-	_loop("push", lerpf(-16.0, -8.0, rolling) if moving and push > 0.05 else SILENT, delta, pitch)
+	_loop("drive", lerpf(-25.0, -5.5, rolling) - push * 4.0 if moving else SILENT, delta, pitch)
+	_loop("push", lerpf(-11.0, -3.0, rolling) if moving and push > 0.05 else SILENT, delta, pitch)
 	_loop("air", lerpf(-40.0, -20.0, clampf((v - 6.0) / 24.0, 0.0, 1.0)) if here and inside and v > 6.0 else SILENT, delta)
 	_loop("stones", lerpf(-22.0, -5.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["stones"] and v > 1.0 else SILENT, delta, 0.9 + minf(v, 25.0) * 0.012)
-	_loop("rain", (-12.0 if inside else -15.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
+	_loop("rain", (-19.0 if inside else -21.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
 	_loop("wind", (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
 	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
+	_loop("pour", -4.0 if here and g["pour"] else SILENT, delta, 1.0, 9.0)
 	# Grillen und Tierrufe: leise, selten und mit zufälligen Pausen, aber nie ohne den ruhigen Nachtklang darunter.
 	var bed: AudioStreamPlayer = _loops.get("night")
 	var night_heard: bool = here and g["night"] and bed != null and bed.playing and bed.volume_db > -40.0

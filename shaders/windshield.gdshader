@@ -46,7 +46,21 @@ void fragment() {
 	float mud = cover(left.g * 0.85, noise(p * 13.0) * 0.65 + noise(p * 45.0) * 0.35) * 0.96;
 	float rain = drops(p * 17.0, left.b * 0.8) + drops(p * 31.0 + 4.0, left.b * 0.6) * 0.7;
 	vec3 col = vec3(0.7, 0.83, 0.92) * light;
-	float a = clamp(rain, 0.0, 1.0) * 0.5 + 0.02;
+	// Das Glas selbst: leichte Tönung, dunkler Keil oben, schräge Spiegelungen und der Schein des Armaturenbretts.
+	float slant = p.x * 0.75 + p.y * 0.62;
+	float streak = smoothstep(0.52, 0.60, slant) * smoothstep(0.86, 0.78, slant) + 0.55 * smoothstep(0.93, 0.97, slant) * smoothstep(1.07, 1.03, slant)
+		+ 0.7 * smoothstep(1.82, 1.90, slant) * smoothstep(2.10, 2.02, slant);
+	streak *= smoothstep(0.02, 0.4, UV.y) * (0.75 + 0.25 * noise(p * 3.0));
+	float band = smoothstep(0.80, 1.0, UV.y);
+	float edge = max(smoothstep(0.035, 0.0, min(UV.x, 1.0 - UV.x)), smoothstep(0.05, 0.0, min(UV.y, 1.0 - UV.y)));
+	float dash = smoothstep(0.30, 0.0, UV.y) * (0.6 + 0.4 * noise(vec2(p.x * 5.0, p.y * 2.0)));
+	float dust = smoothstep(0.45, 0.95, noise(p * 90.0)) * 0.05 + noise(p * 5.0) * 0.03;
+	vec3 pane = mix(vec3(0.50, 0.68, 0.70), vec3(0.88, 0.96, 1.0), clamp(streak + dash * 0.4, 0.0, 1.0)) * light;
+	pane = mix(pane, vec3(0.03, 0.07, 0.08), max(band * 0.9, edge));
+	float glassy = clamp(0.085 + streak * 0.13 + dash * 0.10 + dust + band * 0.38 + edge * 0.75, 0.0, 0.92);
+	float wet = clamp(rain, 0.0, 1.0) * 0.5;
+	col = mix(pane, col, clamp(wet * 2.0, 0.0, 1.0));
+	float a = max(wet, glassy);
 	col = mix(col, vec3(0.86, 0.9, 0.95) * light * (0.85 + 0.15 * noise(p * 50.0)), snow);
 	a = max(a, snow);
 	col = mix(col, vec3(0.24, 0.15, 0.08) * light, mud);

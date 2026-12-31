@@ -9,6 +9,12 @@ const W_LOW := Vector3(0.72, 0.99, -0.95)
 const W_TOP := Vector3(0.58, 1.54, -0.42)
 const MOUTH := Vector3(0.47, 0.86, -0.5)
 const SEAT := Vector3(0.42, 0.5, -0.12)
+## Ausguss des Kanisters beim Eingießen und Ziel im Maul.
+const SPOUT := MOUTH + Vector3(0.0, 0.135, 0.12)
+const THROAT := MOUTH + Vector3(0.0, -0.035, 0.0)
+const LEVER_POS := Vector3(-0.055, 0.55, -0.27)
+const BRAKE_POS := Vector3(0.15, 0.6, 0.06)
+const KEY_POS := Vector3(0.215, 0.655, -0.43)
 
 var wheel := Node3D.new()
 var lever := Node3D.new()
@@ -42,6 +48,11 @@ var _dirty := false
 var _wipe_t := 0.0
 var _gulp := 0.0
 var _dome: StandardMaterial3D
+var _stream := MeshInstance3D.new()
+var _stream_mat := ShaderMaterial.new()
+var _splash := CPUParticles3D.new()
+var _flow := 0.0
+var _flow_end := 0.0
 var _icon_mats: Array[StandardMaterial3D] = []
 
 
@@ -58,9 +69,9 @@ func _ready() -> void:
 	k.box(Vector3(0, 0.66, -0.66), Vector3(1.42, 0.06, 0.2), grey.darkened(0.4))
 	k.box(Vector3(0, 0.25, -0.2), Vector3(1.6, 0.04, 1.8), Color(0.06, 0.07, 0.11))
 	k.box(Vector3(0, 0.45, -0.98), Vector3(1.6, 0.5, 0.05), Color(0.05, 0.06, 0.09))
-	k.box(Vector3(0, 0.43, -0.12), Vector3(0.24, 0.34, 0.95), navy)
-	k.box(Vector3(0, 0.605, -0.26), Vector3(0.035, 0.012, 0.3), Color(0.55, 0.6, 0.7))
-	k.box(Vector3(0, 0.61, -0.26), Vector3(0.022, 0.012, 0.28), Color(0.03, 0.04, 0.07))
+	k.box(Vector3(0.05, 0.43, -0.12), Vector3(0.36, 0.34, 0.95), navy)
+	k.box(Vector3(LEVER_POS.x, 0.605, -0.26), Vector3(0.035, 0.012, 0.3), Color(0.55, 0.6, 0.7))
+	k.box(Vector3(LEVER_POS.x, 0.61, -0.26), Vector3(0.022, 0.012, 0.28), Color(0.03, 0.04, 0.07))
 	for s: float in [-1.0, 1.0]:
 		k.box(Vector3(s * 0.43, 0.34, 0.22), Vector3(0.52, 0.2, 0.6), Color(0.25, 0.23, 0.27))
 		k.box(Vector3(s * 0.78, 0.64, -0.2), Vector3(0.05, 0.72, 1.7), black)
@@ -72,7 +83,6 @@ func _ready() -> void:
 		k.box(Vector3(s * 0.95, 1.05, -0.68), Vector3(0.22, 0.13, 0.05), black, Vector3(0, -s * 0.25, 0))
 		k.box(Vector3(s * 0.8, 1.03, -0.7), Vector3(0.12, 0.04, 0.04), black)
 	k.box(Vector3(0, 1.575, 0.15), Vector3(1.5, 0.05, 1.15), Color(0.27, 0.3, 0.35))
-	k.box(Vector3(0, 1.475, -0.4), Vector3(0.3, 0.085, 0.05), navy)
 	# Deckenlampe, Lüftung, Türgriffe, Fensterkurbeln und Armlehnen
 	k.box(Vector3(0, 1.55, -0.2), Vector3(0.32, 0.03, 0.14), black)
 	for s: float in [-1.0, 1.0]:
@@ -129,13 +139,13 @@ func _ready() -> void:
 	w.cyl(Vector3(0, 0, 0.01), 0.042, 0.035, 0.04, 6, Color(0.3, 0.34, 0.46), Vector3(PI / 2, 0, 0))
 	w.node(spin)
 
-	lever.position = Vector3(0, 0.55, -0.26)
+	lever.position = LEVER_POS
 	add_child(lever)
 	var lv := Kit.new()
 	lv.rod(Vector3.ZERO, Vector3(0, 0.17, 0), 0.011, Color(0.7, 0.73, 0.8))
 	lv.blob(Vector3(0, 0.19, 0), Vector3(0.034, 0.036, 0.034), Color(0.1, 0.11, 0.16), 2, 8, 5, 0.0)
 	lv.node(lever)
-	handbrake.position = Vector3(0, 0.6, 0.06)
+	handbrake.position = BRAKE_POS
 	add_child(handbrake)
 	var hb := Kit.new()
 	hb.box(Vector3(0, 0.015, -0.06), Vector3(0.026, 0.026, 0.16), Color(0.5, 0.53, 0.6))
@@ -167,14 +177,14 @@ func _ready() -> void:
 	var lock := Kit.new()
 	lock.box(Vector3(0, 0.01, -0.03), Vector3(0.12, 0.1, 0.05), Color(0.08, 0.09, 0.15))
 	lock.cyl(Vector3.ZERO, 0.034, 0.032, 0.02, 12, Color(0.6, 0.62, 0.68), Vector3(PI / 2, 0, 0))
-	key.position = Vector3(0.135, 0.65, -0.43)
+	key.position = KEY_POS
 	lock.node(self, key.position)
 	add_child(key)
 	var kk := Kit.new()
 	kk.box(Vector3(0, 0, 0.02), Vector3(0.008, 0.02, 0.03), Color(0.85, 0.8, 0.6))
 	kk.box(Vector3(0, 0, 0.05), Vector3(0.014, 0.062, 0.035), Color(0.85, 0.2, 0.14))
 	kk.node(key)
-	_key_label = _label("START", Vector3(0.215, 0.65, -0.43), 40, Color(1, 0.75, 0.3), self)
+	_key_label = _label("START", KEY_POS + Vector3(0.08, 0, 0), 40, Color(1, 0.75, 0.3), self)
 
 	var rk := Kit.new()
 	rk.cyl(Vector3.ZERO, 0.02, 0.018, 0.025, 10, Color(0.75, 0.35, 0.12), Vector3(PI / 2, 0, 0))
@@ -228,9 +238,9 @@ func _ready() -> void:
 	bulb.box(Vector3(0, 1.532, -0.2), Vector3(0.26, 0.012, 0.09), Color.WHITE)
 	bulb.node(self).material_override = _dome
 	_build_glass()
+	_build_stream()
 	_mirror(Vector3(-0.943, 1.05, -0.652), Vector2(0.19, 0.105), 0.25, Vector2(1.0, 0.62))
 	_mirror(Vector3(0.943, 1.05, -0.652), Vector2(0.19, 0.105), -0.25, Vector2(0.38, 0.0))
-	_mirror(Vector3(0, 1.474, -0.372), Vector2(0.27, 0.066), 0.0, Vector2(0.78, 0.22))
 	for x: float in [-0.35, 0.3]:
 		var arm := Node3D.new()
 		arm.position = Vector3(x, 1.0, -0.955)
@@ -248,12 +258,12 @@ func _ready() -> void:
 		"wheel": AABB(WHEEL_POS - Vector3(0.22, 0.2, 0.06), Vector3(0.44, 0.45, 0.12)),
 		"brake": AABB(Vector3(-0.51, 0.27, -0.66), Vector3(0.18, 0.32, 0.14)),
 		"gas": AABB(Vector3(-0.29, 0.27, -0.66), Vector3(0.18, 0.32, 0.14)),
-		"handbrake": AABB(Vector3(-0.055, 0.59, -0.2), Vector3(0.11, 0.24, 0.24)),
+		"handbrake": AABB(Vector3(BRAKE_POS.x - 0.05, 0.59, -0.2), Vector3(0.1, 0.24, 0.24)),
 		"mouth": AABB(MOUTH - Vector3(0.23, 0.12, 0.05), Vector3(0.46, 0.24, 0.1)),
-		"radio": AABB(Vector3(-0.15, 0.7, -0.5), Vector3(0.32, 0.095, 0.05)),
+		"radio": AABB(Vector3(-0.15, 0.71, -0.5), Vector3(0.07, 0.07, 0.05)),
 		"volume": AABB(Vector3(0.19, 0.695, -0.5), Vector3(0.065, 0.105, 0.05)),
-		"lever": AABB(Vector3(-0.05, 0.6, -0.38), Vector3(0.1, 0.17, 0.18)),
-		"key": AABB(Vector3(0.075, 0.595, -0.46), Vector3(0.12, 0.1, 0.09)),
+		"lever": AABB(Vector3(LEVER_POS.x - 0.055, 0.6, -0.4), Vector3(0.11, 0.18, 0.26)),
+		"key": AABB(KEY_POS - Vector3(0.055, 0.055, 0.03), Vector3(0.11, 0.1, 0.09)),
 		"nitro": AABB(Vector3(-0.68, 0.81, -0.53), Vector3(0.1, 0.1, 0.06)),
 		"exit_l": AABB(Vector3(-0.8, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 		"exit_r": AABB(Vector3(0.75, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
@@ -295,6 +305,53 @@ func _label(text: String, pos: Vector3, size: int, col: Color, parent: Node3D) -
 	l.position = pos
 	parent.add_child(l)
 	return l
+
+
+## Benzinstrahl vom Kanister ins Maul, dazu ein paar Spritzer.
+func _build_stream() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for y in 15:
+		var v := y / 14.0
+		var p := SPOUT.lerp(THROAT, v)
+		p.y = SPOUT.y + (THROAT.y - SPOUT.y) * v * v
+		var radius := lerpf(0.017, 0.011, v)
+		for x in 9:
+			var a := TAU * x / 8.0
+			var n := Vector3(cos(a), sin(a) * 0.8, sin(a) * 0.6)
+			st.set_uv(Vector2(x / 8.0, v))
+			st.set_normal(n.normalized())
+			st.add_vertex(p + n * radius)
+			if x < 8 and y < 14:
+				var i := y * 9 + x
+				for q: int in [i, i + 1, i + 9, i + 1, i + 10, i + 9]:
+					st.add_index(q)
+	_stream.mesh = st.commit()
+	_stream_mat.shader = load("res://shaders/fuel.gdshader")
+	_stream.material_override = _stream_mat
+	_stream.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_stream.visible = false
+	add_child(_stream)
+	var drop := SphereMesh.new()
+	drop.radius = 0.0045
+	drop.height = 0.012
+	drop.radial_segments = 6
+	drop.rings = 3
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.95, 0.62, 0.16)
+	m.roughness = 0.1
+	drop.material = m
+	_splash.mesh = drop
+	_splash.amount = 14
+	_splash.lifetime = 0.35
+	_splash.direction = Vector3(0, 0.6, 1)
+	_splash.spread = 38
+	_splash.initial_velocity_min = 0.35
+	_splash.initial_velocity_max = 0.8
+	_splash.gravity = Vector3(0, -5, 0)
+	_splash.position = THROAT + Vector3(0, 0.01, 0.02)
+	_splash.emitting = false
+	add_child(_splash)
 
 
 func _build_glass() -> void:
@@ -400,6 +457,18 @@ func update(delta: float, g: Dictionary) -> void:
 	var pos: float = g["lever"]
 	lever.rotation.x = lerpf(lever.rotation.x, lerpf(-0.55, 0.55, pos), 1.0 - exp(-16.0 * delta))
 	handbrake.rotation.x = lerpf(handbrake.rotation.x, g["pull"] * 0.85, 1.0 - exp(-24.0 * delta))
+	# Der Strahl wächst vom Ausguss ins Maul und reißt am Ende oben zuerst ab.
+	if g["flow"] > 0.0:
+		_flow = move_toward(_flow, 1.0, delta * 5.0)
+		_flow_end = 0.0
+	else:
+		_flow_end = move_toward(_flow_end, 1.0, delta * 5.0)
+		if _flow_end >= 1.0:
+			_flow = 0.0
+	_stream.visible = _flow > 0.0
+	_splash.emitting = _flow >= 1.0 and _flow_end <= 0.0
+	_stream_mat.set_shader_parameter("head", _flow)
+	_stream_mat.set_shader_parameter("tail", _flow_end)
 	key.rotation.z = -g["key"] * 1.2
 	_key_label.visible = not g["engine"]
 	gas.rotation.x = -0.45 - g["gas"] * 0.35

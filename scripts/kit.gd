@@ -20,6 +20,16 @@ static func paint() -> StandardMaterial3D:
 	return _paint
 
 
+## Für Hand und gehaltene Dinge: rückt beim Zeichnen zur Kamera, damit nichts in Wände oder Armaturen ragt.
+static func front(alpha := false) -> StandardMaterial3D:
+	var m: StandardMaterial3D = paint().duplicate()
+	m.use_z_clip_scale = true
+	m.z_clip_scale = 0.3
+	if alpha:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	return m
+
+
 static func glow() -> StandardMaterial3D:
 	if _glow == null:
 		_glow = StandardMaterial3D.new()

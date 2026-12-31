@@ -4,6 +4,8 @@ class_name Station
 const PUMP := Vector3(17.5, 0, 14)
 const GARAGE := Vector3(24.5, 0, -30)
 const GARAGE_HALF := Vector2(5.5, 5.0)
+## Überdachte Bereiche als Mitte und halbe Größe, dort regnet es nicht.
+const ROOFS := [[Vector3(17.0, 2.4, 14), Vector3(4.2, 2.5, 5.9)], [Vector3(24.5, 2.3, -30), Vector3(5.9, 2.5, 5.4)], [Vector3(30, 1.8, 14), Vector3(3.9, 1.9, 6.9)]]
 
 
 static func build(root: Node3D, track: Track, i: int, local: Vector3, head: float) -> void:

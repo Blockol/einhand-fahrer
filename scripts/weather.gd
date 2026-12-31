@@ -18,6 +18,7 @@ var _sky: ShaderMaterial
 var _rain := CPUParticles3D.new()
 var _snow := CPUParticles3D.new()
 var _timer := 60.0
+var _falling: Array[ShaderMaterial] = []
 var _fog := 0.005
 var _top := DAY[0][0]
 var _hor := DAY[0][1]
@@ -65,13 +66,13 @@ func _ready() -> void:
 		p.emitting = false
 		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 		p.local_coords = false
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/fall.gdshader")
+		_falling.append(m)
 		var box := BoxMesh.new()
 		if p == _rain:
 			box.size = Vector3(0.02, 0.9, 0.02)
-			m.albedo_color = Color(0.7, 0.8, 0.95, 0.4)
+			m.set_shader_parameter("tint", Color(0.7, 0.8, 0.95, 0.4))
 			p.amount = 350
 			p.lifetime = 0.7
 			p.initial_velocity_min = 22
@@ -79,7 +80,7 @@ func _ready() -> void:
 			p.emission_box_extents = Vector3(16, 3, 18)
 		else:
 			box.size = Vector3(0.07, 0.07, 0.07)
-			m.albedo_color = Color(0.96, 0.98, 1.0, 0.9)
+			m.set_shader_parameter("tint", Color(0.96, 0.98, 1.0, 0.9))
 			p.amount = 420
 			p.lifetime = 3.2
 			p.initial_velocity_min = 2.5
@@ -97,6 +98,18 @@ func set_weather(k: String) -> void:
 	kind = k
 	_rain.emitting = k == "rain"
 	_snow.emitting = k == "snow"
+
+
+## Kästen, in die weder Regen noch Schnee fällt. Jede Transform3D bildet den Kasten auf -1 bis 1 ab.
+func shelter(boxes: Array[Transform3D]) -> void:
+	var list: Array[Projection] = []
+	for b in boxes.slice(0, 5):
+		list.append(Projection(b.affine_inverse()))
+	while list.size() < 5:
+		list.append(Projection.IDENTITY)
+	for m in _falling:
+		m.set_shader_parameter("roofs", list)
+		m.set_shader_parameter("roof_count", mini(boxes.size(), 5))
 
 
 ## Gibt true zurück, wenn sich das Wetter gerade geändert hat.

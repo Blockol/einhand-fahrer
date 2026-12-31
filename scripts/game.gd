@@ -10,6 +10,7 @@ const CAR_HALF := Vector2(0.84, 1.95)
 const REVIVE := 5
 const CAN_FUEL := 30.0
 const PUMP_RATE := 11.0
+const SLOT := Vector3(-0.41, 0.88, -0.2)
 const CAN_STAND := Vector3(-0.42, 1.12, -0.98)
 const SAVE_PATH := "user://einhand.cfg"
 const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
@@ -78,6 +79,14 @@ var _head_lamp := SpotLight3D.new()
 var _cabin_lamp := OmniLight3D.new()
 var _bill := Node3D.new()
 var _nozzle := Node3D.new()
+var _stack := Node3D.new()
+var _stack_bills: Array[MeshInstance3D] = []
+var _stack_mat: StandardMaterial3D
+var _stack_open := 0.0
+var _front: StandardMaterial3D
+var _bill_move := {}  # Schein auf dem Weg in den Schlitz oder zurück zum Stapel
+var _pour := 0.0
+var _slip := 0.0
 var _hose := MeshInstance3D.new()
 var _shake := 0.0
 var _exit_flash := 0.0
@@ -219,8 +228,23 @@ func _warm_up() -> void:
 func _make_tools() -> void:
 	var k := Kit.new()
 	bill_mesh(k, 1.0)
-	k.node(_bill)
-	body.add_child(_bill)
+	_front = Kit.front()
+	k.node(_bill, Vector3.ZERO, _front)
+	add_child(_bill)
+	# Geldstapel unten rechts: liegt immer vor der Kamera und nie in Gegenständen.
+	_stack_mat = Kit.front(true)
+	var one := Kit.new()
+	bill_mesh(one, 1.0)
+	var bill := one.mesh(_stack_mat)
+	for i in 9:
+		var m := MeshInstance3D.new()
+		m.mesh = bill
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		m.position = Vector3(sin(i * 2.1) * 0.006, cos(i * 1.7) * 0.005, i * 0.0185)
+		m.rotation.z = sin(i * 3.3) * 0.09
+		_stack.add_child(m)
+		_stack_bills.append(m)
+	cam.add_child(_stack)
 	var n := Kit.new()
 	n.box(Vector3(0, 0.02, 0), Vector3(0.05, 0.11, 0.06), Color(0.8, 0.13, 0.12))
 	n.box(Vector3(0, -0.08, 0.01), Vector3(0.035, 0.12, 0.04), Color(0.65, 0.1, 0.1))
@@ -303,7 +327,6 @@ func _new_run(fixed_seed := -1) -> void:
 	_drop()
 	_drink_t = 0.0
 	_hb_pull = 1.0
-	spawn_item("can")
 	weather.hour = 10.0
 	weather.set_weather("clear")
 	cockpit.clean_glass()
@@ -495,17 +518,21 @@ func _near(node: Node3D, radius: float) -> bool:
 
 
 func _press() -> void:
+	if money > 0 and _bill_move.is_empty() and _at_stack():
+		held = {"kind": "bill"}
+		Sfx.play("bill")
+		return
 	# Lose Dinge zuerst, sie fliegen vor allem anderen.
 	for it in _items:
 		if _near(it["node"], 95.0):
 			_grab_item(it)
 			return
 	if not station.is_empty() and _looking_at_pump():
-		if money > 0 and _near(_bill, 90.0):
-			held = {"kind": "bill"}
-			return
 		if _near(_nozzle, 90.0):
-			held = {"kind": "nozzle"}
+			if credit <= 0.0 and fuel < 99.0:
+				ui.toast("Erst bezahlen", "Nimm einen Schein vom Stapel unten rechts und schieb ihn in den Schlitz", 3.0)
+			else:
+				held = {"kind": "nozzle"}
 			return
 	var r := _ray()
 	var hit := cockpit.pick(r[0], r[1])
@@ -536,9 +563,10 @@ func _drop() -> void:
 	if held.get("kind", "") == "item":
 		var it: Dictionary = held["item"]
 		act("release", [float(it["id"])])
-	elif held.get("kind", "") == "bill" and _pump_zone(Vector3(-0.4, 0.95, -0.2), 0.62):
-		act("pay")
-		ui.toast("Tankstelle", "60% bezahlt. Nimm den Zapfhahn und halte ihn ins Maul, bis es ausgetrunken hat")
+	elif held.get("kind", "") == "bill":
+		_bill_move = {"t": 0.0, "slot": _pump_zone(SLOT, 0.24), "from": _bill.global_transform}
+		if _bill_move["slot"]:
+			Sfx.play("bill")
 	held = {}
 	grabbed = ""
 
@@ -809,10 +837,14 @@ func _drive(delta: float) -> void:
 	var max_turn := grip * 9.0 / maxf(absf(vf), 1.0)
 	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
 	_slide_t -= delta
+	# Nur starkes, anhaltendes Einschlagen in voller Fahrt zählt, kleine Lenkbewegungen nicht.
+	var hard := absf(steer) > MAX_STEER * 0.5 and absf(turn) > max_turn * 1.5
+	_slip = _slip + delta if hard and absf(vf) > 11.0 else maxf(_slip - delta * 2.0, 0.0)
 	if _slide_t <= 0.0 and absf(vf) > 7.0:
-		var slips := absf(turn) > max_turn * 1.02 or handbrake_on
+		var slips := _slip > 0.45 or handbrake_on
 		if surface in ["dry", "wet"] and slips:
-			_slide_t = 1.5
+			_slide_t = 4.0
+			_slip = 0.0
 			Sfx.play("tires", 0.0, randf_range(0.94, 1.06))
 		elif surface == "gravel" and (slips or brake > 0.0):
 			_slide_t = 1.4
@@ -1036,7 +1068,7 @@ func _use_hand(delta: float) -> void:
 		if held["kind"] == "nozzle":
 			_mouth_open = over
 			if over and credit <= 0.0 and _drink_t <= 0.0 and fuel < 99.0:
-				ui.toast("Erst bezahlen", "Zieh einen Geldschein in den Schlitz der Zapfsäule", 1.5)
+				ui.toast("Erst bezahlen", "Schieb einen Geldschein in den Schlitz der Zapfsäule", 1.5)
 			elif over and credit > 0.0 and (fuel < 99.0 or drinking()):
 				act("fuel", [PUMP_RATE * delta])
 				ui.toast("Festhalten, es trinkt ...", "Tank %d%%" % int(fuel), 0.6)
@@ -1054,6 +1086,55 @@ func _use_hand(delta: float) -> void:
 
 func _over_mouth(r: Array[Vector3]) -> bool:
 	return cockpit.zones["mouth"].grow(0.12 if _drink_t > 0.0 else 0.05).intersects_ray(r[0], r[1]) != null
+
+
+func _at_stack() -> bool:
+	return cam.unproject_position(_stack.global_position).distance_to(mouse) < 120.0
+
+
+## Geldstapel und Schein bewegen. Fern der Maus klein, grau und durchscheinend, nah dran groß und kräftig.
+func _money_view(delta: float) -> void:
+	var view := get_viewport().get_visible_rect().size
+	var usable := state == State.DRIVE
+	_stack.visible = state in [State.DRIVE, State.PAUSE]
+	var spot := Vector2(view.x * 0.93, view.y * 0.88)
+	var near: bool = usable and (mouse.distance_to(spot) < 250.0 or _holding("money") or held.get("kind", "") == "bill") and grabbed == ""
+	_stack_open = lerpf(_stack_open, 1.0 if near else 0.0, 1.0 - exp(-7.0 * delta))
+	var o := _stack_open
+	var half := tan(deg_to_rad(cam.fov * 0.5)) * 0.6
+	var wide := half * view.x / view.y
+	_stack.position = Vector3(wide - lerpf(0.085, 0.17, o), -half + lerpf(0.075, 0.13, o), -0.6)
+	_stack.rotation = Vector3(-0.25, -0.35 * o, PI / 2 - 0.12)
+	_stack.scale = Vector3.ONE * lerpf(0.62, 1.05, o)
+	var left := money - (1 if held.get("kind", "") == "bill" or not _bill_move.is_empty() else 0)
+	for i in _stack_bills.size():
+		_stack_bills[i].visible = i < maxi(left, 1)
+	var strong := lerpf(0.42, 1.0, o) if left > 0 else 0.16
+	_stack_mat.albedo_color = Color(0.72, 0.74, 0.72).lerp(Color.WHITE, o if left > 0 else 0.0)
+	_stack_mat.albedo_color.a = strong
+	_bill.visible = held.get("kind", "") == "bill" or not _bill_move.is_empty()
+	if _bill_move.is_empty():
+		return
+	_bill_move["t"] += delta / (0.55 if _bill_move["slot"] else 0.3)
+	var t := minf(_bill_move["t"], 1.0)
+	if _bill_move["slot"] and station.is_empty():
+		_bill_move["slot"] = false
+	if _bill_move["slot"]:
+		# Der Automat zieht den Schein ruckelnd ein.
+		var goal := _slot_pose(lerpf(0.0, 0.17, clampf(t * 1.25 - 0.25, 0.0, 1.0)))
+		_bill.global_transform = _bill_move["from"].interpolate_with(goal, minf(t * 5.0, 1.0))
+	else:
+		_bill.global_transform = _bill_move["from"].interpolate_with(_stack.global_transform, smoothstep(0.0, 1.0, t))
+	if t >= 1.0:
+		if _bill_move["slot"]:
+			act("pay")
+			ui.toast("Bezahlt: 60%", "Jetzt den Zapfhahn nehmen und ins Maul halten, bis es ausgetrunken hat", 5.0)
+		_bill_move = {}
+
+
+## Schein flach vor dem Schlitz, deep schiebt ihn hinein.
+func _slot_pose(deep: float) -> Transform3D:
+	return _pump_frame() * Transform3D(Basis(Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0)).scaled(Vector3.ONE * 1.5), SLOT + Vector3(-0.05 + deep, 0, 0))
 
 
 ## Unten rechts im Bild steckt man Geld ein.
@@ -1075,8 +1156,8 @@ func _burn_nitro(delta: float) -> void:
 
 
 func _move_lever() -> void:
-	var a := cam.unproject_position(body.to_global(Vector3(0, 0.72, -0.4)))
-	var b := cam.unproject_position(body.to_global(Vector3(0, 0.72, -0.12)))
+	var a := cam.unproject_position(body.to_global(Vector3(Cockpit.LEVER_POS.x, 0.72, -0.4)))
+	var b := cam.unproject_position(body.to_global(Vector3(Cockpit.LEVER_POS.x, 0.72, -0.12)))
 	var t := clampf((mouse.y - a.y) / maxf(b.y - a.y, 1.0), 0.0, 1.0)
 	if options["gearbox"] == 0:
 		var want := 1 if t < 0.5 else -1
@@ -1119,12 +1200,14 @@ func _update_items(delta: float) -> void:
 	for it: Dictionary in _items.duplicate():
 		var n: Node3D = it["node"]
 		if it["feed"] > 0.0:
-			var sip := minf(delta * 15.0, it["feed"])
+			it["pour"] = it.get("pour", 0.0) + delta
+			var tilt := smoothstep(0.0, 0.55, it["pour"])
+			var sip := minf(delta * 11.0, it["feed"]) if it["pour"] > 0.6 else 0.0
 			it["feed"] -= sip
 			fuel = minf(fuel + sip, 100.0)
 			_drink_t = 0.25
-			n.position = n.position.lerp(Cockpit.MOUTH + Vector3(0.0, 0.05, 0.17), 1.0 - exp(-14.0 * delta))
-			n.rotation = Vector3(-1.9 - 0.12 * sin(it["feed"] * 2.2), 0, 0)
+			_pour = 0.12 if sip > 0.0 and it["feed"] > 0.8 else 0.0
+			_pose_pour(n, tilt, it["feed"], delta)
 			if it["feed"] <= 0.0:
 				Sfx.play("burp")
 				shout("Kanister leer", "Tank %d%%" % int(fuel))
@@ -1161,6 +1244,14 @@ func _update_items(delta: float) -> void:
 		elif it["kind"] == "can":
 			n.position = n.position.lerp(Cockpit.SEAT, 1.0 - exp(-8.0 * delta))
 			n.rotation = Vector3(0, 0.3, 0)
+
+
+## Kanister über dem Maul kippen, sodass der Ausguss genau über dem Strahl liegt.
+func _pose_pour(n: Node3D, tilt: float, feed: float, delta: float) -> void:
+	# Zur Seite gekippt, damit man den Strahl von vorn sieht.
+	var turn := Vector3(0, 0, 1.85 * tilt + 0.25 * (1.0 - feed / CAN_FUEL) + 0.03 * sin(feed * 2.4))
+	n.basis = Basis(n.basis.get_rotation_quaternion().slerp(Basis.from_euler(turn).get_rotation_quaternion(), 1.0 - exp(-12.0 * delta)))
+	n.position = n.position.lerp(Cockpit.SPOUT - n.basis * Vector3(0.06, 0.15, 0), 1.0 - exp(-14.0 * delta))
 
 
 func _item_node(kind: String) -> Node3D:
@@ -1254,7 +1345,7 @@ func _update_station(_delta: float) -> void:
 	var before := station.is_empty()
 	_find_station()
 	if before and not station.is_empty() and vel.length() < 4.0:
-		ui.toast("Tankstelle", "Halt an und schau nach rechts. Zieh einen Geldschein in den Schlitz. Ganz nach links heißt weiterfahren" if money > 0 else "Du hast kein Geld. Fang Scheine, die durchs Fenster fliegen", 6.0)
+		ui.toast("Tankstelle", "Halt an und schau nach rechts. Nimm unten rechts einen Schein und schieb ihn in den Schlitz" if money > 0 else "Du hast kein Geld. Fang Scheine, die durchs Fenster fliegen", 6.0)
 	if station.is_empty():
 		credit = 0.0
 	elif not station.get("can", false) and vel.length() < 1.0 and not _items.any(func(i: Dictionary) -> bool: return i["kind"] == "can"):
@@ -1291,6 +1382,15 @@ func _present(delta: float) -> void:
 	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest):
 		if state in [State.DRIVE, State.OUT]:
 			ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1])
+	if weather.kind in ["rain", "snow"]:
+		var roofs: Array[Transform3D] = [body.global_transform * Transform3D(Basis.from_scale(Vector3(0.82, 0.66, 1.45)), Vector3(0, 0.95, 0.35))]
+		for st in track.stations:
+			if absf(st["i"] * Track.STEP - s) < 90.0:
+				var at := Transform3D(Basis(Vector3.UP, track.main.head[st["i"]]), track.main.pos[st["i"]])
+				for roof: Array in Station.ROOFS:
+					roofs.append(at * Transform3D(Basis.from_scale(roof[1]), roof[0]))
+				break
+		weather.shelter(roofs)
 	var dark := 1.0 - weather.daylight
 	var strong: bool = setup["lamps"] != ""
 	_head_lamp.light_energy = clampf(dark * 1.4 - 0.1, 0.0, 1.0) * (5.0 if strong else 2.6)
@@ -1304,12 +1404,14 @@ func _present(delta: float) -> void:
 	_mirror_view(inside)
 	_tools()
 	_hand_and_cursor(inside)
+	_money_view(delta)
+	_pour = maxf(_pour - delta, 0.0)
 	sfx.ambience(delta, state in [State.DRIVE, State.OUT, State.GARAGE], inside, engine_on and _crank <= 0.0 and fuel > 0.0,
-		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "rain": weather.kind == "rain", "night": weather.daylight < 0.25})
+		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "rain": weather.kind == "rain", "night": weather.daylight < 0.25, "pour": _pour > 0.0 or (drinking() and held.get("kind", "") == "nozzle")})
 	var nitro_text := ""
 	if setup["nitro"] != "":
 		nitro_text = "%d s" % ceili(-_nitro) if _nitro < 0.0 else "%d%%" % int(_nitro / 3.0 * 100.0)
-	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "gas": gas, "brake": brake, "mouth": _mouth_open,
+	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": _pour, "gas": gas, "brake": brake, "mouth": _mouth_open,
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
 		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, weather.daylight)})
@@ -1384,11 +1486,8 @@ func _glide(delta: float, from: Vector3, to: Vector3) -> void:
 
 func _tools() -> void:
 	var show := state == State.DRIVE and not station.is_empty()
-	_bill.visible = (show and money > 0 and (_looking_at_pump() or held.get("kind", "") == "bill")) or (state == State.DRIVE and _holding("money") and money > 0)
 	_nozzle.visible = show
 	_hose.visible = show
-	if held.get("kind", "") != "bill":
-		_bill.global_transform = cam.global_transform * Transform3D(Basis.from_euler(Vector3(-0.2, 0, PI / 2)), Vector3(0.42, -0.24, -0.6))
 	if not show:
 		return
 	var frame := _pump_frame()
@@ -1428,11 +1527,11 @@ func _hand_and_cursor(inside: bool) -> void:
 		if id.begins_with("exit"):
 			hint = "Aussteigen" if handbrake_on and vel.length() < 0.6 else "Zieh die Handbremse, um auszusteigen"
 		if not station.is_empty() and _looking_at_pump() and id in ["", "glass", "exit_r"]:
-			hint = "Zapfhahn" if _near(_nozzle, 90.0) else ("Geldschein" if _near(_bill, 90.0) else "")
+			hint = "Zapfhahn" if _near(_nozzle, 90.0) else ""
 			target = r[0] + r[1] * 0.7
 		for it in _items:
 			if _near(it["node"], 95.0):
-				hint = {"money": "Greifen und nach unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen"}[it["kind"]]
+				hint = {"money": "Greifen und auf den Stapel unten rechts ziehen", "can": "Kanister ins Maul ziehen", "weed": "Hinauswerfen"}[it["kind"]]
 				target = it["node"].position - r[1] * 0.08
 		match grabbed:
 			"wheel":
@@ -1464,23 +1563,30 @@ func _hand_and_cursor(inside: bool) -> void:
 					basis = Cockpit.glass_basis() * Basis(Vector3.BACK, _lean)
 					target = cockpit.glass_point(uv) + Cockpit.glass_basis().z * 0.022
 					hand.target_flat = 1.0
+		if held.is_empty() and grabbed == "" and _at_stack() and state == State.DRIVE:
+			hint = "Schein nehmen" if money > 0 else "Noch kein Geld"
+			target = r[0] + r[1] * 0.62 - cam.global_basis.y * 0.12 + cam.global_basis.x * 0.05
+			hand.target_curl = 0.35
 		if not held.is_empty():
 			hand.target_curl = 0.65
 			target = r[0] + r[1] * 0.75
 			var zone: bool = _over_mouth(r) and (held["kind"] == "nozzle" or _holding("can"))
 			if _holding("money"):
-				hint = "Nach unten rechts ziehen zum Einstecken"
+				hint = "Auf den Stapel unten rechts ziehen"
 			if zone:
 				hint = "Festhalten" if drinking() else ""
 				target = Cockpit.MOUTH + Vector3(0.0, -0.1, 0.24)
 				basis = Basis(Vector3.RIGHT, -0.5)
-			elif held["kind"] == "bill" and _pump_zone(Vector3(-0.4, 0.95, -0.2), 0.62):
-				target = body.to_local(_pump_frame() * Vector3(-0.55, 0.88, -0.2))
+			var slotted: bool = held["kind"] == "bill" and _pump_zone(SLOT, 0.24)
+			if slotted:
+				target = body.to_local(_pump_frame() * (SLOT + Vector3(-0.16, 0.02, 0)))
 				hint = "Loslassen zum Bezahlen"
+			elif held["kind"] == "bill":
+				hint = "In den Schlitz der Zapfsäule schieben" if not station.is_empty() else "Loslassen legt den Schein zurück"
 			var tool_tf := Transform3D(body.global_basis * basis, body.to_global(target + r[1] * 0.03))
 			match held["kind"]:
 				"bill":
-					_bill.global_transform = tool_tf
+					_bill.global_transform = _slot_pose(0.0) if slotted else Transform3D(tool_tf.basis * Basis(Vector3.BACK, 0.3) * Basis(Vector3.RIGHT, -0.3), tool_tf.origin)
 				"nozzle":
 					_nozzle.global_transform = tool_tf
 					if zone:
@@ -1643,6 +1749,10 @@ func _follow(delta: float) -> void:
 	_find_station()
 	for it in _items:
 		if held.get("item", {}).get("id", -1) != it["id"]:
+			if it.get("pouring", 0.0) > 0.0:
+				_pose_pour(it["node"], 1.0, it["pouring"], delta)
+				_pour = 0.12 if it["pouring"] < CAN_FUEL - 0.5 else 0.0
+				continue
 			it["node"].position = it["node"].position.lerp(it["goal"], k)
 			it["node"].rotation += Vector3(1.3, 2.1, 0.8) * delta * (1.0 if it["kind"] == "money" else 0.0)
 
@@ -1696,6 +1806,7 @@ func _read_snapshot(t: Dictionary) -> void:
 			it["node"].position = p
 			_items.append(it)
 		it["goal"] = p
+		it["pouring"] = float(d[6])
 		seen[it["id"]] = true
 	for it: Dictionary in _items.duplicate():
 		if not seen.has(it["id"]):
