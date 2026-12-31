@@ -15,7 +15,6 @@ const NOZZLE := -2
 const BILL := -3
 ## Diese Befehle führt ein Gast sofort selbst aus. Der Host bestätigt sie, bis dahin gilt der eigene Stand.
 const PREDICT := {"handbrake": "hb", "ignite": "en", "gear": "gear", "hit": "hurt", "pay": "money", "money": "items", "take": "items", "release": "items", "feed": "items", "radio": "radio", "press": "bay", "pull": "bay"}
-const TINTS := [Color.WHITE, Color(1.0, 0.50, 0.42), Color(0.50, 0.82, 1.05), Color(0.72, 0.98, 0.55)]
 const BUSY := ["", "wheel", "gas", "brake", "lever", "nitro", "glass", "volume", "handbrake", "horn", "money", "key", "drawer"]
 
 var game: Node
@@ -115,7 +114,6 @@ func _remove(id: String) -> void:
 func _mate(id: String, color: int) -> Dictionary:
 	if not mates.has(id):
 		var h := Hand.new()
-		h.tint = TINTS[clampi(color, 0, 3)]
 		game.body.add_child(h)
 		h.visible = false
 		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "item": -1, "color": color, "mouth": false, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
