@@ -7,16 +7,19 @@ const STEP := 4.0
 const ROWS := 20
 const EDGE := 8.5
 const VIEW := 130
+const KINDS := [["cactus", "cactus", "bush", "rock", "dead"], ["rock", "rock", "bush", "dead"], ["pine_snow", "pine_snow", "pine_snow", "rock", "dead"], ["pine", "pine", "pine", "pine", "pine", "tree", "red", "dead"]]
+const PROPS := ["cactus", "bush", "rock", "tree", "pine", "pine_snow", "dead", "red", "grass", "straw", "pole"]
 const FORK_LEN := 90
 const LOT := 26
 const LOT_EDGE := 36.0
 
 enum Biome { DESERT, CANYON, SNOW, FOREST }
 const NAMES := ["WÜSTE", "CANYON", "SCHNEE", "WALD"]
-const GROUND := [Color(0.80, 0.66, 0.46), Color(0.56, 0.28, 0.19), Color(0.86, 0.91, 0.97), Color(0.36, 0.52, 0.24)]
+const GROUND := [Color(0.66, 0.51, 0.34), Color(0.50, 0.25, 0.17), Color(0.78, 0.84, 0.89), Color(0.22, 0.29, 0.15)]
 ## Hügelhöhe links und rechts der Straße. Negativ bedeutet Abgrund.
 const HILLS := [Vector2(16, 16), Vector2(46, -45), Vector2(38, 30), Vector2(17, 15)]
-const GRADES := [0.025, 0.045, 0.1, 0.06]
+## Steigung je Gebiet. Nur im Schnee geht es richtig bergauf und bergab.
+const GRADES := [0.008, 0.012, 0.075, 0.02]
 
 class Path:
 	var pos := PackedVector3Array()
@@ -64,7 +67,7 @@ func setup(seed_value: int) -> void:
 	_noise.seed = seed_value
 	_noise.frequency = 0.012
 	_noise.fractal_octaves = 3
-	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "biome": Biome.DESERT, "bleft": 230, "pos": Vector3.ZERO, "head": 0.0}
+	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": Biome.DESERT, "bleft": 230, "pos": Vector3.ZERO, "head": 0.0}
 	_road_mat = StandardMaterial3D.new()
 	_road_mat.albedo_texture = _asphalt()
 	_road_mat.roughness = 0.95
@@ -75,6 +78,8 @@ func setup(seed_value: int) -> void:
 
 
 func _asphalt() -> ImageTexture:
+	if _road_tex:
+		return _road_tex
 	var img := Image.create(256, 256, true, Image.FORMAT_RGB8)
 	var n := FastNoiseLite.new()
 	n.frequency = 0.03
@@ -82,10 +87,11 @@ func _asphalt() -> ImageTexture:
 	var soft := n.get_seamless_image(256, 256)
 	for y in 256:
 		for x in 256:
-			var v := 0.27 + soft.get_pixel(x, y).r * 0.16 + randf() * 0.05
-			img.set_pixel(x, y, Color(v, v * 0.96, v * 0.95))
+			var v := 0.17 + soft.get_pixel(x, y).r * 0.17 + randf() * 0.05
+			img.set_pixel(x, y, Color(v, v, v * 1.02))
 	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	_road_tex = ImageTexture.create_from_image(img)
+	return _road_tex
 
 
 # --- Strecke erzeugen ---
@@ -123,12 +129,16 @@ func _advance(p: Path, s: Dictionary, straight := false) -> void:
 		if absf(s["head"]) > 0.7:
 			k = -signf(s["head"]) * absf(k)
 		s["target"] = k
-		var g: float = GRADES[s["biome"]]
-		s["tgrade"] = _rng.randf_range(-g, g)
 	if absf(s["head"]) > 1.15 and signf(s["target"]) == signf(s["head"]):
 		s["target"] = -s["target"]
 	s["curve"] = 0.0 if straight else move_toward(s["curve"], s["target"], 0.0007)
-	s["grade"] = move_toward(s["grade"], 0.0 if straight else s["tgrade"], 0.02 if straight else 0.006)
+	# Lange, gleichmäßige Steigungen statt vieler kleiner Hügel, dazwischen bleibt es eben.
+	s["gleft"] -= 1
+	if s["gleft"] <= 0:
+		s["gleft"] = _rng.randi_range(70, 140)
+		var g: float = GRADES[s["biome"]]
+		s["tgrade"] = 0.0 if _rng.randf() < 0.4 else _rng.randf_range(0.5, 1.0) * g * (1.0 if _rng.randf() < 0.5 else -1.0)
+	s["grade"] = lerpf(s["grade"], 0.0 if straight else s["tgrade"], 0.3 if straight else 0.06)
 	s["bleft"] -= 1
 	if s["bleft"] <= 0 and not straight:
 		s["biome"] = _other_biome(s["biome"])
@@ -211,6 +221,9 @@ func _add_hazard(i: int) -> void:
 
 # --- Abfragen ---
 
+static var _road_tex: ImageTexture
+
+
 static func dir(h: float) -> Vector3:
 	return Vector3(-sin(h), 0, -cos(h))
 
@@ -234,8 +247,10 @@ func heading(s: float, use_alt := false) -> float:
 
 
 func slope(s: float) -> float:
-	var i := clampi(int(s / STEP), 0, main.pos.size() - 2)
-	return (main.pos[i + 1].y - main.pos[i].y) / STEP
+	# Zwischen den Punkten weich übergehen, sonst nickt das Auto alle vier Meter.
+	var f := clampf(s / STEP - 0.5, 0.0, main.pos.size() - 3.001)
+	var i := int(f)
+	return lerpf(main.pos[i + 1].y - main.pos[i].y, main.pos[i + 2].y - main.pos[i + 1].y, f - i) / STEP
 
 
 ## Liefert (s, seitlicher Versatz) in der Nähe von near.
@@ -454,11 +469,11 @@ func _build_road(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool) 
 			for y: float in [0.5, 0.75]:
 				var mid := (ra + rb) * 0.5 + Vector3.UP * y
 				var up := Vector3.UP * 0.1
-				var blue := Color(0.56, 0.72, 0.86)
+				var blue := Color(0.40, 0.49, 0.54)
 				rail.quad(ra + Vector3.UP * y - up, rb + Vector3.UP * y - up, rb + Vector3.UP * y + inward, ra + Vector3.UP * y + inward, blue, mid - inward * 9.0)
 				rail.quad(ra + Vector3.UP * y + inward, rb + Vector3.UP * y + inward, rb + Vector3.UP * y + up, ra + Vector3.UP * y + up, blue.lightened(0.25), mid - inward * 9.0)
 				rail.quad(ra + Vector3.UP * y - up, rb + Vector3.UP * y - up, rb + Vector3.UP * y + up, ra + Vector3.UP * y + up, blue.darkened(0.3), mid + inward * 9.0)
-			rail.box(ra + Vector3.UP * 0.35 - inward, Vector3(0.09, 0.8, 0.09), Color(0.5, 0.58, 0.7), Vector3(0, p.head[i], 0))
+			rail.box(ra + Vector3.UP * 0.35 - inward, Vector3(0.09, 0.8, 0.09), Color(0.34, 0.30, 0.27), Vector3(0, p.head[i], 0))
 	var road := MeshInstance3D.new()
 	road.mesh = st.commit()
 	road.material_override = _road_mat
@@ -555,7 +570,8 @@ func _build_props(root: Node3D, p: Path, i0: int, origin: Vector3, chunk: int) -
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([_noise.seed, chunk, p.head[i0]])
 	var lists := {}
-	for n in 46:
+	var trees: int = [40, 40, 58, 74][p.biome[i0]]
+	for n in trees:
 		var i := i0 + rng.randi_range(0, ROWS - 1)
 		var sgn := -1.0 if rng.randf() < 0.5 else 1.0
 		var e := edges(p, i)
@@ -566,14 +582,18 @@ func _build_props(root: Node3D, p: Path, i0: int, origin: Vector3, chunk: int) -
 			continue
 		if p.curve[i] * -sgn > 0.0 and d + start > 0.8 / absf(p.curve[i]):
 			continue
-		var kind: String = [["cactus", "cactus", "bush", "rock"], ["rock", "rock", "bush"], ["pine_snow", "pine_snow", "pine_snow", "rock"], ["pine", "tree", "tree", "bush"]][p.biome[i]][rng.randi() % (3 if p.biome[i] == Biome.CANYON else 4)]
+		var kind: String = KINDS[p.biome[i]][rng.randi() % KINDS[p.biome[i]].size()]
 		if p.biome[i] == Biome.CANYON and d > 6.0:
 			continue
+		if kind in ["pine", "pine_snow", "tree"]:
+			d = maxf(d, 5.5)
 		var pos := p.pos[i] - origin + side(p.head[i]) * sgn * (start + 0.3 + d) + Vector3.UP * (_height(p, i, sgn, d) - 0.25)
 		var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.5)), pos)
 		if not lists.has(kind):
 			lists[kind] = []
 		lists[kind].append(tf)
+	_add_grass(p, i0, origin, rng, lists)
+	_build_wires(root, p, i0, origin)
 	for kind: String in lists:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -583,7 +603,71 @@ func _build_props(root: Node3D, p: Path, i0: int, origin: Vector3, chunk: int) -
 			mm.set_instance_transform(n, lists[kind][n])
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
+		if kind in ["grass", "straw"]:
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.visibility_range_end = 130.0
 		root.add_child(node)
+
+
+## Hohes Gras am Straßenrand, in trockenen Gebieten strohig.
+func _add_grass(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, lists: Dictionary) -> void:
+	var amount: int = [34, 16, 0, 110][p.biome[i0]]
+	var kind := "grass" if p.biome[i0] == Biome.FOREST else "straw"
+	for n in amount:
+		var i := i0 + rng.randi_range(0, ROWS - 1)
+		var sgn := -1.0 if rng.randf() < 0.5 else 1.0
+		var e := edges(p, i)
+		var start := absf(e.x if sgn < 0.0 else e.y)
+		var d := 0.9 + pow(rng.randf(), 1.5) * 13.0
+		if (p.hills[i].x if sgn < 0.0 else p.hills[i].y) < 0.0 or (signf(p.inner[i]) == sgn and d + start > absf(p.inner[i]) - 1.5):
+			continue
+		var pos := p.pos[i].lerp(p.pos[i + 1], rng.randf()) - origin + side(p.head[i]) * sgn * (start + 0.3 + d) + Vector3.UP * (_height(p, i, sgn, d) - 0.05)
+		if not lists.has(kind):
+			lists[kind] = []
+		lists[kind].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.6)), pos))
+
+
+## Schiefe Strommasten mit durchhängenden Leitungen entlang der Strecke.
+func _build_wires(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
+	var k := Kit.new()
+	var wood := Color(0.17, 0.13, 0.11)
+	for r in [0, 10]:
+		var i: int = i0 + r
+		var ends := []
+		for q: int in [i, i + 10]:
+			if q >= p.pos.size() or p.hills[q].x < 0.0 or p.inner[q] != 0.0 or p.biome[q] == Biome.CANYON or absf(p.curve[q]) > 0.02:
+				ends = []
+				break
+			var lean := sin(q * 12.9) * 0.07
+			var foot := p.pos[q] - origin - side(p.head[q]) * (EDGE + 4.2) + Vector3.UP * (_height(p, q, -1.0, 3.9) - 0.4)
+			ends.append([foot, Basis(Vector3.UP, p.head[q]) * Basis(Vector3.BACK, lean) * Basis(Vector3.RIGHT, lean * 0.6)])
+		if ends.is_empty():
+			continue
+		var foot: Vector3 = ends[0][0]
+		var b: Basis = ends[0][1]
+		k.rod(foot, foot + b * Vector3(0, 9.4, 0), 0.13, wood, 5)
+		k.rod(foot + b * Vector3(-1.2, 8.6, 0), foot + b * Vector3(1.2, 8.6, 0), 0.07, wood, 4)
+		for x: float in [-1.1, 0.0, 1.1]:
+			var from := foot + b * Vector3(x, 8.75, 0)
+			var to: Vector3 = ends[1][0] + ends[1][1] * Vector3(x, 8.75, 0)
+			var last := from
+			for n in range(1, 7):
+				var t := n / 6.0
+				var next := from.lerp(to, t) + Vector3.DOWN * sin(t * PI) * (1.3 + x * 0.25)
+				k.rod(last, next, 0.022, Color(0.05, 0.05, 0.06), 3)
+				last = next
+	if not k.verts.is_empty():
+		k.node(root)
+
+
+func show_props(stage: Node3D) -> void:
+	var n := 0
+	for kind: String in PROPS:
+		var m := MeshInstance3D.new()
+		m.mesh = _prop(kind)
+		m.position = Vector3(n * 3.0 - 10.0, 0, -16)
+		stage.add_child(m)
+		n += 1
 
 
 func _prop(kind: String) -> ArrayMesh:
@@ -600,21 +684,71 @@ func _prop(kind: String) -> ArrayMesh:
 			k.rod(Vector3(0, 1.6, 0), Vector3(-0.7, 1.75, 0.1), 0.15, g)
 			k.rod(Vector3(-0.7, 1.65, 0.1), Vector3(-0.75, 2.5, 0.1), 0.16, g)
 		"bush":
-			k.blob(Vector3(0, 0.3, 0), Vector3(0.7, 0.5, 0.7), Color(0.38, 0.5, 0.22), 3)
+			k.blob(Vector3(0, 0.3, 0), Vector3(0.7, 0.5, 0.7), Color(0.30, 0.34, 0.18), 3)
+			k.blob(Vector3(0.5, 0.2, 0.2), Vector3(0.45, 0.35, 0.4), Color(0.26, 0.29, 0.15), 4)
+		"red":
+			for n in 5:
+				var a := TAU * n / 5
+				k.blob(Vector3(cos(a) * 0.5, 0.35, sin(a) * 0.5), Vector3(0.4, 0.45, 0.4), Color(0.52, 0.13, 0.07).lightened(n * 0.03), n + 2, 6, 3, 0.3)
 		"rock":
-			k.blob(Vector3(0, 0.4, 0), Vector3(1.1, 0.8, 0.9), Color(0.5, 0.42, 0.38), 5, 6, 3)
+			k.blob(Vector3(0, 0.4, 0), Vector3(1.1, 0.8, 0.9), Color(0.36, 0.33, 0.31), 5, 6, 3)
+			k.blob(Vector3(1.0, 0.15, 0.4), Vector3(0.5, 0.4, 0.45), Color(0.32, 0.29, 0.28), 6, 6, 3)
 		"tree":
-			k.cyl(Vector3(0, 1.2, 0), 0.28, 0.2, 2.6, 6, Color(0.4, 0.27, 0.18))
-			k.blob(Vector3(0, 3.6, 0), Vector3(1.7, 1.6, 1.7), Color(0.28, 0.55, 0.2), 7)
-			k.blob(Vector3(0.9, 2.9, 0.4), Vector3(1.0, 0.9, 1.0), Color(0.34, 0.6, 0.24), 8)
+			var bark := Color(0.24, 0.17, 0.13)
+			k.cyl(Vector3(0, 2.0, 0), 0.26, 0.15, 4.4, 6, bark)
+			for n in 5:
+				var a := TAU * n / 5 + 0.4
+				var tip := Vector3(cos(a) * 1.3, 4.2 + (n % 3) * 0.7, sin(a) * 1.3)
+				k.rod(Vector3(0, 2.8 + n * 0.25, 0), tip, 0.06, bark, 4)
+				k.blob(tip, Vector3(1.15, 0.85, 1.15), Color(0.55, 0.29, 0.10).lerp(Color(0.44, 0.40, 0.14), n / 5.0), n + 7, 6, 4, 0.25)
+		"dead":
+			var bark := Color(0.20, 0.16, 0.14)
+			k.cyl(Vector3(0, 2.6, 0), 0.2, 0.05, 5.6, 5, bark)
+			for n in 7:
+				var a := n * 2.4
+				var y := 1.8 + n * 0.5
+				var out := Vector3(cos(a), 0.35, sin(a)) * (1.5 - n * 0.13)
+				k.rod(Vector3(0, y, 0), Vector3(0, y, 0) + out, 0.035, bark, 3)
+				k.rod(Vector3(0, y, 0) + out * 0.6, Vector3(0, y + 0.45, 0) + out * 0.95, 0.02, bark, 3)
+		"grass", "straw":
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 4
+			var low := Color(0.13, 0.17, 0.07) if kind == "grass" else Color(0.36, 0.25, 0.13)
+			var high := Color(0.52, 0.56, 0.20) if kind == "grass" else Color(0.72, 0.50, 0.25)
+			for n in 13:
+				var a := rng.randf() * TAU
+				var foot := Vector3(rng.randfn() * 0.28, 0, rng.randfn() * 0.28)
+				var wide := Vector3(cos(a), 0, sin(a)) * 0.045
+				var top := foot + Vector3(rng.randfn() * 0.14, rng.randf_range(0.45, 0.95), rng.randfn() * 0.14)
+				for f: float in [-1.0, 1.0]:
+					k.tri(foot - wide, foot + wide, top, high, foot + wide.cross(Vector3.UP) * f * 9.0)
+					# Unten dunkel, an der Spitze hell; Licht wie der Boden.
+					var m := k.colors.size()
+					for q in 3:
+						k.colors[m - 3 + q] = high if k.verts[m - 3 + q].y > 0.1 else low
+						k.normals[m - 3 + q] = Vector3.UP
+		"pole":
+			k.rod(Vector3.ZERO, Vector3(0, 6, 0), 0.1, Color(0.17, 0.13, 0.11), 5)
 		_:
-			k.cyl(Vector3(0, 0.8, 0), 0.32, 0.26, 1.8, 6, Color(0.4, 0.24, 0.17))
-			for n in 4:
-				var y := 1.7 + n * 1.25
-				var r := 2.0 - n * 0.42
-				k.cyl(Vector3(0, y + 0.7, 0), r, 0.15, 1.7, 7, Color(0.13, 0.32, 0.2))
-				if kind == "pine_snow":
-					k.cyl(Vector3(0, y + 0.86, 0), r * 0.86, 0.12, 1.55, 7, Color(0.88, 0.94, 0.99))
+			# Hohe, schmale Nadelbäume mit hängenden, gezackten Astkränzen.
+			k.cyl(Vector3(0, 4.6, 0), 0.24, 0.04, 9.6, 6, Color(0.21, 0.15, 0.12))
+			var snow := kind == "pine_snow"
+			for n in 8:
+				var y := 2.1 + n * 0.98
+				var r := 2.05 - n * 0.23
+				var tip := Vector3(0, y + 1.25, 0)
+				var green := Color(0.09, 0.19, 0.14).lerp(Color(0.16, 0.28, 0.17), n / 8.0)
+				var ring: Array[Vector3] = []
+				for q in 12:
+					var a := TAU * q / 12 + n * 0.7
+					var far := r * (1.0 if q % 2 == 0 else 0.52) * (0.85 + 0.25 * absf(sin(q * 3.7 + n * 1.9)))
+					ring.append(Vector3(cos(a) * far, y - (0.42 if q % 2 == 0 else 0.0), sin(a) * far))
+				for q in 12:
+					var b := ring[(q + 1) % 12]
+					k.tri(tip, ring[q], b, green, Vector3(0, y - 1.0, 0))
+					k.tri(Vector3(0, y + 0.35, 0), ring[q], b, green.darkened(0.45), Vector3(0, y + 3.0, 0))
+					if snow:
+						k.tri(tip + Vector3.UP * 0.05, ring[q].lerp(tip, 0.22) + Vector3.UP * 0.07, b.lerp(tip, 0.22) + Vector3.UP * 0.07, Color(0.80, 0.87, 0.92), Vector3(0, y - 1.0, 0))
 	_prop_cache[kind] = k.mesh()
 	return _prop_cache[kind]
 

@@ -18,6 +18,7 @@ var _screen: Control
 var _black := ColorRect.new()
 var _icons := {}
 var _center_note := Label.new()
+var _loading: ColorRect
 
 
 static func font() -> FontVariation:
@@ -29,6 +30,13 @@ static func font() -> FontVariation:
 
 
 func _ready() -> void:
+	var frame := ColorRect.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/vignette.gdshader")
+	frame.material = mat
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(frame)
 	_black.color = Color(0, 0, 0, 0)
 	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_black.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -39,6 +47,10 @@ func _ready() -> void:
 	_setup_label(_brake, 24, Control.PRESET_BOTTOM_RIGHT, Vector2(-420, -60), Vector2(400, 40))
 	_brake.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_setup_label(_center_note, 60, Control.PRESET_CENTER, Vector2(-100, -190), Vector2(200, 80))
+	_center_note.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_center_note.custom_minimum_size = Vector2(86, 0)
+	_center_note.add_theme_stylebox_override("normal", box(Color(0.08, 0.09, 0.11, 0.7), 8))
+	_center_note.visible = false
 	_toast_box = PanelContainer.new()
 	_toast_box.add_theme_stylebox_override("panel", box(Color(0.1, 0.11, 0.14, 0.62), 10))
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -153,8 +165,33 @@ func toast(title: String, text := "", time := 5.0) -> void:
 	_toast_time = time
 
 
-func note(text: String) -> void:
+## Zahl an einer bestimmten Bildschirmstelle, etwa über einem Rad.
+func note(text: String, at := Vector2.ZERO) -> void:
 	_center_note.text = text
+	_center_note.visible = text != ""
+	if text != "":
+		_center_note.reset_size()
+		_center_note.position = at - Vector2(_center_note.size.x * 0.5, _center_note.size.y)
+
+
+func loading(show: bool) -> void:
+	if show:
+		_loading = ColorRect.new()
+		_loading.color = Color(0.05, 0.07, 0.08)
+		_loading.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_loading.z_index = 100
+		add_child(_loading)
+		# Alle Schriftgrößen einmal zeichnen, sonst stockt die erste Anzeige.
+		for size: int in [15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32, 40, 60]:
+			var l := label("ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜabcdefghijklmnopqrstuvwxyzäöüß0123456789%$+-,.!←→", size, Color(1, 1, 1, 0.004))
+			_loading.add_child(l)
+		var t := label("Der Motor läuft warm ...", 28)
+		t.set_anchors_preset(Control.PRESET_CENTER)
+		t.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_loading.add_child(t)
+	elif _loading:
+		_loading.queue_free()
+		_loading = null
 
 
 func fade(amount: float) -> void:

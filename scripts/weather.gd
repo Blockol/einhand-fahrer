@@ -18,7 +18,18 @@ var _sky: ShaderMaterial
 var _rain := CPUParticles3D.new()
 var _snow := CPUParticles3D.new()
 var _timer := 60.0
-var _fog := 0.0022
+var _fog := 0.005
+var _top := DAY[0][0]
+var _hor := DAY[0][1]
+var _sun := DAY[0][2]
+
+## Stimmung je Gebiet: Himmel oben, Dunst am Horizont, Sonnenlicht, Dunstdichte.
+const DAY := [
+	[Color(0.40, 0.55, 0.60), Color(0.84, 0.70, 0.53), Color(1.0, 0.82, 0.60), 0.0042],
+	[Color(0.52, 0.44, 0.42), Color(0.82, 0.57, 0.42), Color(1.0, 0.74, 0.52), 0.0052],
+	[Color(0.40, 0.52, 0.60), Color(0.70, 0.78, 0.83), Color(0.92, 0.95, 1.0), 0.0050],
+	[Color(0.30, 0.42, 0.45), Color(0.56, 0.66, 0.65), Color(1.0, 0.93, 0.78), 0.0068],
+]
 
 
 func _ready() -> void:
@@ -26,6 +37,13 @@ func _ready() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.fog_enabled = true
 	env.fog_sky_affect = 0.0
+	env.fog_sun_scatter = 0.22
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 1.4
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 0.95
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -99,27 +117,39 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	var arc := sin((hour - 6.0) / 12.0 * PI)
 	daylight = smoothstep(-0.12, 0.3, arc)
 	var dusk := smoothstep(0.45, 0.05, absf(arc))
-	var dull := 1.0 if kind == "clear" else 0.62
-	var top := Color(0.02, 0.03, 0.09).lerp(Color(0.22, 0.52, 0.78), daylight)
-	var hor := Color(0.05, 0.07, 0.15).lerp(Color(0.62, 0.8, 0.88), daylight)
-	hor = hor.lerp(Color(0.95, 0.55, 0.35), dusk * 0.55 * daylight)
+	var dull := 1.0 if kind == "clear" else 0.5
+	var k := 1.0 - exp(-0.35 * delta)
+	var look: Array = DAY[biome]
+	_top = _top.lerp(look[0], k)
+	_hor = _hor.lerp(look[1], k)
+	_sun = _sun.lerp(look[2], k)
+	# Nachts taucht alles in dunkles Petrol, morgens und abends glüht der Dunst bernsteinfarben.
+	var top := Color(0.010, 0.030, 0.045).lerp(_top, daylight)
+	var hor := Color(0.030, 0.095, 0.110).lerp(_hor, daylight)
+	var amber := dusk * smoothstep(0.02, 0.5, daylight) * (1.0 if kind == "clear" else 0.35)
+	hor = hor.lerp(Color(0.98, 0.50, 0.22), amber * 0.8)
+	top = top.lerp(Color(0.62, 0.36, 0.26), amber * 0.6)
 	if kind != "clear":
-		var grey := Color(0.5, 0.55, 0.6) * (0.18 + 0.82 * daylight)
-		top = top.lerp(grey, 0.6)
-		hor = hor.lerp(grey, 0.75)
+		var grey := Color(0.44, 0.52, 0.54).lerp(_hor, 0.35) * (0.12 + 0.88 * daylight)
+		top = top.lerp(grey * 0.8, 0.7)
+		hor = hor.lerp(grey, 0.65)
+	sun.rotation = Vector3(-maxf(arc, 0.16) * 1.0 - 0.05, 0.7 + (hour - 12.0) * 0.1, 0)
 	_sky.set_shader_parameter("top", top)
 	_sky.set_shader_parameter("horizon", hor)
+	_sky.set_shader_parameter("sun_dir", sun.global_basis.z)
+	_sky.set_shader_parameter("glow", _sun.lerp(Color(1, 0.55, 0.25), amber) * daylight * dull)
+	_sky.set_shader_parameter("haze", 0.0 if kind == "clear" else 0.75)
 	_sky.set_shader_parameter("stars", (1.0 - daylight) * (1.0 if kind == "clear" else 0.0))
 	env.background_color = hor
 	env.fog_light_color = hor
-	var want: float = {"clear": 0.0016, "rain": 0.005, "snow": 0.007, "fog": 0.02}[kind]
+	var want: float = look[3] + {"clear": 0.0, "rain": 0.004, "snow": 0.004, "fog": 0.016}[kind] + amber * 0.002
 	if strong_lamps:
 		want *= 0.72
 	_fog = lerpf(_fog, want, 1.0 - exp(-0.5 * delta))
 	env.fog_density = _fog
-	env.ambient_light_color = Color(0.3, 0.38, 0.62).lerp(Color(0.72, 0.82, 1.0), daylight)
-	env.ambient_light_energy = lerpf(0.2, 0.34, daylight)
-	sun.rotation = Vector3(-maxf(arc, 0.16) * 1.15 - 0.05, 0.7 + (hour - 12.0) * 0.1, 0)
-	sun.light_energy = lerpf(0.07, 0.5, daylight) * dull
-	sun.light_color = Color(0.6, 0.7, 1.0).lerp(Color(1, 0.95, 0.85).lerp(Color(1, 0.65, 0.42), dusk * 0.7), daylight)
+	env.ambient_light_color = Color(0.22, 0.46, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
+	env.ambient_light_energy = lerpf(0.36, 0.42, daylight)
+	sun.light_energy = lerpf(0.10, 0.85, daylight) * dull
+	sun.light_color = Color(0.45, 0.75, 0.85).lerp(_sun.lerp(Color(1, 0.55, 0.28), amber), daylight)
+	Cars.night(1.0 - daylight, _fog)
 	return changed

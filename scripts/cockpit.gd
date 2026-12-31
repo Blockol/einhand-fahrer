@@ -23,6 +23,7 @@ var gear_label: Label3D
 var exit_labels: Array[Label3D] = []
 var wheel_icons: Array[MeshInstance3D] = []
 var glass: ShaderMaterial
+var mirrors: Array[ShaderMaterial] = []
 var zones := {}
 var totals := Vector3.ZERO
 
@@ -37,13 +38,15 @@ var _img: Image
 var _tex: ImageTexture
 var _dirty := false
 var _wipe_t := 0.0
+var _gulp := 0.0
+var _dome: StandardMaterial3D
 var _icon_mats: Array[StandardMaterial3D] = []
 
 
 func _ready() -> void:
 	var k := Kit.new()
 	var navy := Color(0.13, 0.18, 0.32)
-	var black := Color(0.07, 0.085, 0.12)
+	var black := Color(0.085, 0.10, 0.145)
 	var grey := Color(0.2, 0.23, 0.3)
 	var green := PlayerCar.GREEN
 	# Motorhaube, Armaturenbrett, Boden, Sitze
@@ -65,11 +68,19 @@ func _ready() -> void:
 		k.rod(low + Vector3(s * 0.045, 0, 0), top + Vector3(s * 0.045, 0, 0), 0.028, green, 4)
 		k.rod(low + Vector3(s * 0.012, 0, 0.03), top + Vector3(s * 0.012, 0, 0.03), 0.022, black, 4)
 		k.box(Vector3(s * 0.95, 1.05, -0.68), Vector3(0.22, 0.13, 0.05), black, Vector3(0, -s * 0.25, 0))
-		k.box(Vector3(s * 0.94, 1.05, -0.65), Vector3(0.18, 0.095, 0.02), Color(0.33, 0.53, 0.63), Vector3(0, -s * 0.25, 0))
 		k.box(Vector3(s * 0.8, 1.03, -0.7), Vector3(0.12, 0.04, 0.04), black)
 	k.box(Vector3(0, 1.575, 0.15), Vector3(1.5, 0.05, 1.15), Color(0.27, 0.3, 0.35))
 	k.box(Vector3(0, 1.475, -0.4), Vector3(0.3, 0.085, 0.05), navy)
-	k.box(Vector3(0, 1.472, -0.37), Vector3(0.24, 0.05, 0.01), Color(0.52, 0.54, 0.54))
+	# Deckenlampe, Lüftung, Türgriffe, Fensterkurbeln und Armlehnen
+	k.box(Vector3(0, 1.55, -0.2), Vector3(0.32, 0.03, 0.14), black)
+	for s: float in [-1.0, 1.0]:
+		k.box(Vector3(s * 0.735, 0.86, -0.2), Vector3(0.05, 0.05, 0.6), grey.darkened(0.2))
+		k.rod(Vector3(s * 0.74, 0.5, -0.62), Vector3(s * 0.7, 0.58, -0.62), 0.012, Color(0.5, 0.53, 0.58), 5)
+		k.box(Vector3(s * 0.43, 0.6, 0.5), Vector3(0.5, 0.6, 0.12), Color(0.2, 0.19, 0.22), Vector3(0.2, 0, 0))
+		k.box(Vector3(s * 0.62, 0.99, -0.72), Vector3(0.16, 0.012, 0.1), black)
+		for x in 3:
+			k.box(Vector3(s * 0.62, 0.998, -0.75 + x * 0.03), Vector3(0.14, 0.006, 0.008), grey)
+	k.box(Vector3(0, 0.985, -0.55), Vector3(1.46, 0.03, 0.05), navy.lightened(0.06))
 	# Instrumente
 	for x: float in [-0.11, 0.09]:
 		k.box(Vector3(x, 0.92, -0.53), Vector3(0.15, 0.16, 0.08), grey.lightened(0.08))
@@ -84,7 +95,7 @@ func _ready() -> void:
 		k.box(MOUTH + Vector3(s * 0.22, 0, -0.02), Vector3(0.025, 0.2, 0.12), navy)
 	k.box(MOUTH + Vector3(0, 0, -0.025), Vector3(0.42, 0.18, 0.04), Color(0.01, 0.01, 0.02))
 	for i in 6:
-		k.tri(MOUTH + Vector3(-0.21 + i * 0.07 - 0.03, -0.085, 0.008), MOUTH + Vector3(-0.21 + i * 0.07 + 0.03, -0.085, 0.008), MOUTH + Vector3(-0.21 + i * 0.07, -0.032, 0.008), Color(0.42, 0.43, 0.46), MOUTH - Vector3(0, 0, 1))
+		k.tri(MOUTH + Vector3(-0.21 + i * 0.07 - 0.03, -0.085, 0.008), MOUTH + Vector3(-0.21 + i * 0.07 + 0.03, -0.085, 0.008), MOUTH + Vector3(-0.21 + i * 0.07, -0.032, 0.008), Color(0.62, 0.62, 0.6), MOUTH - Vector3(0, 0, 1))
 	# Radio
 	k.box(Vector3(0.05, 0.745, -0.515), Vector3(0.42, 0.095, 0.06), Color(0.1, 0.1, 0.11))
 	k.box(Vector3(0.03, 0.752, -0.483), Vector3(0.2, 0.05, 0.004), Color(0.05, 0.09, 0.07))
@@ -96,8 +107,8 @@ func _ready() -> void:
 	var f := Kit.new()
 	for i in 6:
 		var x := -0.21 + i * 0.07
-		f.quad(Vector3(x, 0, 0), Vector3(x + 0.07, 0, 0), Vector3(x + 0.07, -0.105, 0), Vector3(x, -0.105, 0), Color(0.45, 0.46, 0.5), Vector3(0, 0, -1))
-		f.tri(Vector3(x, -0.105, 0), Vector3(x + 0.07, -0.105, 0), Vector3(x + 0.035, -0.168, 0), Color(0.45, 0.46, 0.5), Vector3(0, 0, -1))
+		f.quad(Vector3(x, 0, 0), Vector3(x + 0.07, 0, 0), Vector3(x + 0.07, -0.105, 0), Vector3(x, -0.105, 0), Color(0.25, 0.29, 0.41), Vector3(0, 0, -1))
+		f.tri(Vector3(x, -0.105, 0), Vector3(x + 0.07, -0.105, 0), Vector3(x + 0.035, -0.168, 0), Color(0.25, 0.29, 0.41), Vector3(0, 0, -1))
 	f.node(mouth_flap)
 
 	wheel.position = WHEEL_POS
@@ -107,10 +118,10 @@ func _ready() -> void:
 	spin.name = "Spin"
 	wheel.add_child(spin)
 	var w := Kit.new()
-	for i in 12:
-		var a := TAU * i / 12
-		var b := TAU * (i + 1) / 12
-		w.rod(Vector3(cos(a), sin(a), 0) * 0.175, Vector3(cos(b), sin(b), 0) * 0.175, 0.024, Color(0.13, 0.14, 0.18), 6)
+	for i in 10:
+		var a := TAU * i / 10
+		var b := TAU * (i + 1) / 10
+		w.rod(Vector3(cos(a), sin(a), 0) * 0.175, Vector3(cos(b), sin(b), 0) * 0.175, 0.026, Color(0.27, 0.25, 0.245), 6)
 	for a: float in [0.1, PI - 0.1, -PI / 2]:
 		w.rod(Vector3.ZERO, Vector3(cos(a), sin(a), 0) * 0.17, 0.018, Color(0.28, 0.32, 0.44), 4)
 	w.cyl(Vector3(0, 0, 0.01), 0.042, 0.035, 0.04, 6, Color(0.3, 0.34, 0.46), Vector3(PI / 2, 0, 0))
@@ -122,11 +133,12 @@ func _ready() -> void:
 	lv.rod(Vector3.ZERO, Vector3(0, 0.17, 0), 0.011, Color(0.7, 0.73, 0.8))
 	lv.blob(Vector3(0, 0.19, 0), Vector3(0.034, 0.036, 0.034), Color(0.1, 0.11, 0.16), 2, 8, 5, 0.0)
 	lv.node(lever)
-	handbrake.position = Vector3(0, 0.6, 0.12)
+	handbrake.position = Vector3(0, 0.6, 0.06)
 	add_child(handbrake)
 	var hb := Kit.new()
-	hb.box(Vector3(0, 0.02, -0.08), Vector3(0.036, 0.04, 0.2), Color(0.09, 0.1, 0.15))
-	hb.box(Vector3(0, 0.022, -0.19), Vector3(0.036, 0.042, 0.03), Color(0.55, 0.65, 0.85))
+	hb.box(Vector3(0, 0.015, -0.06), Vector3(0.026, 0.026, 0.16), Color(0.5, 0.53, 0.6))
+	hb.box(Vector3(0, 0.02, -0.16), Vector3(0.04, 0.044, 0.15), Color(0.09, 0.1, 0.15))
+	hb.box(Vector3(0, 0.022, -0.24), Vector3(0.03, 0.03, 0.02), Color(0.9, 0.2, 0.16))
 	hb.node(handbrake)
 
 	for d: Array in [[brake, -0.42], [gas, -0.2]]:
@@ -197,7 +209,14 @@ func _ready() -> void:
 		add_child(icon)
 		wheel_icons.append(icon)
 
+	_dome = _flat(Color.WHITE)
+	var bulb := Kit.new()
+	bulb.box(Vector3(0, 1.532, -0.2), Vector3(0.26, 0.012, 0.09), Color.WHITE)
+	bulb.node(self).material_override = _dome
 	_build_glass()
+	_mirror(Vector3(-0.943, 1.05, -0.652), Vector2(0.19, 0.105), 0.25, Vector2(1.0, 0.62))
+	_mirror(Vector3(0.943, 1.05, -0.652), Vector2(0.19, 0.105), -0.25, Vector2(0.38, 0.0))
+	_mirror(Vector3(0, 1.474, -0.372), Vector2(0.27, 0.066), 0.0, Vector2(0.78, 0.22))
 	for x: float in [-0.35, 0.3]:
 		var arm := Node3D.new()
 		arm.position = Vector3(x, 1.0, -0.955)
@@ -215,15 +234,32 @@ func _ready() -> void:
 		"wheel": AABB(WHEEL_POS - Vector3(0.22, 0.2, 0.06), Vector3(0.44, 0.45, 0.12)),
 		"brake": AABB(Vector3(-0.51, 0.27, -0.66), Vector3(0.18, 0.32, 0.14)),
 		"gas": AABB(Vector3(-0.29, 0.27, -0.66), Vector3(0.18, 0.32, 0.14)),
-		"handbrake": AABB(Vector3(-0.05, 0.59, -0.14), Vector3(0.1, 0.14, 0.2)),
+		"handbrake": AABB(Vector3(-0.055, 0.59, -0.2), Vector3(0.11, 0.24, 0.24)),
 		"mouth": AABB(MOUTH - Vector3(0.23, 0.12, 0.05), Vector3(0.46, 0.24, 0.1)),
 		"radio": AABB(Vector3(-0.15, 0.7, -0.5), Vector3(0.32, 0.095, 0.05)),
 		"volume": AABB(Vector3(0.19, 0.695, -0.5), Vector3(0.065, 0.105, 0.05)),
-		"lever": AABB(Vector3(-0.05, 0.6, -0.36), Vector3(0.1, 0.17, 0.24)),
+		"lever": AABB(Vector3(-0.05, 0.6, -0.38), Vector3(0.1, 0.17, 0.18)),
 		"nitro": AABB(Vector3(-0.68, 0.81, -0.53), Vector3(0.1, 0.1, 0.06)),
 		"exit_l": AABB(Vector3(-0.8, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 		"exit_r": AABB(Vector3(0.75, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 	}
+
+
+func _mirror(pos: Vector3, size: Vector2, yaw: float, part: Vector2) -> void:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/mirror.gdshader")
+	m.set_shader_parameter("range", part)
+	var q := QuadMesh.new()
+	q.size = size
+	var n := MeshInstance3D.new()
+	n.mesh = q
+	n.material_override = m
+	n.position = pos
+	n.rotation.y = yaw
+	n.layers = 2
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(n)
+	mirrors.append(m)
 
 
 func _flat(col: Color) -> StandardMaterial3D:
@@ -286,6 +322,12 @@ func glass_point(uv: Vector2) -> Vector3:
 	return Vector3((uv.x - 0.5) * 2.0 * p.x, p.y, p.z)
 
 
+## Ausrichtung einer flach auf der Scheibe liegenden Hand.
+static func glass_basis() -> Basis:
+	var up := Vector3(0, W_TOP.y - W_LOW.y, W_TOP.z - W_LOW.z).normalized()
+	return Basis(Vector3.RIGHT, up, Vector3.RIGHT.cross(up))
+
+
 func pick(from: Vector3, ray: Vector3) -> Dictionary:
 	for id: String in zones:
 		if id == "nitro" and not nitro.visible:
@@ -335,16 +377,20 @@ func update(delta: float, g: Dictionary) -> void:
 	# Ohne Wischen soll der Belag nicht endlos weiterzählen, sonst wird Wischen ungenau.
 	glass.set_shader_parameter("total", totals)
 	glass.set_shader_parameter("light", g["light"])
+	_dome.albedo_color = Color(1.0, 0.9, 0.68).lerp(Color(0.5, 0.5, 0.48), smoothstep(0.35, 0.8, g["light"]))
 	if _dirty:
 		_dirty = false
 		_tex.update(_img)
 	(wheel.get_node("Spin") as Node3D).rotation.z = -g["steer"]
 	var pos: float = g["lever"]
 	lever.rotation.x = lerpf(lever.rotation.x, lerpf(-0.55, 0.55, pos), 1.0 - exp(-16.0 * delta))
-	handbrake.rotation.x = lerpf(handbrake.rotation.x, 0.65 if g["handbrake"] else 0.0, 1.0 - exp(-14.0 * delta))
+	handbrake.rotation.x = lerpf(handbrake.rotation.x, g["pull"] * 0.85, 1.0 - exp(-24.0 * delta))
 	gas.rotation.x = -0.45 - g["gas"] * 0.35
 	brake.rotation.x = -0.45 - g["brake"] * 0.35
-	mouth_flap.rotation.x = lerpf(mouth_flap.rotation.x, 1.2 if g["mouth"] else 0.0, 1.0 - exp(-12.0 * delta))
+	_gulp += delta * 11.0
+	# Beim Trinken schmatzt die Klappe im Takt der Schlucke.
+	var open := 0.85 + 0.4 * sin(_gulp) if g["drink"] else (1.2 if g["mouth"] else 0.0)
+	mouth_flap.rotation.x = lerpf(mouth_flap.rotation.x, open, 1.0 - exp(-14.0 * delta))
 	_speed_label.text = str(int(g["kmh"]))
 	_speed_needle.rotation.z = -clampf(g["kmh"] / 150.0, 0.0, 1.0) * PI * 0.85 - 0.2
 	_fuel_label.text = "%d%%" % ceili(g["fuel"])

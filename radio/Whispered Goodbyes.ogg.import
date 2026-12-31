@@ -1,0 +1,19 @@
+[remap]
+
+importer="oggvorbisstr"
+type="AudioStreamOggVorbis"
+uid="uid://c7owc7j3pk2mp"
+path="res://.godot/imported/Whispered Goodbyes.ogg-2f668821060ef004f03cc962e6472ba1.oggvorbisstr"
+
+[deps]
+
+source_file="res://radio/Whispered Goodbyes.ogg"
+dest_files=["res://.godot/imported/Whispered Goodbyes.ogg-2f668821060ef004f03cc962e6472ba1.oggvorbisstr"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

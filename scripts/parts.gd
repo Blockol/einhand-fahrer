@@ -35,6 +35,10 @@ static func default_setup() -> Dictionary:
 
 ## Rad mit Achse entlang X.
 static func wheel_mesh(id: String) -> ArrayMesh:
+	return model(id)
+
+
+static func _wheel(id: String) -> ArrayMesh:
 	var k := Kit.new()
 	var rot := Vector3(0, 0, PI / 2)
 	var r := 0.33
@@ -73,7 +77,17 @@ static func _rim(k: Kit, r: float, spokes: int, col: Color, width: float) -> voi
 	k.cyl(Vector3.ZERO, r * 0.22, r * 0.22, width + 0.05, 6, Color(0.75, 0.2, 0.18) if spokes != 6 else col.darkened(0.6), rot)
 
 
+static var _cache := {}
+
+
+## Jedes Modell wird nur einmal gebaut.
 static func model(id: String) -> ArrayMesh:
+	if not _cache.has(id):
+		_cache[id] = _model(id)
+	return _cache[id]
+
+
+static func _model(id: String) -> ArrayMesh:
 	var k := Kit.new()
 	var steel := Color(0.36, 0.38, 0.44)
 	var bright := Color(0.75, 0.78, 0.84)
@@ -124,5 +138,5 @@ static func model(id: String) -> ArrayMesh:
 				k.rod(Vector3(-0.22, y, 0), Vector3(-0.5, y - 0.02, -0.15), 0.03, Color(0.85, 0.12, 0.12))
 				k.rod(Vector3(-0.5, y - 0.02, -0.15), Vector3(-0.78, y - 0.2, -0.45), 0.03, Color(0.85, 0.12, 0.12))
 		_:
-			return wheel_mesh(id)
+			return _wheel(id)
 	return k.mesh()

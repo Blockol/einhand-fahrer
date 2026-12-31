@@ -1,0 +1,19 @@
+[remap]
+
+importer="oggvorbisstr"
+type="AudioStreamOggVorbis"
+uid="uid://d0gkefa75fc3j"
+path="res://.godot/imported/Lost in the Glow.ogg-361ef2e52e235d5a1ce2546aa80da1bc.oggvorbisstr"
+
+[deps]
+
+source_file="res://radio/Lost in the Glow.ogg"
+dest_files=["res://.godot/imported/Lost in the Glow.ogg-361ef2e52e235d5a1ce2546aa80da1bc.oggvorbisstr"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

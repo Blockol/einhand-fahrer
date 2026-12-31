@@ -18,6 +18,52 @@ const TYPES := {
 }
 
 static var _cache := {}
+static var _halo: StandardMaterial3D
+
+
+## Weicher Lichthof um Scheinwerfer und Rücklichter, stärker bei Nacht und Nebel.
+static func halo() -> StandardMaterial3D:
+	if _halo == null:
+		var grad := Gradient.new()
+		grad.colors = PackedColorArray([Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.22), Color(1, 1, 1, 0)])
+		grad.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
+		var tex := GradientTexture2D.new()
+		tex.gradient = grad
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		tex.width = 64
+		tex.height = 64
+		_halo = StandardMaterial3D.new()
+		_halo.albedo_texture = tex
+		_halo.vertex_color_use_as_albedo = true
+		_halo.vertex_color_is_srgb = true
+		_halo.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_halo.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_halo.disable_fog = true
+	return _halo
+
+
+static func night(dark: float, fog: float) -> void:
+	halo().albedo_color.a = clampf(dark * 0.85 + fog * 14.0 - 0.04, 0.0, 1.0)
+
+
+## facing: -1 strahlt nach vorn, 1 nach hinten.
+static func glow_quads(m: ArrayMesh, spots: Array) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for s: Array in spots:
+		var p: Vector3 = s[0]
+		var r: float = s[1]
+		var f: float = s[3]
+		for c: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1)]:
+			st.set_color(s[2])
+			st.set_uv(c * 0.5 + Vector2(0.5, 0.5))
+			st.set_normal(Vector3(0, 0, f))
+			st.add_vertex(p + Vector3(c.x * f, c.y, 0) * r)
+	st.commit(m)
+	m.surface_set_material(m.get_surface_count() - 1, halo())
 
 
 static func traffic(type: String, variant: int) -> ArrayMesh:
@@ -100,6 +146,12 @@ static func _build(type: String, col: Color) -> ArrayMesh:
 	var m := ArrayMesh.new()
 	k.add_to(m, Kit.paint())
 	g.add_to(m, Kit.glow())
+	var y: float = {"hatch": 0.7, "sedan": 0.7, "suv": 0.7, "police": 0.7, "pickup": 0.85, "monster": 1.6}.get(type, 0.8)
+	var spots := []
+	for x: float in [-(minf(w, 1.25) - 0.24), minf(w, 1.25) - 0.24]:
+		spots.append([Vector3(x, y, -l - 0.12), 1.15, Color(1.0, 0.92, 0.72), -1.0])
+		spots.append([Vector3(x, y, l + 0.12), 0.75, Color(1.0, 0.12, 0.06), 1.0])
+	glow_quads(m, spots)
 	return m
 
 
@@ -126,8 +178,8 @@ static func cabin(k: Kit, z0: float, z1: float, z2: float, z3: float, y0: float,
 
 static func lights(g: Kit, w: float, l: float, y: float) -> void:
 	for s: float in [-1.0, 1.0]:
-		g.box(Vector3(s * (w - 0.24), y, -l), Vector3(0.36, 0.17, 0.08), Color(0.95, 0.96, 0.88))
-		g.box(Vector3(s * (w - 0.2), y, l), Vector3(0.3, 0.16, 0.08), Color(0.7, 0.08, 0.1))
+		g.box(Vector3(s * (w - 0.24), y, -l), Vector3(0.36, 0.17, 0.08), Color(1.0, 0.97, 0.84))
+		g.box(Vector3(s * (w - 0.2), y, l), Vector3(0.3, 0.16, 0.08), Color(0.95, 0.09, 0.05))
 
 
 static func tire(k: Kit, pos: Vector3, r: float, width: float) -> void:

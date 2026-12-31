@@ -30,8 +30,17 @@ float cracks(vec2 uv, vec2 c) {
 	return max(smoothstep(0.05, 0.0, ray * r * 2.2), smoothstep(0.06, 0.0, ring) * 0.6) * smoothstep(0.75, 0.1, r);
 }
 void fragment() {
-	vec3 left = clamp(total - texture(wiped, UV).rgb, 0.0, 1.0);
 	vec2 p = UV * vec2(2.4, 1.0);
+	vec2 wob = (vec2(noise(p * 16.0), noise(p * 16.0 + 9.0)) - 0.5) * vec2(0.012, 0.03);
+	vec3 here = texture(wiped, UV + wob).rgb;
+	vec3 left = clamp(total - here, 0.0, 1.0);
+	// Vergleich mit der Umgebung: Wo gewischt an ungewischt grenzt, türmt sich der Belag.
+	vec3 lo = min(min(texture(wiped, UV + wob + vec2(0.014, 0.0)).rgb, texture(wiped, UV + wob - vec2(0.014, 0.0)).rgb),
+		min(texture(wiped, UV + wob + vec2(0.0, 0.034)).rgb, texture(wiped, UV + wob - vec2(0.0, 0.034)).rgb));
+	vec3 ridge = clamp((here - lo) * 1.4, 0.0, 1.0);
+	// Hauchdünne Schlieren, die die Hand hinterlässt.
+	float smear = smoothstep(0.55, 0.9, noise(p * vec2(6.0, 60.0))) * 0.1;
+	left.rg = clamp(left.rg + ridge.rg * 0.75, 0.0, 1.0);
 	float fine = noise(p * 70.0) * 0.55 + noise(p * 28.0) * 0.3 + noise(p * 7.0) * 0.15;
 	float snow = cover(left.r, fine) * 0.94;
 	float mud = cover(left.g * 0.85, noise(p * 13.0) * 0.65 + noise(p * 45.0) * 0.35) * 0.96;
@@ -42,6 +51,7 @@ void fragment() {
 	a = max(a, snow);
 	col = mix(col, vec3(0.24, 0.15, 0.08) * light, mud);
 	a = max(a, mud);
+	a = max(a, smear * step(0.02, here.r + here.g));
 	float c = 0.0;
 	if (crack > 0.0) { c = cracks(p, vec2(0.65, 0.45)); }
 	if (crack > 1.0) { c = max(c, cracks(p, vec2(1.8, 0.6))); }
