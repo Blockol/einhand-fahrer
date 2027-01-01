@@ -13,6 +13,9 @@ var _money := Label.new()
 var _toast := VBoxContainer.new()
 var _toast_box: PanelContainer
 var _toast_time := 0.0
+## Im Pausemenü wählbar: gar keine Meldungen, nur Warnungen und Ergebnisse oder auch alle Anleitungen.
+enum Hints { NONE, FEWER, ALL }
+var hints := Hints.ALL as int
 var _brake := Label.new()
 var _screen: Control
 var _black := ColorRect.new()
@@ -171,7 +174,26 @@ func cursor(pos: Vector2, hint: String, visible_dot: bool) -> void:
 	_hint.position = Vector2(minf(pos.x + 26, view.x - _hint.size.x - 8), minf(pos.y + 16, view.y - _hint.size.y - 8))
 
 
-func toast(title: String, text := "", time := 5.0) -> void:
+## Reine Anleitung: erscheint nur, wenn alle Hinweise an sind.
+func tip(title: String, text := "", time := 5.0) -> void:
+	if hints == Hints.ALL:
+		toast(title, text, time)
+
+
+## Nimmt die gerade sichtbare Meldung weg.
+func hush() -> void:
+	_toast_time = 0.0
+	_toast_box.visible = false
+	_near_t = 99.0
+
+
+## guide: Der Text darunter ist nur eine Anleitung und fällt bei weniger Hinweisen weg, die Meldung bleibt.
+## always: Bestätigung aus dem Menü, kommt auch ganz ohne Hinweise.
+func toast(title: String, text := "", time := 5.0, guide := false, always := false) -> void:
+	if hints == Hints.NONE and not always:
+		return
+	if guide and hints != Hints.ALL:
+		text = ""
 	(_toast.get_child(0) as Label).text = title
 	# Lange Sätze umbrechen, kurze bleiben einzeilig.
 	var wide := font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x > 700.0
@@ -186,6 +208,8 @@ func toast(title: String, text := "", time := 5.0) -> void:
 
 ## Zahl an einer bestimmten Bildschirmstelle, etwa über einem Rad.
 func note(text: String, at := Vector2.ZERO) -> void:
+	if hints == Hints.NONE:
+		text = ""
 	_center_note.text = text
 	_center_note.visible = text != ""
 	if text != "":
@@ -219,6 +243,8 @@ func fade(amount: float) -> void:
 
 ## „Knapp vorbei“ mit Zähler, verschwindet von selbst.
 func near(n: int) -> void:
+	if hints == Hints.NONE:
+		return
 	_near.text = "KNAPP VORBEI" + ("  x%d" % n if n > 1 else "") + ("   +$1" if n % 3 == 0 else "")
 	_near_t = 0.0
 
@@ -533,6 +559,20 @@ func _pedal_row(v: Control, options: Dictionary) -> void:
 	v.add_child(_middle(label("W ist Gas, S ist Bremse. Zählt nicht für die Bestweite." if options["pedals"] else "Alles mit einer Hand", 17)))
 
 
+## Wie viel das Spiel erklärt und meldet.
+func _hint_row(v: Control, options: Dictionary) -> void:
+	v.add_child(_middle(label("HINWEISE", 18, Color(0.75, 0.76, 0.8))))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	for i: int in [Hints.ALL, Hints.FEWER, Hints.NONE]:
+		var on: bool = options["hints"] == i
+		var b := button(["Keine", "Weniger", "Alle"][i], "hints", i, 21, Color(0.06, 0.06, 0.07, 0.9) if on else Color(0.25, 0.25, 0.26, 0.8), on)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	v.add_child(_middle(label(["Gar keine Meldungen", "Nur Warnungen und Ergebnisse", "Erklärt auch, was du tun kannst"][options["hints"]], 17)))
+
+
 func _steer_row(v: Control, options: Dictionary) -> void:
 	var title := _middle(label("", 18, Color(0.75, 0.76, 0.8)))
 	v.add_child(title)
@@ -787,6 +827,7 @@ func pause(options: Dictionary, alone := false, save := {}) -> void:
 	v.add_child(_middle(label("Pause", 44)))
 	v.add_child(button("Weiterfahren", "resume", null, 26))
 	_steer_row(v, options)
+	_hint_row(v, options)
 	if alone:
 		_pedal_row(v, options)
 	v.add_child(button("Zur Lobby", "lobby", null, 22, Color(0.88, 0.22, 0.18)))

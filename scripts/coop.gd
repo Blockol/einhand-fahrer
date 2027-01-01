@@ -310,7 +310,7 @@ func _message(id: String, d: Dictionary) -> void:
 				"snd":
 					Sfx.play(str(ev[1][0]), ev[1][1], ev[1][2])
 				"toast":
-					game.ui.toast(str(ev[1][0]), str(ev[1][1]))
+					game.ui.toast(str(ev[1][0]), str(ev[1][1]), 5.0, ev[1].size() > 2 and ev[1][2] == true)
 				"drop":
 					game._drop()
 					game.goals.crashed()

@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed"]
 
 class Line extends Object:
 	var test: Object
@@ -767,6 +767,8 @@ func _things() -> void:
 			for n in 3:
 				check(a.events._herd[n].visible == b.events._herd[n].visible, "Wild %d ist nicht bei allen zu sehen" % n)
 		elif what[0] == "falls":
+			# Die Meldung braucht bei schlechter Leitung einen Moment.
+			run(0.5)
 			for g in games:
 				check(g.track.obstacles.any(func(o: Dictionary) -> bool: return o["name"] == "die Felsen"), "Felsen liegen nicht bei allen")
 		elif what[0] == "works":
@@ -861,7 +863,8 @@ func _things() -> void:
 	run(0.6, 2)
 	check(b.state == 5, "Tod kommt nicht an")
 	as_player(0, func(g: Node) -> void: g._on_action("revive", null))
-	run(2.0, 2)
+	# Mitspieler stehen sofort richtig und gleiten nicht erst dorthin.
+	run(1.0, 2)
 	same("Weiter nach dem Tod", 2)
 	as_player(0, func(g: Node) -> void: g._die("Test"))
 	run(0.5, 2)

@@ -390,6 +390,9 @@ func _run() -> void:
 		g.held = {}
 		check(g.jobs_done == done + 1, "Foto abgegeben")
 	_big()
+	_knocks()
+	_behind()
+	_hints()
 	# Ziel geschafft: Tickets und ein neues Ziel
 	var t: int = g.save["tickets"]
 	goal("freddy")
@@ -397,3 +400,120 @@ func _run() -> void:
 	check(g.save["tickets"] == t + 4 and g.save["goals"]["open"].size() == 3, "Ziel bringt Tickets")
 	print("EREIGNISSE OK" if bad == 0 else "EREIGNISSE FEHLER %d" % bad)
 	quit(0 if bad == 0 else 1)
+
+
+## Stöße durch andere Autos: spürbar, aber das Auto fliegt nicht davon.
+## [Name, eigenes Tempo, Abstand, Spur, Tempo und Richtung des anderen, höchstes Tempo danach, tiefstes Tempo danach]
+func _knocks() -> void:
+	for k: Array in [["Von hinten im Stand", 0.0, -9.0, 4.0, 25.0, 1, 3.5, -0.5], ["Von hinten in Fahrt", 12.0, -9.0, 4.0, 30.0, 1, 15.5, 10.0],
+			["Frontal", 20.0, 12.0, 4.0, 20.0, -1, 20.5, -3.5], ["Auffahren", 25.0, 9.0, 4.0, 5.0, 1, 25.5, 5.0]]:
+		quiet()
+		g.grabbed = ""
+		g.weather.set_weather("clear")
+		jumps.to(g, g.s + 60.0, 4.0)
+		g.track.obstacles.clear()
+		g.track.hazards.clear()
+		g.state = 2
+		go(k[1])
+		var c: Dictionary = g.traffic.spawn("race", g.s + k[2], k[3], k[4], k[5], "sedan")
+		# Ohne dieses Merkmal würde das andere Auto rechtzeitig bremsen.
+		c["alt"] = false
+		c["cruise"] = k[4]
+		var top := -99.0
+		var low := 99.0
+		var met := false
+		for n in 90:
+			if not met:
+				c["v"] = k[4]
+			g._process(DT)
+			met = met or c["stun"] > 0.0
+			var v: float = g.vel.dot(Track.dir(g.track.heading(g.s)))
+			top = maxf(top, v)
+			low = minf(low, v)
+		check(met and top < k[6] and low > k[7], "%s: Tempo %.1f bis %.1f, getroffen %s" % [k[0], low, top, met])
+	quiet()
+	go(0.0)
+
+
+## Hinweise in drei Stufen: alle, nur Warnungen und Ergebnisse, gar keine.
+func _hints() -> void:
+	for level: int in [UI.Hints.ALL, UI.Hints.FEWER, UI.Hints.NONE]:
+		g._on_action("hints", level)
+		g.ui.close()
+		check(not g.ui._toast_box.visible, "Umschalten räumt alte Meldungen weg (%d)" % level)
+		g.ui.tip("Test")
+		check(g.ui._toast_box.visible == (level == UI.Hints.ALL), "Anleitung bei Stufe %d" % level)
+		g.shout("Warnung", "Anleitung", true)
+		check(g.ui._toast_box.visible == (level != UI.Hints.NONE) and (level == UI.Hints.NONE or g.ui._toast_text.visible == (level == UI.Hints.ALL)), "Warnung bei Stufe %d" % level)
+		g.ui.near(1)
+		check((g.ui._near_t == 0.0) == (level != UI.Hints.NONE), "Knapp vorbei bei Stufe %d" % level)
+		g.ui.note("3", Vector2(100, 100))
+		check(g.ui._center_note.visible == (level != UI.Hints.NONE), "Zähler am Rad bei Stufe %d" % level)
+		g.ui.note("")
+		# Die Wahl übersteht einen Neustart.
+		g.options["hints"] = -1
+		g._load()
+		check(g.options["hints"] == level and g.ui.hints == level, "Stufe %d wird gespeichert" % level)
+	g._on_action("hints", UI.Hints.ALL)
+	g.ui.close()
+
+
+## Wer hinter dem Spieler fährt, denkt mit. Nur wer knapp vor ihm einschert, wird gerammt.
+## [Name, eigenes Tempo, eigene Spur, Abstand, Tempo des anderen, Art, nach 2 s: Stillstand oder Einscheren, Treffer erwartet, Unachtsamkeit, Hindernis voraus]
+func _behind() -> void:
+	for k: Array in [["Plötzlich gegen ein Hindernis", 24.0, 6.2, -45.0, 24.0, "normal", "stop", false, 99.0, true], ["Raser hinter plötzlichem Stillstand", 24.0, 4.0, -70.0, 37.0, "race", "stop", false, 99.0, true], ["Vollbremsung ohne Grund, Fahrer wach", 24.0, 6.2, -45.0, 24.0, "normal", "stop", false, 0.0, false],
+			["Vollbremsung ohne Grund, Fahrer unachtsam", 24.0, 4.0, -45.0, 24.0, "normal", "stop", true, 99.0, false],
+			["Grundlos langsam", 8.0, 6.2, -80.0, 26.0, "overtake", "", false, 0.0, false], ["Knapp eingeschert", 14.0, 6.2, -40.0, 29.0, "race", "cut", true, 0.0, false]]:
+		quiet()
+		g.grabbed = ""
+		g.weather.set_weather("clear")
+		var c: Dictionary = {}
+		var hit := false
+		for n in 360:
+			if n == 0:
+				jumps.to(g, g.s + 60.0, k[2])
+				g.state = 2
+				go(k[1])
+				c = g.traffic.spawn(k[5], g.s + k[3], 2.1 if k[6] == "cut" else k[2], k[4], 1, "sedan")
+				c["alt"] = false
+				g.traffic.careless = k[8]
+				g.traffic._excuse = 0.0
+			g.track.obstacles.clear()
+			g.track.falls.clear()
+			g.track.deer.clear()
+			g.track.hazards.clear()
+			g.track.works.clear()
+			g.track.ramps.clear()
+			g.track.perils.clear()
+			if k[9] and n >= 60:
+				g.track.falls.append({"i": g.track.index(g.s) + 5, "side": -1.0, "t": 0.0, "down": true, "kind": "rock"})
+			quiet_but(c)
+			# Spur und Tempo festhalten, damit nur das andere Auto zählt.
+			var lane: float = k[2]
+			var v: float = k[1]
+			if n >= 120 and k[6] == "stop":
+				v = 0.0
+			if k[6] == "cut":
+				lane = k[2] if c["s"] < g.s - 7.5 and not hit else 2.1
+			if not hit:
+				g.lat = lane
+				g.pos = g.track.at(g.s, lane)
+				g.head = g.track.heading(g.s)
+				g.vel = Track.dir(g.head) * v
+			g._process(DT)
+			hit = hit or c["stun"] > 0.0
+			if k[6] == "cut" and hit:
+				break
+		check(hit == k[7], "%s: gerammt %s, Abstand %.1f" % [k[0], hit, g.s - c["s"]])
+		g.traffic.careless = 1.0
+		if k[6] == "":
+			check(c["s"] > g.s, "Langsamer Spieler wird überholt")
+	quiet()
+	go(0.0)
+
+
+func quiet_but(c: Dictionary) -> void:
+	for o: Dictionary in g.traffic.cars.duplicate():
+		if o != c:
+			o["node"].queue_free()
+			g.traffic.cars.erase(o)

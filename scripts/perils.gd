@@ -325,7 +325,7 @@ func _rail(p: Dictionary, at: float, delta: float) -> void:
 	if _host() and p["t"] <= 0.0 and ahead > 24.0 and v > 1.0 and ahead < 48.0 + v * 4.3 and _live():
 		p["t"] = 0.001
 		Sfx.play("bell_rail", -4.0)
-		game.shout("Ein Zug kommt!", "Warte vor der Schranke, oder schaffst du es noch?")
+		game.shout("Ein Zug kommt!", "Warte vor der Schranke, oder schaffst du es noch?", true)
 	var t: float = p["t"]
 	for n: Array in [["horn_a", 3.4, "trainhorn", -5.0], ["horn_b", 6.0, "trainhorn", 0.0], ["roll", 5.2, "train", 2.0]]:
 		if t > n[1] and t < n[1] + 1.0 and not p.has(n[0]):
@@ -420,7 +420,7 @@ func _slide(p: Dictionary, at: float) -> void:
 		game.vel *= 0.35
 		game.cockpit.totals.x += 0.65
 		game._crash(9.6, "eine Lawine", Track.dir(game.head))
-		game.shout("Verschüttet!", "Wisch den Schnee von der Scheibe")
+		game.shout("Verschüttet!", "Wisch den Schnee von der Scheibe", true)
 	_cloud.position = track.at(clampf(front, 8.0, INF), 0.0)
 	_cloud.rotation.y = 0.0
 	var mm := _cloud.multimesh
@@ -462,7 +462,7 @@ func _twist(p: Dictionary, at: float, delta: float) -> void:
 	if _host() and p["t"] <= 0.0 and ahead > 20.0 and v > 5.0 and ahead < 24.0 + v * 6.2 and _live():
 		p["t"] = 0.001
 		Sfx.play("twister", 1.0)
-		game.shout("Eine Windhose!", "Halt das Lenkrad fest, sie zieht über die Straße")
+		game.shout("Eine Windhose!", "Halt das Lenkrad fest, sie zieht über die Straße", true)
 	var t: float = p["t"]
 	var on := t > 0.0 and t < 15.5
 	_cloud.visible = _cloud.visible or on
@@ -525,7 +525,7 @@ func _ford(p: Dictionary, at: float, delta: float) -> void:
 		p["a"] = 1.0
 		game.engine_on = false
 		Sfx.play("gulp", 2.0, 0.6)
-		game.shout("Der Motor ist abgesoffen", "Dreh den Zündschlüssel, dann springt er wieder an")
+		game.shout("Der Motor ist abgesoffen", "Dreh den Zündschlüssel, dann springt er wieder an", true)
 	_passed(p, at + 12.0, "ford")
 
 
@@ -641,7 +641,7 @@ func _load(p: Dictionary, at: float) -> void:
 		drops.append([car["s"] - 3.2, car["lat"], car["v"], t, 0.0, way])
 		Sfx.play("barrel" if barrels else "bump", -5.0 if barrels else -9.0, randf_range(0.9, 1.1))
 		if drops.size() == 1:
-			game.shout("Der verliert seine Ladung!", "Weich den " + ("Fässern" if barrels else "Strohballen") + " aus")
+			game.shout("Der verliert seine Ladung!", "Weich den " + ("Fässern" if barrels else "Strohballen") + " aus", true)
 		if drops.size() == SLOTS.size():
 			car["kind"] = "normal"
 	var track: Track = game.track
@@ -810,7 +810,7 @@ func _show_gift() -> void:
 		return
 	if _host() and game.state == 2 and absf(best["i"] * Track.STEP - game.s) < 12.0 and game.vel.length() < 6.0 and game.lat > 9.0 and not best.get("told", false):
 		best["told"] = true
-		game.shout("Da liegt etwas auf dem Tisch", "Steig rechts aus und nimm es mit")
+		game.shout("Da liegt etwas auf dem Tisch", "Steig rechts aus und nimm es mit", true)
 	if _gift_shown != best["gift"]:
 		_gift_shown = best["gift"]
 		_gift.mesh = Kit.baked("keep_%d" % _gift_shown, _keep.bind(_gift_shown))

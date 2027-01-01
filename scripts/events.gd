@@ -108,7 +108,7 @@ func _crows(delta: float) -> void:
 			if v > 9.0 and absf(game.lat - best["lat"]) < 3.4:
 				game.spawn_item("crow")
 				Sfx.play("caw", 3.0)
-				game.shout("Eine Krähe im Auto!", "Pack sie und wirf sie aus dem Fenster")
+				game.shout("Eine Krähe im Auto!", "Pack sie und wirf sie aus dem Fenster", true)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = best["i"]
 	for n in _birds.size():
@@ -244,7 +244,7 @@ func _wild(delta: float) -> void:
 	if host and best["t"] <= 0.0 and v > 8.0 and ahead > 14.0 and ahead < 15.0 + v * 1.8:
 		best["t"] = 0.001
 		Sfx.play("hooves")
-		game.shout("Achtung, Wild!", "Brems oder weich aus")
+		game.shout("Achtung, Wild!", "Brems oder weich aus", true)
 	if best["t"] > 0.0:
 		best["t"] += delta
 	if host and best["t"] > 0.0 and ahead < -5.0 and not best["hit"] and not best.get("past", false):

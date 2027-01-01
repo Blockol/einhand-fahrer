@@ -13,6 +13,16 @@ var _special := 9.0
 ## Fahrzeuge, die auf die Fahrbahn der Spieler geraten, bleiben die Ausnahme.
 var _danger := 70.0
 var _rng := RandomNumberGenerator.new()
+## Wie oft ein Fahrer hinter dem Spieler nicht aufpasst: sonst und bei grundloser Vollbremsung.
+const DOZE := 0.05
+const DOZE_SUDDEN := 0.35
+## Faktor darauf, für Tests.
+var careless := 1.0
+var _pv := 0.0
+var _slowing := 0.0
+var _sudden := false
+## So lange hat der Spieler noch einen guten Grund zu bremsen. Dann passen alle hinter ihm auf.
+var _excuse := 0.0
 
 
 func setup(t: Track) -> void:
@@ -46,6 +56,7 @@ func update(delta: float, ps: float, plat: float, pv: float) -> void:
 	_timer -= delta
 	_special -= delta
 	_danger -= delta
+	_watch(delta, ps, plat, pv)
 	var limit := track.main.pos.size() * Track.STEP - 30.0
 	if _timer <= 0.0 and cars.size() < MAX_CARS:
 		_timer = _rng.randf_range(1.2, 3.4) / density
@@ -66,6 +77,69 @@ func update(delta: float, ps: float, plat: float, pv: float) -> void:
 		if d < -130.0 or d > (280.0 if c["kind"] == "freddy" else 520.0) or c["s"] > limit or c.get("gone", false) or (c["alt"] and track.alt == null):
 			c["node"].queue_free()
 			cars.erase(c)
+
+
+## Bremst der Spieler plötzlich, und hat er einen Grund dafür?
+func _watch(delta: float, ps: float, plat: float, pv: float) -> void:
+	_slowing = lerpf(_slowing, (_pv - pv) / maxf(delta, 0.001), 1.0 - exp(-8.0 * delta))
+	_pv = pv
+	_sudden = _slowing > 6.0
+	_excuse = maxf(_excuse - delta, 0.0)
+	if _reason(ps, plat, pv):
+		_excuse = 3.0
+
+
+## Nach einem Unfall nimmt jeder Rücksicht.
+func excuse(time: float) -> void:
+	_excuse = maxf(_excuse, time)
+
+
+func _reason(ps: float, plat: float, pv: float) -> bool:
+	var far := 35.0 + maxf(pv, 0.0) * 1.8
+	for o in track.obstacles:
+		var d: float = o["i"] * Track.STEP - ps
+		if d > -8.0 and d < far:
+			return true
+	for list: Array in [track.falls, track.deer, track.works, track.ramps]:
+		for w: Dictionary in list:
+			var d: float = w["i"] * Track.STEP - ps
+			if d > -float(w.get("len", 4)) * Track.STEP and d < far:
+				return true
+	for p in track.perils:
+		var d: float = p["i"] * Track.STEP - ps
+		if d > -float(p["len"]) * Track.STEP - 10.0 and d < far:
+			return true
+	for h in track.hazards:
+		if h["s"] - ps > -h["len"] and h["s"] - ps < far and absf(h["lat"] - plat) < h["wid"] + 2.0:
+			return true
+	# Auch ein langsameres oder entgegenkommendes Auto auf der eigenen Spur ist ein Hindernis.
+	for c in cars:
+		var d: float = c["s"] - ps
+		var closing: float = pv + _slowing - c["v"] * c["dir"]
+		if not c["alt"] and d > 0.0 and absf(c["lat"] - plat) < 2.6 and d < 14.0 + maxf(closing, 0.0) * 3.0:
+			return true
+	return false
+
+
+## Passt der Fahrer hinter dem Spieler gerade nicht auf? Gewürfelt wird einmal je Annäherung und einmal je Vollbremsung.
+func _dozing(c: Dictionary, delta: float, dist: float, pv: float) -> bool:
+	var left: float = maxf(c.get("doze", 0.0) - delta, 0.0)
+	if not _sudden:
+		c["judged"] = false
+	if dist > 60.0:
+		c["met"] = false
+	if _excuse > 0.0:
+		left = 0.0
+	elif _sudden and not c.get("judged", false):
+		c["judged"] = true
+		if _rng.randf() < DOZE_SUDDEN * careless:
+			left = 2.5
+	elif not c.get("met", false) and dist < 16.0 + pv * 0.9 and c["v"] > pv + 2.0:
+		c["met"] = true
+		if _rng.randf() < DOZE * careless:
+			left = 2.5
+	c["doze"] = left
+	return left > 0.0
 
 
 func _try(f: Callable, s: float, limit: float) -> void:
@@ -165,18 +239,32 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 				var gap: float = (o["s"] - c["s"]) * c["dir"]
 				if gap > 0.0 and gap < 8.0 + c["v"] * 1.1:
 					want = minf(want, maxf(o["v"] * o["dir"] * c["dir"], 0.0) * clampf((gap - 7.0) / 6.0, 0.0, 1.0))
-		if c["dir"] == 1 and absf(plat - c["lat"]) < 2.1 and dist > 0.0 and dist < 9.0 + c["v"] * 1.2:
-			want = minf(want, pv * clampf((dist - 6.5) / 5.0, 0.0, 1.0))
-			if c["honk"] == 0.0 and pv < 4.0:
+		var brakes := 11.0
+		var wide := maxf(2.1, c["half"].x + 1.1)
+		var ahead := maxf(pv, 0.0)
+		if c["dir"] == 1 and absf(plat - c["lat"]) < wide and dist > (c["half"].y + 2.0 if absf(plat - c["lat"]) > 1.7 else 0.0) and dist < 24.0 + c["v"] * 2.0 and not _dozing(c, delta, dist, ahead):
+			# Wer schon daneben ist, fährt weiter vorbei. Sonst Abstand nach Tempo halten: Bremst der Spieler plötzlich, reicht der Platz meistens noch, mit gutem Grund immer.
+			# Wer jemandem knapp vor die Nase zieht, wird trotzdem gerammt.
+			var pace := maxf(ahead + (dist - 7.0 - ahead * 0.9) * 0.8, 0.0)
+			# Das letzte Stück nicht ewig heranschleichen, sondern stehen bleiben.
+			want = minf(want, pace if pace > 1.0 or ahead > 1.0 else 0.0)
+			if c["v"] > ahead:
+				brakes = clampf((c["v"] * c["v"] - ahead * ahead) / (2.0 * maxf(dist - 6.0, 0.5)) * 1.2, 11.0, 30.0 if _excuse > 0.0 else 16.0)
+			# Ist der Spieler deutlich langsamer und die andere Spur frei, daran vorbeifahren.
+			if c["kind"] in ["normal", "overtake", "race"] and ahead < c["cruise"] - 3.0:
+				var other := 2.1 if plat > 4.0 else 6.2
+				if absf(plat - other) > 2.6 and _free(c, other, ps, plat):
+					c["goal"] = other
+			if c["honk"] == 0.0 and pv < 4.0 and dist < 20.0:
 				c["honk"] = 6.0
 				Sfx.play("horn", -14.0, _rng.randf_range(0.8, 1.3))
 			# Steht der Spieler, daran vorbeifahren.
 			if pv < 6.0 and c["kind"] == "normal":
-				c["goal"] = 2.1 if plat > 4.0 else 6.2
+				c["goal"] = minf(2.1, plat - wide - 0.1) if plat > 4.0 else maxf(6.2, plat + wide + 0.1)
 		elif c["dir"] == -1 and absf(plat - c["lat"]) < 2.2 and dist > 0.0 and dist < 30.0 and pv < 3.0:
 			want = 0.0 if dist < 10.0 else 6.0
 			c["goal"] = -6.2 if plat > -4.0 else -2.1
-		c["v"] = move_toward(c["v"], want, (11.0 if want < c["v"] else 3.5) * delta)
+		c["v"] = move_toward(c["v"], want, (brakes if want < c["v"] else 3.5) * delta)
 		c["lat"] = move_toward(c["lat"], clampf(goal, -7.2, 7.2), minf(absf(goal - c["lat"]) * 1.6, 5.0 if c["kind"] == "freddy" else 3.6) * delta * clampf(c["v"] / 6.0, 0.0, 1.0))
 	c["s"] += c["v"] * c["dir"] * delta
 	_place(c)
