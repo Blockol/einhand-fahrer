@@ -97,6 +97,16 @@ func leave() -> void:
 	game.sfx.led = false
 
 
+## Nummer der letzten gesendeten Eingabe.
+func sent() -> int:
+	return _input
+
+
+## Gast: Wie viele Sekunden ist dieser Augenblick des Hosts hier schon her?
+func ahead(stamp: Variant) -> float:
+	return clampf((now() - float(stamp) - _gap) / 1000.0, 0.0, 0.6) if _seen > 0 and stamp != null else lead
+
+
 func players() -> int:
 	return mates.size() + 1
 
@@ -334,6 +344,7 @@ func _message(id: String, d: Dictionary) -> void:
 		# Gehört der Stand noch zur alten Straße vor einer Abzweigung, passt er nicht mehr.
 		if d["run"] == game.run_seed and int(d["sw"]) == game.track.swaps.size():
 			target["traffic"] = d["cars"]
+			target["cars_t"] = d["t"]
 			fresh_cars = true
 	elif (d.has("car") or d.has("world")) and d["run"] == game.run_seed:
 		heard = now()
@@ -342,6 +353,7 @@ func _message(id: String, d: Dictionary) -> void:
 		if d.has("car"):
 			fresh_car = true
 			target["fc"] = acks[1]
+			target["in"] = acks[0]
 			target["at"] = -1
 			if _sent.has(int(acks[0])):
 				# Diesem Augenblick beim Gast entspricht der Stand des Hosts.
@@ -355,6 +367,7 @@ func _message(id: String, d: Dictionary) -> void:
 		else:
 			fresh_world = true
 			target["wc"] = acks[1]
+			target["world_t"] = d["wt"]
 		synced = target.has("car") and target.has("world")
 
 
@@ -457,7 +470,7 @@ func _cars_state() -> Dictionary:
 	var cars := []
 	for c: Dictionary in g.traffic.cars:
 		cars.append([c["id"], c["type"], c["variant"], _r(c["s"]), _r(c["lat"]), _r(c["head"] - g.track.heading(c["s"], c["alt"])), c["alt"], c["dir"], _r(c["v"]), _r(c["ghost"])])
-	return {"cars": cars, "run": g.run_seed, "sw": g.track.swaps.size()}
+	return {"cars": cars, "t": g.stamp, "run": g.run_seed, "sw": g.track.swaps.size()}
 
 
 ## Größer und seltener: Gegenstände, Wetter, Zustand des Autos.
@@ -468,7 +481,7 @@ func _world_state() -> Dictionary:
 		var p: Vector3 = it["node"].position
 		var e: Vector3 = it["node"].rotation
 		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), _r(e.x), _r(e.y), _r(e.z), it.get("by", ""), _r(it["feed"]), [it["bay"], _r(it["spot"].x), _r(it["spot"].y), _r(it["spot"].z), it.has("home")] if it.has("spot") else null])
-	return {"world": 1, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
+	return {"world": 1, "wt": g.stamp, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
 		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "deer": g.track.deer.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "keeps": g.keeps, "perils": g.track.perils.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0 and f["t"] < 60.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"]), _r(f["a"]), f["drops"].map(func(d: Array) -> Array: return d.map(func(x: float) -> float: return _r(x)))]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
 
 

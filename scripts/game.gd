@@ -1508,6 +1508,10 @@ func _collide() -> void:
 func _bounce(push: Vector2, other: Vector3, what: String, car := false) -> void:
 	var n := Vector3(push.x, 0, push.y)
 	pos += n
+	# Gäste bekommen Strecke und Seite: Beides muss das Wegschieben schon enthalten.
+	var p := track.project(pos, s)
+	s = p.x
+	lat = p.y
 	n = n.normalized()
 	var hit := _knocked(n, other, car)
 	if hit > 0.0:
@@ -2917,6 +2921,7 @@ func follow_start(new_seed: int, swaps: Array, at_s: float, id := "") -> void:
 	ui.close()
 	state = State.DRIVE
 	_past.clear()
+	_steered = coop.steered
 	_sim = [s, lat, 0.0, 0.0, 0.0, 0.0, 0.0]
 	_off = [0.0, 0.0, 0.0, 0.0]
 	ui.tip("Du fährst mit", "Ihr teilt euch ein Auto. Sprecht ab, wer lenkt und wer Gas gibt")
@@ -2942,22 +2947,23 @@ func _follow(delta: float) -> void:
 		return
 	var t := coop.target
 	var fresh := coop.fresh_car
+	var turned: float = coop.steered - _steered
+	_steered = coop.steered
+	_note(delta, turned)
+	# Immer zuerst ganz normal weiterfahren, wie beim Host. Erst danach zählt, was er meldet.
+	if _fall > 0.0:
+		_fall += delta
+	elif Coop.now() - coop.heard < 700:
+		_pedals(own_gas, own_brake)
+		_move(delta, true)
 	if coop.fresh_world:
 		_read_world(t)
 	if fresh:
 		_read_car(t)
 	coop.fresh_car = false
 	coop.fresh_world = false
-	var turned: float = coop.steered - _steered
-	_steered = coop.steered
-	_note(delta, turned)
 	if fresh and int(t["at"]) > 0:
-		_rewind(t, delta)
-	elif t["fall"] > 0.0:
-		_fall += delta
-	elif Coop.now() - coop.heard < 700:
-		_pedals(own_gas, own_brake)
-		_move(delta, true)
+		_rewind(t)
 	_sim = [s, lat, wrapf(head - track.heading(s), -PI, PI), vel.dot(Track.dir(head)), steer, vel.dot(Track.side(head)), swing]
 	_pedals(own_gas, own_brake)
 	# Ab hier zählt, was man sieht.
@@ -2978,7 +2984,7 @@ func _follow(delta: float) -> void:
 		track.shift(off)
 		pos += off
 	track.update(s)
-	traffic.follow(t.get("traffic", []), delta, coop.fresh_cars, coop.lead)
+	traffic.follow(t.get("traffic", []), delta, coop.fresh_cars, coop.ahead(t.get("cars_t")))
 	coop.fresh_cars = false
 	if state in [State.DRIVE, State.OUT, State.GARAGE]:
 		_station_hints()
@@ -3014,7 +3020,7 @@ func _follow(delta: float) -> void:
 ## Der gerechnete Stand (Strecke, Seite, Winkel zur Straße, Tempo, Lenkung) und wie weit das Bild davon noch abweicht.
 var _sim: Array = [START_S, 6.2, 0.0, 0.0, 0.0, 0.0, 0.0]
 var _off: Array = [0.0, 0.0, 0.0, 0.0]
-## Eigene Eingaben der letzten Zeit: [Ende in ms, Dauer, gelenkt, Gas, Bremse]
+## Eigene Eingaben der letzten Zeit: [Ende in ms, Dauer, gelenkt, Gas, Bremse, Hand am Lenkrad, letzte davor gesendete Eingabe]
 var _past: Array = []
 ## Gast: So lange (ms) nach einem Tod gilt ein Versatz als Weiterfahren und gleitet nicht.
 var _placed := 0
@@ -3035,12 +3041,12 @@ func _load_sim() -> void:
 ## Kurze Bilder werden zusammengefasst, das spart beim Nachrechnen Zeit.
 func _note(delta: float, turned: float) -> void:
 	var last: Array = _past[-1] if not _past.is_empty() else []
-	if not last.is_empty() and last[1] + delta < 0.017 and last[3] == own_gas and last[4] == own_brake:
+	if not last.is_empty() and last[1] + delta < 0.017 and last[3] == own_gas and last[4] == own_brake and last[5] == (grabbed == "wheel") and last[6] == coop.sent():
 		last[0] = Coop.now()
 		last[1] += delta
 		last[2] += turned
 	else:
-		_past.append([Coop.now(), delta, turned, own_gas, own_brake])
+		_past.append([Coop.now(), delta, turned, own_gas, own_brake, grabbed == "wheel", coop.sent()])
 	while _past.size() > 1 and _past[0][0] < Coop.now() - 1000:
 		_past.pop_front()
 
@@ -3050,18 +3056,16 @@ func _pedals(own_g: bool, own_b: bool) -> void:
 	brake = 1.0 if own_b or coop.target["hbr"] or coop.grabbing("brake") else 0.0
 
 
-func _move(delta: float, live: bool) -> void:
+## ago: So lange (s) ist das Ende dieses Stücks beim Nachrechnen schon her.
+func _move(delta: float, live: bool, ago := 0.0) -> void:
 	var steps := maxi(ceili(delta / 0.02), 1)
 	for i in steps:
 		_drive(delta / steps, live)
-		_touch()
+		_touch(ago + delta * (steps - 1 - i) / steps)
 
 
-func _rewind(t: Dictionary, delta: float) -> void:
+func _rewind(t: Dictionary) -> void:
 	var seen := [s + _off[0], lat + _off[1], wrapf(head - track.heading(s), -PI, PI) + _off[2], steer + _off[3]]
-	# Das Bild, das jetzt gezeichnet wird, wäre ohne neuen Stand schon ein Stück weiter.
-	seen[0] += (_sim[3] * cos(_sim[2]) + _sim[5] * sin(_sim[2])) * delta
-	seen[1] += (_sim[5] * cos(_sim[2]) - _sim[3] * sin(_sim[2])) * delta
 	s = t["s"]
 	lat = t["lat"]
 	head = track.heading(s) + t["rh"]
@@ -3072,13 +3076,18 @@ func _rewind(t: Dictionary, delta: float) -> void:
 	_fall = t["fall"]
 	if _fall == 0.0:
 		var keep := [rpm, fuel, _crank, _scrape_t, _slide_t, _slip, _shake]
+		var hand := grabbed
 		for e: Array in _past:
 			var left := minf(e[0] - int(t["at"]), e[1] * 1000.0) / 1000.0
+			# Gelenkt zählt genau das, was der Host noch nicht hatte. Nach der Uhr gerechnet, zitterte das Lenkrad mit der Leitung.
+			if e[6] >= int(t["in"]):
+				steer = clampf(steer + e[2], -MAX_STEER, MAX_STEER)
 			if left <= 0.0:
 				continue
-			steer = clampf(steer + e[2] * left / maxf(e[1], 0.001), -MAX_STEER, MAX_STEER)
+			grabbed = "wheel" if e[5] else ""
 			_pedals(e[3], e[4])
-			_move(left, false)
+			_move(left, false, (Coop.now() - e[0]) / 1000.0)
+		grabbed = hand
 		rpm = keep[0]
 		fuel = keep[1]
 		_crank = keep[2]
@@ -3086,13 +3095,6 @@ func _rewind(t: Dictionary, delta: float) -> void:
 		_slide_t = keep[4]
 		_slip = keep[5]
 		_shake = keep[6]
-		# Was nur im echten Bild zählt: Motordrehzahl, Rütteln, rollende Räder.
-		outside.roll(vel.dot(Track.dir(head)) * delta / 0.33)
-		rpm = lerpf(rpm, clampf(0.12 + vel.length() / 30.0 * 0.75 + (0.12 if own_gas else 0.0), 0.0, 1.1) if engine_on and _crank <= 0.0 else 0.0, 1.0 - exp(-4.0 * delta))
-		if surface == "gravel":
-			_shake = maxf(_shake, vel.length() * 0.012)
-		elif track.main.dirt[track.index(s)] > 0.5:
-			_shake = maxf(_shake, vel.length() * 0.0035)
 	var old := _off
 	_off = [seen[0] - s, seen[1] - lat, wrapf(seen[2] - wrapf(head - track.heading(s), -PI, PI), -PI, PI), seen[3] - steer]
 	# So viel auf einmal ist kein Fahrfehler: Der Host hat das Auto versetzt, etwa beim Weiterfahren nach dem Tod.
@@ -3104,7 +3106,7 @@ func _rewind(t: Dictionary, delta: float) -> void:
 
 
 ## Gast: an Hindernissen und Autos genauso abprallen wie beim Host, ohne Schaden zu berechnen. Den meldet der Host.
-func _touch() -> void:
+func _touch(ago: float) -> void:
 	if state == State.GARAGE:
 		return
 	var here := Vector2(pos.x, pos.z)
@@ -3114,7 +3116,10 @@ func _touch() -> void:
 		_push_off(Traffic.overlap(here, head, _half(), Vector2(o[0].x, o[0].z), o[1], o[2]), Vector3.ZERO)
 	for c in traffic.cars:
 		if absf(c["s"] - s) < 12.0 and c["ghost"] <= 0.0:
-			_push_off(Traffic.overlap(here, head, _half(), Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"]), Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"], true)
+			# Beim Nachrechnen zählt, wo das andere Auto damals war, nicht wo es jetzt ist.
+			var going: Vector3 = Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"]
+			var at: Vector3 = c["pos"] - going * ago
+			_push_off(Traffic.overlap(here, head, _half(), Vector2(at.x, at.z), c["head"], c["half"]), going, true)
 
 
 func _push_off(push: Vector2, other: Vector3, car := false) -> void:
@@ -3155,6 +3160,11 @@ func _read_car(t: Dictionary) -> void:
 		credit = t["credit"]
 	_nitro = t["nitro"]
 	_nitro_on = t["non"]
+
+
+## Gast: Uhr eines Ereignisses nachstellen. Kleine Unterschiede gleiten, damit nichts springt.
+func _clock(f: Dictionary, want: float) -> void:
+	f["t"] = maxf(want if f["t"] <= 0.0 or absf(f["t"] - want) > 0.4 else lerpf(f["t"], want, 0.1), 0.001)
 
 
 func _read_world(t: Dictionary) -> void:
@@ -3208,24 +3218,24 @@ func _read_world(t: Dictionary) -> void:
 	if mine != keeps:
 		keeps = mine
 		cockpit.show_keeps(keeps)
+	# Der Gast ist dem Host ein Stück voraus: Was geschieht, geschieht auch bei ihm so viel früher. Sonst käme es für sein Auto zu spät.
+	var ahead: float = coop.ahead(t.get("world_t"))
 	for d: Array in t["perils"]:
 		for f in track.perils:
 			if f["i"] == int(d[0]):
-				if f["t"] <= 0.0 or absf(f["t"] - d[1]) > 0.4:
-					f["t"] = maxf(float(d[1]), 0.001)
+				_clock(f, float(d[1]) + ahead)
 				f["a"] = float(d[2])
 				f["drops"] = d[3]
 	jobs_done = int(t["jobs"])
 	job = [] if t["job"].is_empty() or not Jobs.JOBS.has(t["job"][0]) else [str(t["job"][0]), int(t["job"][1]), int(t["job"][2]), int(t["job"][3])]
 	for d: Array in t["falls"]:
 		for f in track.falls:
-			if f["i"] == int(d[0]) and f["t"] <= 0.0:
-				# Der Gast ist dem Host ein Stück voraus: Was fällt, soll auch bei ihm rechtzeitig liegen.
-				f["t"] = maxf(float(d[1]) + coop.lead, 0.001)
+			if f["i"] == int(d[0]):
+				_clock(f, float(d[1]) + ahead)
 	for d: Array in t["deer"]:
 		for f in track.deer:
-			if f["i"] == int(d[0]) and (f["t"] <= 0.0 or absf(f["t"] - d[1]) > 0.5):
-				f["t"] = maxf(float(d[1]), 0.001)
+			if f["i"] == int(d[0]):
+				_clock(f, float(d[1]) + ahead)
 	var seen := {}
 	for d: Array in t["items"]:
 		var it := _item(d[0])

@@ -95,6 +95,8 @@ var speed := 20.0
 var stats := []
 var watch := false
 var take_alt := true
+## So weit (m) schlingert der Fahrer beim Lenken hin und her.
+var slalom := 0.0
 ## 1 = nur Fahren, 2 = nur Unfall, Laden, Tankstelle und Ereignisse, 0 = alles. Die Hälften dürfen gleichzeitig laufen.
 var part := 0
 var bumped := -9999.0
@@ -131,7 +133,7 @@ func _run() -> void:
 		l.id = "spieler-00000%d" % i
 		lines.append(l)
 		g.coop.net = l
-		stats.append({"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "last": []})
+		stats.append({"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "wheel": [], "yaw": [], "rate": NAN, "rate2": NAN})
 	Coop.fake_time = 1000.0
 	await _play()
 	var text := "leitung %d+%d ms, verlust %d%%, bilder %d/%d" % [delay, jitter, loss * 100, fps[0], fps[1]]
@@ -163,6 +165,8 @@ func run(seconds: float, count := 3) -> void:
 
 
 var _before := [0.0, 0.0, 0.0]
+## Wie weit die Hand das Lenkrad in diesem Bild gedreht hat.
+var _given := 0.0
 
 
 func _frame(i: int, _step: float) -> void:
@@ -182,6 +186,8 @@ func _frame(i: int, _step: float) -> void:
 	var v: float = g.vel.length()
 	var turn: float = wrapf(g.head, -PI, PI)
 	var swaps: int = g.track.swaps.size()
+	var held := clampf(g.steer + _given, -g.MAX_STEER, g.MAX_STEER)
+	_given = 0.0
 	g._process(delta)
 	if i == 0 and absf(g.vel.length() - v) > 2.0:
 		# Zusammenstoß: Das Tempo springt, die Gäste erfahren es erst nach der Laufzeit der Leitung.
@@ -196,21 +202,32 @@ func _frame(i: int, _step: float) -> void:
 		st["jerk"].append([absf(step.length() - (v + g.vel.length()) * 0.5 * delta), Coop.fake_time, absf(wrapf(g.head - turn, -PI, PI))])
 		if OS.has_environment("MEHR") and i > 0 and st["jerk"][-1][0] > 0.024:
 			print("RUCK S%d t %.0f %.0f mm delta %.1f v %.2f->%.2f off %s gap %.1f lead %.3f host v %.2f s %.2f/%.2f lat %.2f/%.2f belag %s/%s swaps %d/%d schaden %s" % [i + 1, Coop.fake_time, st["jerk"][-1][0] * 1000, delta * 1000, v, g.vel.length(), g._off, g.coop._gap, g.coop.lead, games[0].vel.length(), g.s, games[0].s, g.lat, games[0].lat, g.surface, games[0].surface, g.track.swaps.size(), games[0].track.swaps.size(), games[0].hurt])
+		if g.grabbed == "wheel" and g.state == 2:
+			# Folgt das Lenkrad der eigenen Hand?
+			st["wheel"].append(absf(g.steer - held))
+		var rate := wrapf(g.head - turn, -PI, PI) / delta
+		# Kräftiges Lenken ändert die Drehung stetig, Stocken lässt sie von Bild zu Bild hin und her springen.
+		if not is_nan(st["rate"]) and not is_nan(st["rate2"]):
+			st["yaw"].append(absf(rate - 2.0 * st["rate"] + st["rate2"]))
+		st["rate2"] = st["rate"]
+		st["rate"] = rate
 		st["shake"] += g._shake * delta
 		st["s"].append([Coop.fake_time, g.s, g.lat, g.vel.length()])
 
 
 func _steer(g: Node, delta: float) -> void:
 	g.grabbed = "wheel"
-	g.mouse = g.cam.unproject_position(g.cockpit.wheel.global_position)
 	var t: Track = g.track
 	var side: bool = take_alt and t.alt != null and g.s > t.fork_at * Track.STEP - 8.0
 	var at := g.s + 9.0 as float
 	var h: float = t.heading(at, side)
 	var off: float = t.project(g.pos, g.s, side).y
-	var want := wrapf(g.head - h, -PI, PI) + clampf((4.0 - off) * 0.06, -0.4, 0.4)
+	var want := wrapf(g.head - h, -PI, PI) + clampf((4.0 + sin(Coop.fake_time * 0.0025) * slalom - off) * (0.06 if slalom == 0.0 else 0.2), -0.4, 0.4)
 	var goal := clampf(want * 3.0, -2.2, 2.2)
-	g.act("steer", [clampf((goal - g.steer) * 6.0 * delta, -5.0 * delta, 5.0 * delta)])
+	_given = clampf((goal - g.steer) * 6.0 * delta, -5.0 * delta, 5.0 * delta)
+	# Die Hand fasst das Lenkrad wirklich an und dreht es, wie ein Spieler mit der Maus.
+	g._last_angle = 0.0
+	g.mouse = g.cam.unproject_position(g.cockpit.wheel.global_position) + Vector2.from_angle(_given / g.options["sens"]) * 60.0
 
 
 func calm(seconds := 2.5) -> void:
@@ -219,7 +236,10 @@ func calm(seconds := 2.5) -> void:
 	for g in games:
 		g.grabbed = ""
 	await_stop()
+	# Am Hang rollte das Auto sonst wieder los, und der Vergleich träfe ein fahrendes Auto.
+	games[0].grabbed = "brake"
 	run(seconds)
+	games[0].grabbed = ""
 
 
 ## Der Host bremst bis zum Stand.
@@ -253,6 +273,9 @@ func gloves(count: int) -> void:
 
 func same(when: String, count := 3) -> void:
 	var a := games[0]
+	if games.slice(1, count).any(func(g: Node) -> bool: return g.weather.kind != a.weather.kind):
+		# Schlägt das Wetter genau jetzt um, ist die Nachricht noch unterwegs.
+		run(0.5, count)
 	for i in range(1, count):
 		var b := games[i]
 		var tag := "%s, Spieler %d: " % [when, i + 1]
@@ -290,7 +313,9 @@ func _track(a: Track, b: Track, tag: String) -> void:
 	var both := func(q: Dictionary) -> bool: return q.get("s", q.get("i", 0) * Track.STEP) > from and q.get("s", q.get("i", 0) * Track.STEP) < (n - 45) * Track.STEP
 	var hz := func(t: Track) -> Array: return t.hazards.filter(both).map(func(h: Dictionary) -> String: return "%s%d" % [h["kind"], int(h["s"])])
 	check(hz.call(a) == hz.call(b), tag + "Matsch, Eis und Geröll liegen anders")
-	var by := func(t: Track) -> Array: return t.bays.map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["gift"], q["st"], q["win"], roundf(q["pull"]), q["offer"], q["say"]])
+	# Was weit hinter dem Auto liegt, räumt jeder selbst weg. Wer spät dazukam, hat es vielleicht noch.
+	var behind := int(games[0].s / Track.STEP) - 55
+	var by := func(t: Track) -> Array: return t.bays.filter(func(q: Dictionary) -> bool: return q["i"] > behind).map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["gift"], q["st"], q["win"], roundf(q["pull"]), q["offer"], q["say"]])
 	check(by.call(a) == by.call(b), tag + "Parkbuchten %s statt %s" % [by.call(b), by.call(a)])
 
 
@@ -319,6 +344,9 @@ func _like(a: Variant, b: Variant) -> bool:
 func smooth(name: String, count := 3) -> void:
 	watch = false
 	var line := name
+	var base := 0.0
+	# Auf sehr schlechter Leitung kommt schnelles Hin- und Herlenken beim Host ungleichmäßig an.
+	var rough := maxf(1.0, (delay + jitter) / 65.0) if slalom > 0.0 else 1.0
 	for i in count:
 		var st: Dictionary = stats[i]
 		var j: Array = st["jerk"].map(func(x: Array) -> float: return x[0])
@@ -345,14 +373,31 @@ func smooth(name: String, count := 3) -> void:
 			continue
 		var p99: float = j[int(n * 0.99)]
 		line += " | S%d ruck99 %.0f mm max %.0f mm rütteln %.2f abstand %.1f m" % [i + 1, p99 * 1000, float(j[-1]) * 1000, st["shake"], far]
+		var w: Array = st["wheel"]
+		var y: Array = st["yaw"]
+		w.sort()
+		y.sort()
+		if w.size() > 100:
+			line += " lenkrad90 %.4f" % w[int(w.size() * 0.9)]
+			# Lenken muss sich für Gäste anfühlen wie für den Host. Einzelne Zusammenstöße zählen nicht, deshalb 90 %.
+			check(w[int(w.size() * 0.9)] < 0.003, "%s, Spieler %d: Lenkrad folgt der Hand nicht (%.4f)" % [name, i + 1, w[int(w.size() * 0.9)]])
+		if y.size() > 100:
+			var odd: float = y[int(y.size() * 0.9)]
+			line += " stocken90 %.3f" % odd
+			if i == 0:
+				base = odd
+			# Schrammt das Auto an der Leitplanke entlang, zittert es auch beim Host.
+			# Lenkt ein anderer, kommt dessen Hand erst über die Leitung an, beim Host wie bei den Gästen.
+			var most := 0.03 if w.size() > 100 else (0.12 if slalom > 0.0 else 0.06)
+			check(odd < most * rough + base * 1.5, "%s, Spieler %d: Auto dreht sich ruckartig (%.3f, Host %.3f)" % [name, i + 1, odd, base])
 		if i > 0:
 			# Abweichung je Bild: Bei weniger Bildern pro Sekunde ist jeder Schritt entsprechend größer.
-			check(p99 < 0.03 * maxf(1.0, 60.0 / fps[i]), "%s, Spieler %d: ruckelt (%.0f mm)" % [name, i + 1, p99 * 1000])
+			check(p99 < 0.03 * rough * maxf(1.0, 60.0 / fps[i]), "%s, Spieler %d: ruckelt (%.0f mm)" % [name, i + 1, p99 * 1000])
 			check(far < 2.5, "%s, Spieler %d: %.1f m daneben" % [name, i + 1, far])
 			var want: float = stats[0]["shake"]
 			check(absf(st["shake"] - want) < 0.08 + want * 0.35, "%s, Spieler %d: Rütteln %.2f statt %.2f" % [name, i + 1, st["shake"], want])
 	for i in 3:
-		stats[i] = {"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "last": []}
+		stats[i] = {"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "wheel": [], "yaw": [], "rate": NAN, "rate2": NAN}
 	print(line)
 
 
@@ -432,17 +477,18 @@ func _drive() -> void:
 	var b := games[1]
 	var c := games[2]
 	# Fahren in allen Aufteilungen, mit Verkehr, Hindernissen und Abzweigungen
-	var rounds := [[1, 0, "Gast lenkt, Host gibt Gas"], [0, 1, "Host lenkt, Gast gibt Gas"], [0, 0, "Host allein"], [1, 1, "Gast allein"]]
+	var rounds := [[1, 0, "Gast lenkt, Host gibt Gas"], [1, 0.5, "Slalom Gast"], [0, 0.5, "Slalom Host"], [0, 1, "Host lenkt, Gast gibt Gas"], [0, 0, "Host allein"], [1, 1, "Gast allein"]]
 	for r: Array in rounds:
 		heal()
 		driver = r[0]
-		pedal = r[1]
+		slalom = 2.2 if r[1] is float else 0.0
+		pedal = 1 - r[0] if r[1] is float else r[1]
 		if driver == pedal:
 			pedal = -1
 			(games[driver] as Node).options["pedals"] = false
 		watch = true
 		for k in 6:
-			if r[0] == r[1]:
+			if r[1] is int and r[0] == r[1]:
 				# Eine Hand: abwechselnd lenken und Gas geben.
 				for q in 5:
 					driver = r[0]
@@ -461,6 +507,7 @@ func _drive() -> void:
 				watch = true
 			a.fuel = 100.0
 		smooth(r[2], 2)
+	slalom = 0.0
 	driver = -1
 	pedal = -1
 	# Abzweigung im Fahren
@@ -547,7 +594,7 @@ func _things() -> void:
 	watch = false
 	for i in 3:
 		check(stats[i]["peak"] > 0.25, "Unfall: Spieler %d spürt nichts" % (i + 1))
-		stats[i] = {"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "last": []}
+		stats[i] = {"s": [], "shake": 0.0, "peak": 0.0, "jerk": [], "wheel": [], "yaw": [], "rate": NAN, "rate2": NAN}
 	check(a.damage == ([2, 2, 0, 0] as Array[int]) and a.state != 5, "Aufprall von vorn: Räder %s statt vorne rot" % [a.damage])
 	same("Nach Unfall")
 	calm(0.5)
