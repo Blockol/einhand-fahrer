@@ -307,12 +307,54 @@ func show_keeps(list: Array) -> void:
 		_keeps.append(m)
 
 
+## Deko aus der Werkstatt: Würfel unter dem Dach, Dackel auf dem Armaturenbrett, Lichterkette an der Scheibe.
+const DICE_AT := Vector3(0.24, 1.435, -0.37)
+const DACHS_AT := Vector3(-0.02, 0.985, -0.70)
+const CHAIN_AT := Vector3(0, 1.452, -0.352)
+var _deco := {}
+var _sway := Vector2.ZERO
+var _sway_v := Vector2.ZERO
+
+
+func show_deco(setup: Dictionary) -> void:
+	if _deco.is_empty():
+		for d: Array in [["dice", DICE_AT], ["dachs_body", DACHS_AT], ["dachs_head", DACHS_AT + Vector3(0, 0.074, -0.052)], ["chain", CHAIN_AT]]:
+			var m := MeshInstance3D.new()
+			m.mesh = Parts.model(d[0])
+			m.position = d[1]
+			add_child(m)
+			_deco[d[0]] = m
+		var k := Kit.new().use(Kit.PLASTER, 0.0, 0.0)
+		for n in range(1, 25, 2):
+			var u := n / 24.0
+			k.blob(Vector3(lerpf(-0.56, 0.56, u), -0.030 * absf(sin(u * PI * 6.0)) - 0.015, 0.0), Vector3(0.0055, 0.008, 0.0055), Color(1.0, 0.72, 0.34), 1, 10, 7, 0.0)
+		k.node(_deco["chain"]).material_override = Kit.glow()
+	_deco["dice"].visible = setup["hang"] == "dice"
+	_deco["dachs_body"].visible = setup["dash"] == "dachs"
+	_deco["dachs_head"].visible = setup["dash"] == "dachs"
+	_deco["chain"].visible = setup["string"] == "chain"
+
+
+## Pendeln und Nicken: eine gedämpfte Feder, angestoßen von Lenken, Bremsen und Rütteln.
+func _swing_deco(delta: float, kmh: float, steer: float, push: float) -> void:
+	if _deco.is_empty():
+		return
+	var d := minf(delta, 0.05)
+	var goal := Vector2(push * 1.6, steer * kmh * 0.0022)
+	_sway_v += ((goal - _sway) * 46.0 - _sway_v * 2.4) * d
+	_sway = (_sway + _sway_v * d).limit_length(0.7)
+	_deco["dice"].rotation = Vector3(_sway.x, sin(Time.get_ticks_msec() * 0.0007) * 0.3, _sway.y)
+	var nod := sin(Time.get_ticks_msec() * 0.0075) * clampf(kmh * 0.0016, 0.0, 0.14)
+	_deco["dachs_head"].rotation = Vector3(_sway.x * 0.7 + nod, _sway.y * 0.6, sin(Time.get_ticks_msec() * 0.0052) * clampf(kmh * 0.0008, 0.0, 0.07))
+
+
 ## Sie wippen mit, wenn das Auto bremst, lenkt oder rüttelt.
 func _wobble(delta: float, kmh: float, steer: float) -> void:
-	if _keeps.is_empty():
-		return
 	var push := clampf((kmh - _keep_v) / maxf(delta, 0.004) * 0.006, -0.22, 0.22)
 	_keep_v = kmh
+	_swing_deco(delta, kmh, steer, push)
+	if _keeps.is_empty():
+		return
 	_keep_a = _keep_a.lerp(Vector2(push, steer * kmh * 0.0006), 1.0 - exp(-6.0 * delta))
 	for m in _keeps:
 		var t: float = Time.get_ticks_msec() * 0.001 + m.get_meta("id") * 1.7

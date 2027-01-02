@@ -26,7 +26,17 @@ const ITEMS := {
 	"spring2": {"slot": "springs", "view": 2, "after": "spring1", "cat": "Unterboden", "name": "Sprungfedern II", "price": 11, "text": "Hoch genug für ein ganzes Auto.", "stats": [["Höhe", "2,2 m"], ["Lädt in", "6 s"]]},
 	"lift": {"slot": "chassis", "view": 1, "cat": "Fahrwerk", "name": "Verstellbares Fahrwerk", "price": 18, "text": "Der Kippschalter unter der Frontscheibe stellt um: tief für die Straße, hoch fürs Gelände.", "stats": [["Tief: Kurvenhalt", "+10%"], ["Tief: Tempo", "+4%"], ["Hoch: Schlamm, Kies, Schnee", "kein Problem"], ["Hoch: Kurvenhalt", "-12%"]]},
 	"wings": {"slot": "wings", "view": 2, "cat": "Dach", "name": "Klappflügel", "price": 16, "text": "Abzweigungen zur Flugstrecke tauchen auf. Dort endet die Straße, und das Auto gleitet über das Tal.", "stats": [["Lenkrad", "Richtung"], ["Gas / Bremse", "steigen / sinken"], ["Je 3 Münzen", "$1"]]},
+	"fresh": {"slot": "fresh", "view": 3, "cat": "Räder", "name": "Frische Reifen", "price": 3, "text": "Reifen fahren sich ab, beim Driften und auf Kies schneller. Blanke Reifen halten in Kurven schlechter.", "stats": [["Kurvenhalt", "wie neu"]]},
+	"teal": {"slot": "paint", "view": 3, "cat": "Lack", "name": "Altes Türkis", "price": 0, "text": "So stand er beim Händler. Seit dreißig Jahren.", "stats": []},
+	"cherry": {"slot": "paint", "view": 3, "cat": "Lack", "name": "Kirschrot", "price": 3, "text": "Sieht gleich zehn km/h schneller aus.", "stats": []},
+	"night": {"slot": "paint", "view": 3, "cat": "Lack", "name": "Mitternacht", "price": 3, "text": "Tiefes Blau, fast schwarz.", "stats": []},
+	"mustard": {"slot": "paint", "view": 3, "cat": "Lack", "name": "Senfgelb", "price": 3, "text": "Niemand übersieht dich mehr.", "stats": []},
+	"blossom": {"slot": "paint", "view": 3, "cat": "Lack", "name": "Kirschblüte", "price": 5, "text": "Passt wunderbar zu einem gewissen Tal.", "stats": []},
+	"dice": {"slot": "hang", "view": 3, "cat": "Innenraum", "name": "Plüschwürfel", "price": 2, "text": "Baumeln unter dem Dach und schwingen in jeder Kurve mit.", "stats": []},
+	"dachs": {"slot": "dash", "view": 3, "cat": "Innenraum", "name": "Wackeldackel", "price": 3, "text": "Nickt zu allem, was du tust.", "stats": []},
+	"chain": {"slot": "string", "view": 3, "cat": "Innenraum", "name": "Lichterkette", "price": 4, "text": "Kleine warme Lichter rund um die Frontscheibe.", "stats": []},
 }
+const PAINTS := {"teal": Color(0.68, 0.755, 0.72), "cherry": Color(0.62, 0.10, 0.08), "night": Color(0.10, 0.15, 0.30), "mustard": Color(0.84, 0.62, 0.14), "blossom": Color(0.93, 0.62, 0.68)}
 const GLOWS := {"blue": Color(0.12, 0.45, 1.0), "violet": Color(0.65, 0.15, 1.0), "green": Color(0.15, 1.0, 0.35), "red": Color(1.0, 0.12, 0.10), "gold": Color(1.0, 0.62, 0.10)}
 const TICKET_PRICE := 5
 
@@ -43,7 +53,7 @@ const GRIP := {
 
 
 static func default_setup() -> Dictionary:
-	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "wings": "", "glow": "blue", "ride": ""}
+	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "wings": "", "glow": "blue", "ride": "", "fresh": "", "paint": "teal", "hang": "", "dash": "", "string": ""}
 
 
 ## Je Ausbaureihe ist nur die nächste Stufe zu sehen, am Ende die letzte.
@@ -264,6 +274,65 @@ static func _model(id: String) -> ArrayMesh:
 			for y: float in [-0.06, 0.1]:
 				k.rod(Vector3(-0.22, y, 0), Vector3(-0.5, y - 0.02, -0.15), 0.03, Color(0.85, 0.12, 0.12))
 				k.rod(Vector3(-0.5, y - 0.02, -0.15), Vector3(-0.78, y - 0.2, -0.45), 0.03, Color(0.85, 0.12, 0.12))
+		"fresh":
+			return _wheel("stock")
+		"teal", "cherry", "night", "mustard", "blossom":
+			k.cyl(Vector3(0, 0.15, 0), 0.15, 0.15, 0.30, 24, bright)
+			k.use(Kit.PAINT, 0.1, 0.0).cyl(Vector3(0, 0.15, 0), 0.153, 0.153, 0.18, 24, PAINTS[id])
+			k.cyl(Vector3(0, 0.302, 0), 0.135, 0.135, 0.012, 24, PAINTS[id])
+			k.cyl(Vector3(0.10, 0.20, -0.14), 0.02, 0.02, 0.16, 10, PAINTS[id])
+		"dice":
+			k.use(Kit.FELT, 0.2, 0.0)
+			for x: float in [-1.0, 1.0]:
+				var low := -0.15 - 0.02 * x
+				var at := Vector3(x * 0.032, low, 0.008 * x)
+				k.rod(Vector3(0, 0, 0), at + Vector3(0, 0.03, 0), 0.0018, Color(0.80, 0.78, 0.72), 5)
+				k.box(at, Vector3.ONE * 0.050, Color(0.72, 0.12, 0.10), Vector3(0, 0.4 * x, 0))
+				var b := Basis(Vector3.UP, 0.4 * x)
+				for d: Array in [[Vector3(0, 0, 1), 5], [Vector3(0, 0, -1), 2], [Vector3(1, 0, 0), 3], [Vector3(-1, 0, 0), 4]]:
+					var out: Vector3 = d[0]
+					var right := Vector3.UP.cross(out)
+					for p: Vector2 in [[], [], [Vector2(-1, -1), Vector2(1, 1)], [Vector2(-1, -1), Vector2(0, 0), Vector2(1, 1)], [Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1)], [Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(0, 0)]][d[1]]:
+						k.blob(at + b * (out * 0.025 + (right * p.x + Vector3.UP * p.y) * 0.013), Vector3.ONE * 0.0048, Color(0.93, 0.91, 0.85), 1, 8, 6, 0.0)
+		"dachs":
+			_dachs(k)
+			_dachs_head(k, Vector3(0, 0.074, -0.052))
+		"dachs_body":
+			_dachs(k)
+		"dachs_head":
+			_dachs_head(k, Vector3.ZERO)
+		"chain":
+			# Einmal um die Frontscheibe, mit durchhängenden Bögen
+			var pts := PackedVector3Array()
+			for n in 25:
+				var u := n / 24.0
+				pts.append(Vector3(lerpf(-0.56, 0.56, u), -0.030 * absf(sin(u * PI * 6.0)), 0.0))
+			for n in 24:
+				k.use(Kit.RUBBER, 0.0, 0.0).rod(pts[n], pts[n + 1], 0.0022, Color(0.10, 0.16, 0.10), 5)
+			for n in range(1, 25, 2):
+				k.use(Kit.PAINT, 0.0, 0.0).cyl(pts[n] - Vector3(0, 0.006, 0), 0.0042, 0.0042, 0.010, 8, Color(0.12, 0.20, 0.12))
 		_:
 			return _wheel(id)
 	return k.mesh()
+
+
+## Wackeldackel, 16 cm lang, schaut nach -z. Der Kopf sitzt lose auf dem Hals.
+static func _dachs(k: Kit) -> void:
+	var fur := Color(0.40, 0.21, 0.10)
+	k.use(Kit.PAINT, 0.15, 0.0)
+	k.tube(PackedVector3Array([Vector3(0, 0.038, 0.062), Vector3(0, 0.042, 0.0), Vector3(0, 0.045, -0.038), Vector3(0, 0.066, -0.052)]), PackedFloat32Array([0.019, 0.023, 0.022, 0.014]), fur, 14)
+	k.tube(PackedVector3Array([Vector3(0, 0.044, 0.070), Vector3(0, 0.058, 0.090), Vector3(0, 0.080, 0.098)]), PackedFloat32Array([0.007, 0.005, 0.002]), fur, 8)
+	for x: float in [-1.0, 1.0]:
+		for z: float in [-0.036, 0.050]:
+			k.tube(PackedVector3Array([Vector3(x * 0.014, 0.032, z), Vector3(x * 0.016, 0.006, z - 0.004)]), PackedFloat32Array([0.009, 0.008]), fur.darkened(0.15), 8)
+
+
+static func _dachs_head(k: Kit, at: Vector3) -> void:
+	var fur := Color(0.44, 0.24, 0.12)
+	k.use(Kit.PAINT, 0.15, 0.0)
+	k.blob(at + Vector3(0, 0.012, -0.004), Vector3(0.020, 0.019, 0.023), fur, 2, 16, 10, 0.0)
+	k.tube(PackedVector3Array([at + Vector3(0, 0.010, -0.018), at + Vector3(0, 0.004, -0.050)]), PackedFloat32Array([0.013, 0.008]), fur, 12)
+	k.blob(at + Vector3(0, 0.007, -0.052), Vector3(0.006, 0.005, 0.005), Color(0.05, 0.04, 0.04), 1, 10, 7, 0.0)
+	for x: float in [-1.0, 1.0]:
+		k.blob(at + Vector3(x * 0.020, 0.006, 0.002), Vector3(0.005, 0.019, 0.012), fur.darkened(0.35), 1, 10, 8, 0.0)
+		k.blob(at + Vector3(x * 0.011, 0.018, -0.020), Vector3.ONE * 0.0034, Color(0.04, 0.03, 0.03), 1, 8, 6, 0.0)

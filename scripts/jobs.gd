@@ -31,7 +31,18 @@ const JOBS := {
 	"freddy": {"title": "Der alte Freddy", "need": "note", "pay": 6,
 		"ask": "Der alte Freddy hält sich für den Schnellsten hier. Pinker Wagen mit Punkten! Wenn er dich überholt: hol ihn ein und bring mir den Beweis!",
 		"wait": "Freddy fährt noch immer mit erhobener Nase herum. Pinker Wagen, Punkte! Gib Gas!"},
+	"bet_clean": {"title": "Wette: Ohne Kratzer, Einsatz $3", "need": "", "pay": 7, "bet": true,
+		"ask": "Wetten, du schaffst es nicht ohne Unfall bis zu meinem nächsten Schuppen? Drei Dollar Einsatz, sieben zurück!",
+		"wait": "Noch stehst du ja am selben Schuppen! Los, und fahr mir ja nirgends dagegen."},
+	"bet_fast": {"title": "Wette: Bleifuß, Einsatz $3", "need": "", "pay": 8, "bet": true,
+		"ask": "Deine Kiste schafft doch keine 95! Halt das eine halbe Minute am Stück, bevor du mich wiedersiehst. Drei Dollar Einsatz, acht zurück!",
+		"wait": "Hier stehst du nur herum! Über 95, eine halbe Minute am Stück, hehe."},
+	"bet_near": {"title": "Wette: Haarscharf, Einsatz $3", "need": "", "pay": 9, "bet": true,
+		"ask": "Traust du dich? Fünfmal haarscharf an anderen Autos vorbei, bis zum nächsten Schuppen! Drei Dollar Einsatz, neun zurück!",
+		"wait": "Fünfmal haarscharf vorbei, hab ich gesagt! Die fahren nicht hier bei mir herum."},
 }
+const BETS := ["bet_clean", "bet_fast", "bet_near"]
+const STAKE := 3
 const EASY := ["can", "eggs", "drunk", "radio", "parcel", "dog", "ice", "photo"]
 ## So lange hält das Eis.
 const MELT := 170.0
@@ -49,6 +60,8 @@ var _racer := {}
 var _wait := 35.0
 var _again := 0.0
 var _melt := 0.0
+var _bet := ""
+var _score := 0.0
 
 
 func _init(g: Node) -> void:
@@ -62,6 +75,8 @@ func reset() -> void:
 	_bag = []
 	_racer = {}
 	_wait = 35.0
+	_bet = ""
+	_score = 0.0
 
 
 func has(kind: String) -> bool:
@@ -92,6 +107,14 @@ func greet(b: Dictionary) -> void:
 	if job.is_empty():
 		offer(b, "Kundschaft! Komm ran, ich beiße nicht. Meistens. " if game.jobs_done == 0 else "Du schon wieder! Gut so. ")
 		return
+	if JOBS[job[0]].get("bet", false) and (job[2] == 2 or job[1] != b["i"]):
+		if job[2] == 1 or job[2] == 0 and job[0] == "bet_clean":
+			finish(b)
+		else:
+			game.job = []
+			say(b, "Hahaha! Wette verloren! Deine drei Dollar hab ich schon in Erdnüsse angelegt.")
+			_next = 5.0
+		return
 	if job[2] == 2:
 		game.job = []
 		say(b, "Erdbeersuppe?! Ich wollte Eis! Ach, vergiss es ..." if job[0] == "ice" else "Rührei?! Ich wollte ganze Eier! Ach, vergiss es ...")
@@ -113,7 +136,9 @@ func offer(b: Dictionary, hello := "") -> void:
 			_bag.push_back("dog")
 	var id: String = b["offer"]
 	if id == "":
-		if game.jobs_done >= 3 and _last != "freddy" and (game.jobs_done == 3 or randf() < 0.25):
+		if game.jobs_done >= 1 and game.money >= STAKE and not _last in BETS and randf() < 0.3:
+			id = BETS.filter(func(k: String) -> bool: return k != _bet)[randi() % (BETS.size() - (1 if _bet in BETS else 0))]
+		elif game.jobs_done >= 3 and _last != "freddy" and (game.jobs_done == 3 or randf() < 0.25):
 			id = "freddy"
 		else:
 			id = _bag.pop_front()
@@ -128,6 +153,13 @@ func accept(b: Dictionary) -> void:
 	if b["st"] != 2 or b["offer"] == "" or not game.job.is_empty():
 		return
 	var id: String = b["offer"]
+	if id in BETS:
+		if game.money < STAKE:
+			say(b, "Ohne Einsatz keine Wette! Komm wieder, wenn du drei Dollar hast.")
+			return
+		game.money -= STAKE
+		_bet = id
+		_score = 0.0
 	b["offer"] = ""
 	game.job = [id, b["i"], 0, -1]
 	_last = id
@@ -179,6 +211,33 @@ func finish(b: Dictionary) -> void:
 	for n in pay:
 		put("money", b["i"], Vector3(-0.38, 1.05 + 0.012 * n, -0.12 + 0.13 * n), true)
 	_next = 7.0
+
+
+func _betting(id: String) -> bool:
+	return not game.job.is_empty() and game.job[0] == id and game.job[2] == 0
+
+
+## Ein echter Unfall, kein Anstupsen.
+func crashed() -> void:
+	if _betting("bet_clean"):
+		game.job[2] = 2
+		game.shout("Wette verloren!", "Ohne Kratzer war das nicht")
+
+
+func near() -> void:
+	if not _betting("bet_near"):
+		return
+	_score += 1.0
+	if _score >= 5.0:
+		_won()
+	else:
+		game.shout("Haarscharf: %d von 5" % int(_score), "", true)
+
+
+func _won() -> void:
+	game.job[2] = 1
+	Sfx.play("coin")
+	game.shout("Wette gewonnen!", "Hol dir beim nächsten Schuppen dein Geld")
 
 
 ## Unfall: Eier zerbrechen.
@@ -251,6 +310,15 @@ func update(delta: float) -> void:
 				_lose("ice")
 				Sfx.play("splash", -4.0, 1.2)
 				game.shout("Das Eis ist geschmolzen!", "Das wird dem Alten nicht gefallen")
+		"bet_fast":
+			var before := _score
+			_score = _score + delta if game.vel.length() > 26.4 else 0.0
+			if before < 10.0 and _score >= 10.0:
+				game.shout("Bleifuß!", "Noch 20 Sekunden so weiter", true)
+			elif before < 20.0 and _score >= 20.0:
+				game.shout("Bleifuß!", "Noch 10 Sekunden!", true)
+			elif _score >= 30.0:
+				_won()
 		"freddy":
 			_race(delta)
 

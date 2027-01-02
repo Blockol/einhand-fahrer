@@ -107,7 +107,7 @@ static func next_fork(g: Node, back := 12) -> void:
 
 ## Auf den nächsten Naturweg.
 static func trail(g: Node, ahead := 30) -> void:
-	for n in 60:
+	for n in 200:
 		next_fork(g, 2)
 		var t: Track = g.track
 		for own: bool in [true, false]:

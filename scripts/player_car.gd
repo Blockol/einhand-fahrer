@@ -128,9 +128,11 @@ static func body_mesh(id: String) -> ArrayMesh:
 	return _once(CARS[id]["body"])
 
 
-static func _once(file: String) -> ArrayMesh:
+static func _once(name: String, col := LACK) -> ArrayMesh:
+	# Jede Farbe wird einmal angemischt und dann behalten.
+	var file := name if col == LACK else name + col.to_html()
 	if not _stock.has(file):
-		_stock[file] = Cars.painted(file, LACK)
+		_stock[file] = Cars.painted(name, col)
 	return _stock[file]
 
 
@@ -181,6 +183,11 @@ func set_hood(open: bool) -> void:
 func apply(setup: Dictionary) -> void:
 	if setup["car"] != kind:
 		_build(setup["car"])
+	var col: Color = Parts.PAINTS.get(setup.get("paint", "teal"), LACK)
+	_shell.mesh = _once(spec()["body"], col)
+	_lid.mesh = _once(spec()["hood"], col)
+	for i in 2:
+		_door_meshes[i].mesh = _once(spec()["body"] + ["_door_l", "_door_r"][i], col)
 	for slot: String in _parts:
 		_parts[slot].mesh = Parts.model(setup[slot]) if setup[slot] != "" else null
 	# Der Kompressor ragt durch die Haube.

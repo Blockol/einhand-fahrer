@@ -54,6 +54,10 @@ var wild := Wild.new()
 var rider := Rider.new()
 ## Lehnt sich rechts aus dem Fenster und zielt mit dem Gewehr.
 var aiming := false
+var stages := Stages.new()
+## Wie abgefahren die Reifen sind: 0 neu, 1 blank.
+var wear := 0.0
+var _wear_told := false
 var _bolt := 0.0
 var _recoil := 0.0
 var _leaned := 0.0
@@ -261,6 +265,8 @@ func _ready() -> void:
 	add_child(wild)
 	rider.game = self
 	add_child(rider)
+	stages.game = self
+	add_child(stages)
 	_truck.visible = false
 	add_child(_truck)
 	# Dieselbe Scheibe von außen, damit man Risse und Schmutz auch dort sieht.
@@ -601,6 +607,9 @@ func _new_run(fixed_seed := -1) -> void:
 	perils.reset()
 	wild.reset()
 	rider.reset()
+	stages.reset()
+	wear = 0.0
+	_wear_told = false
 	goals.reset()
 	_near_n = 0
 	_near_t = 0.0
@@ -649,6 +658,7 @@ func _new_run(fixed_seed := -1) -> void:
 func _dress() -> void:
 	outside.apply(setup)
 	cockpit.set_car(setup["car"])
+	cockpit.show_deco(setup)
 
 
 ## Mit Flügeln gibt es ab jetzt Abzweigungen zur Flugstrecke. Gäste bekommen die Stelle zusammen mit der Streckenlänge.
@@ -812,7 +822,7 @@ func _on_action(id: String, value: Variant) -> void:
 			_show_garage()
 		"view":
 			garage_view = value
-			garage_pick = ["i4", "stock", "nitro"][garage_view]
+			garage_pick = ["i4", "stock", "nitro", "cherry"][garage_view]
 			_show_garage()
 		"buy":
 			act("buy", [value])
@@ -882,10 +892,11 @@ func _show_garage() -> void:
 	if stepping():
 		return
 	var preview := setup.duplicate()
-	preview[Parts.ITEMS[garage_pick]["slot"]] = garage_pick
+	if garage_pick != "fresh":
+		preview[Parts.ITEMS[garage_pick]["slot"]] = garage_pick
 	outside.apply(preview)
 	outside.set_hood(garage_view == 0)
-	ui.garage(setup, save, money, garage_view, garage_pick, out_side > 0.0)
+	ui.garage(setup, save, money, garage_view, garage_pick, out_side > 0.0, wear)
 
 
 func _enter_car() -> void:
@@ -1443,7 +1454,12 @@ func apply(cmd: String, args: Array) -> void:
 			var item: Dictionary = Parts.ITEMS[args[0]]
 			if money >= item["price"] and _in_garage() and (not item.has("after") or setup[item["slot"]] == item["after"]):
 				money -= item["price"]
-				setup[item["slot"]] = args[0]
+				if args[0] == "fresh" or item["slot"] == "wheels" and item["price"] > 0:
+					wear = 0.0
+					_wear_told = false
+				if args[0] != "fresh":
+					setup[item["slot"]] = args[0]
+				cockpit.show_deco(setup)
 				Sfx.play("coin")
 				if not coop.guest:
 					_open_sky()
@@ -1593,6 +1609,7 @@ func _simulate(delta: float) -> void:
 		_cross()
 		_update_glass(delta)
 		_near_miss(delta)
+		_wear_down(delta)
 		dist = maxf(dist, s - START_S)
 		if fuel <= 0.0 and vel.length() < 0.6:
 			_empty += delta
@@ -1676,6 +1693,8 @@ func _drive(delta: float, live := true) -> void:
 	var vr := vel.dot(r)
 	_find_surface()
 	var grip: float = Parts.GRIP["wet" if surface == "trail" else surface][setup["wheels"]]
+	# Blanke Reifen verlieren bis zu einem Fünftel ihres Halts.
+	grip *= 1.0 - 0.2 * wear * wear
 	var high: bool = setup["ride"] == "high"
 	var cling := 1.0
 	if setup["chassis"] != "":
@@ -2180,6 +2199,8 @@ func _crash(hit: float, what: String, away := Vector3.ZERO, car := false) -> voi
 	Sfx.play("crash")
 	_drop()
 	goals.crashed()
+	stages.crashed()
+	jobs.crashed()
 	_near_n = 0
 	coop.share("drop", [])
 	# Ein Unfall beendet die Fahrt nur, wenn schon alle vier Räder kaputt sind und es noch einmal heftig kracht.
@@ -2998,6 +3019,7 @@ func _present(delta: float) -> void:
 		perils.update(delta)
 		wild.update(delta)
 		rider.update(delta)
+		stages.update(delta)
 		goals.update()
 	_hand_and_cursor(inside)
 	_money_view(delta)
@@ -3112,7 +3134,8 @@ func _outside_view(beside := false) -> Array:
 			spots = [[Vector3(-2.5, 2.6, -4.3), Vector3(0.3, 0.85, -1.0)], [Vector3(-4.7, 1.5, -0.3), Vector3(0, 1.1, 0.1)], [Vector3(-3.1, 2.1, 4.3), Vector3(0.1, 0.95, 0.9)]]
 		# Man steht auf der Seite, auf der man ausgestiegen ist.
 		var flip := Vector3(-out_side, 1, 1)
-		return [_indoors(spots[garage_view][0] * flip), spots[garage_view][1] * flip]
+		var spot: Array = spots[0 if garage_view == 3 else garage_view]
+		return [_indoors(spot[0] * flip), spot[1] * flip]
 	else:
 		# Schon vor der Windschutzscheibe schwenkt der Blick nach vorn, sodass sie dann genau unter der Hand liegt.
 		var nose := smoothstep(0.24, 0.44, n.x * out_side)
@@ -3564,6 +3587,17 @@ func tally(id: String, n := 1) -> void:
 	coop.share("tally", [id, n], true)
 
 
+## Reifen fahren sich ab: auf der Straße in gut 14 km, beim Driften und auf Kies viel schneller.
+func _wear_down(delta: float) -> void:
+	if coop.guest or airborne() or _hop > 0.0:
+		return
+	var way := vel.length() * delta
+	wear = minf(wear + way / 14000.0 * (5.0 if absf(_drift) > 0.15 else (2.0 if surface in ["gravel", "trail"] else 1.0)), 1.0)
+	if wear > 0.75 and not _wear_told:
+		_wear_told = true
+		shout("Die Reifen sind fast blank", "In Kurven rutscht es leichter. In der Werkstatt gibt es frische", true)
+
+
 const RAMP_LONG := 7.0
 const RAMP_HIGH := 1.15
 
@@ -3645,6 +3679,7 @@ func _near_miss(delta: float) -> void:
 		ui.near(_near_n)
 		coop.share("near", [_near_n], true)
 		tally("near")
+		jobs.near()
 		if _near_n % 3 == 0:
 			money += 1
 			Sfx.play("coin")
@@ -4017,6 +4052,8 @@ func _read_world(t: Dictionary) -> void:
 	# Der Gast ist dem Host ein Stück voraus: Was geschieht, geschieht auch bei ihm so viel früher. Sonst käme es für sein Auto zu spät.
 	var ahead: float = coop.ahead(t.get("world_t"))
 	wild.now = t["wild"]
+	stages.now = t["stage"]
+	wear = t["wear"]
 	rider.now = t["rider"] if Rider.KINDS.has(t["rider"].get("kind", "")) else {}
 	for d: Array in t["perils"]:
 		for f in track.perils:

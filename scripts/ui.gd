@@ -749,7 +749,7 @@ func icon(id: String) -> Texture2D:
 	return _icons[id]
 
 
-func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected: String, right := false) -> void:
+func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected: String, right := false, wear := 0.0) -> void:
 	open()
 	var bar := HBoxContainer.new()
 	# Viele Teile: schmalere Karten, links angeschlagen, damit rechts die Beschreibung Platz hat.
@@ -790,7 +790,8 @@ func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected
 	var t := label(item["text"], 16)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(t)
-	for s: Array in item["stats"]:
+	var facts: Array = item["stats"] if selected != "fresh" else [["Abgefahren", "%d%%" % int(wear * 100.0)]] + item["stats"]
+	for s: Array in facts:
 		var row := HBoxContainer.new()
 		var a := label(s[0], 16)
 		a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -809,16 +810,18 @@ func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected
 			var c := button("", "glow", n, 16, Parts.GLOWS[key], setup["glow"] == key)
 			c.custom_minimum_size = Vector2(56, 44)
 			row.add_child(c)
-	buy.disabled = have or locked or money < item["price"]
+	if selected == "fresh" and wear < 0.1:
+		buy.text = "Reifen sind noch gut"
+	buy.disabled = selected == "fresh" and wear < 0.1 or have or locked or money < item["price"]
 	_place(buy, Control.PRESET_CENTER_BOTTOM, Vector2(-170, -120), Vector2(340, 90))
 	_place(button("← Einsteigen", "enter", null, 22), Control.PRESET_BOTTOM_LEFT, Vector2(20, -80), Vector2(230, 56))
 	# Von rechts gesehen liegt die Front rechts und das Heck links.
 	for step: int in [-1, 1]:
 		var to := view + step
-		if to < 0 or to > 2:
+		if to < 0 or to > 3:
 			continue
 		var left := (step < 0) != right
-		_place(button("%s\n%s" % [["Vorn", "Seite", "Heck"][to], "←" if left else "→"], "view", to, 24), Control.PRESET_CENTER_LEFT if left else Control.PRESET_CENTER_RIGHT, Vector2(20 if left else -150, -55), Vector2(130, 110))
+		_place(button("%s\n%s" % [["Vorn", "Seite", "Heck", "Lack\nReifen"][to], "←" if left else "→"], "view", to, 24), Control.PRESET_CENTER_LEFT if left else Control.PRESET_CENTER_RIGHT, Vector2(20 if left else -150, -55), Vector2(130, 110))
 
 
 func _place(c: Control, preset: int, offset: Vector2, dims: Vector2) -> void:

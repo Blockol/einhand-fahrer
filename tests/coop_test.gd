@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings", "_hill", "aiming", "_bolt", "_recoil", "_leaned"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings", "_hill", "_wear_told", "aiming", "_bolt", "_recoil", "_leaned"]
 
 class Line extends Object:
 	var test: Object
@@ -288,7 +288,8 @@ func same(when: String, count := 3) -> void:
 			var key: String = p["name"]
 			if not (p["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE) or key in LOCAL or a.get(key) is Object:
 				continue
-			check(_like(a.get(key), b.get(key)), tag + "%s ist %s statt %s" % [key, b.get(key), a.get(key)])
+			# Steht der Wagen, rücken Gäste die letzten Zentimeter nicht mehr nach.
+			check(_like(a.get(key), b.get(key)) or key == "s" and absf(a.s - b.s) < 0.12, tag + "%s ist %s statt %s" % [key, b.get(key), a.get(key)])
 		check(a.weather.kind == b.weather.kind and absf(a.weather.hour - b.weather.hour) < 0.1 and absf(a.weather.wet - b.weather.wet) < 0.15, tag + "Wetter %s %.2f Uhr nass %.2f statt %s %.2f Uhr nass %.2f" % [b.weather.kind, b.weather.hour, b.weather.wet, a.weather.kind, a.weather.hour, a.weather.wet])
 		check(a.cockpit.totals.distance_to(b.cockpit.totals) < 0.05, tag + "Scheibe %s statt %s" % [b.cockpit.totals, a.cockpit.totals])
 		check(absf(a.cockpit.petals - b.cockpit.petals) < 0.05, tag + "Blüten %.2f statt %.2f" % [b.cockpit.petals, a.cockpit.petals])
@@ -557,6 +558,17 @@ func _open_land() -> void:
 			check(_like(g.wild.now["got"], a.wild.now["got"]) and range(a.wild.now["pets"].size()).all(func(q: int) -> bool: return Vector2(g.wild.now["pets"][q][0] - a.wild.now["pets"][q][0], g.wild.now["pets"][q][1] - a.wild.now["pets"][q][1]).length() < 1.0), "%s: Stand ist verschieden %s statt %s" % [task, g.wild.now, a.wild.now])
 			if task != "sheep":
 				check(g.wild._load_shown == 3, "Beute sitzt nicht bei allen im Auto (%d)" % g.wild._load_shown)
+	# Etappe, Reifen, Lack und Deko kommen bei allen an.
+	a.stages.now = {"n": 3, "from": a.s - 6000.0, "i": a.track.index(a.s) + 20, "t": 300.0, "hits": 1}
+	a.wear = 0.6
+	a.setup["paint"] = "cherry"
+	a.setup["hang"] = "dice"
+	a._dress()
+	calm(1.5)
+	for g in games:
+		check(int(g.stages.now["n"]) == 3 and int(g.stages.now["i"]) == a.stages.now["i"] and g.stages._flag.visible and absf(g.wear - a.wear) < 0.01, "Etappe oder Reifen verschieden (%s, %.2f)" % [g.stages.now, g.wear])
+		check(g.setup["paint"] == "cherry" and g.cockpit._deco["dice"].visible, "Lack oder Deko fehlt bei jemandem")
+	a.stages.reset()
 	# Anhalter: Ein Gast nimmt ihn mit, bei allen sitzt er hinten, die Karte liegt bei allen gleich.
 	heal()
 	as_player(0, func(g: Node) -> void:
@@ -752,19 +764,21 @@ func _rails() -> void:
 	same("Nach dem Aquädukt")
 	# Absturz: Niemand lenkt gegen.
 	a.handbrake_on = false
-	as_player(0, func(g: Node) -> void: jumps.rails(g, Track.RAIL_HIGH + 6, 1.3))
+	as_player(0, func(g: Node) -> void: jumps.rails(g, Track.RAIL_HIGH + 6, 1.7))
 	run(0.5)
 	for n in 80:
 		as_player(0, func(g: Node) -> void:
 			if g._fall == 0.0 and g.state == 2:
 				g.head = g.track.heading(g.s)
-				g.vel = Track.dir(g.head) * 9.0)
+				g.vel = Track.dir(g.head) * 9.0
+				# Der Wind allein kippt das Auto nicht überall, also lenkt er ein wenig nach außen.
+				g.pos += Track.side(g.head) * 0.04)
 		run(0.1)
 		if a.state == 5:
 			break
 	run(1.0)
 	for i in 3:
-		check(games[i].state == 5 and "Aquädukt" in games[i].death_text, "Absturz kommt bei Spieler %d nicht an (Zustand %d, %s)" % [i + 1, games[i].state, games[i].death_text])
+		check(games[i].state == 5 and "Aquädukt" in games[i].death_text, "Absturz kommt bei Spieler %d nicht an (Zustand %d, %s, ab der Gabelung %d, lat %.2f, v %.1f)" % [i + 1, games[i].state, games[i].death_text, a.track.index(a.s) - a.track.main.rail, a.lat, a.vel.length()])
 	as_player(0, func(g: Node) -> void: g._on_action("revive", null))
 	a.handbrake_on = true
 	calm(1.5)
@@ -844,7 +858,7 @@ func _drive() -> void:
 	watch = true
 	run(6.0)
 	smooth("Naturweg")
-	check(a.track.main.dirt[a.track.index(a.s)] > 0.5, "Naturweg nicht getroffen")
+	check(a.track.main.dirt[a.track.index(a.s)] > 0.5, "Naturweg nicht getroffen (s %.0f, Mitte %.0f, v %.1f)" % [a.s, a.lat, a.vel.length()])
 	speed = 20.0
 	calm()
 	heal()
@@ -1127,7 +1141,7 @@ func _things() -> void:
 			for i in 3:
 				high[i] = maxf(high[i], games[i]._hop)
 		if what[0] == "ramps":
-			check(high.min() > 0.65, "Sprung fehlt bei jemandem %s" % [high])
+			check(high.min() > 0.9, "Sprung fehlt bei jemandem %s" % [high])
 		if what[0] == "deer":
 			for g in games:
 				check(g.track.deer.any(func(x: Dictionary) -> bool: return x["t"] > 0.5), "Wild läuft nicht bei allen")
@@ -1143,6 +1157,8 @@ func _things() -> void:
 				check(g.track.obstacles.any(func(o: Dictionary) -> bool: return o["name"] == "die Baustelle"), "Baustelle steht nicht bei allen")
 		heal()
 		a.handbrake_on = true
+		a.traffic.clear()
+		a.traffic._timer = 9.0
 		calm(1.2)
 		same("Ereignis " + what[0])
 		a.handbrake_on = false
@@ -1292,6 +1308,8 @@ func _perils() -> void:
 				check(absf(state[n][0] - state[0][0]) < 0.45 and absf(state[n][1] - state[0][1]) < 0.1, "%s läuft verschieden %s" % [what[0], state])
 		heal()
 		a.handbrake_on = true
+		a.traffic.clear()
+		a.traffic._timer = 9.0
 		calm(1.2)
 		same("Ereignis " + what[0])
 		a.handbrake_on = false

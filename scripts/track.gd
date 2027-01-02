@@ -175,6 +175,7 @@ var _spill_end := -1
 var _spill_lat := 4.0
 var _next_tunnel := 130
 var _next_bay := 70
+var _last_empty := 0
 var _bay_from := -1
 var _tunnel_until := -1
 var _lot_until := -1
@@ -260,6 +261,11 @@ func _grow() -> void:
 			_next_bay = i + _rng.randi_range(95, 165)
 			# Der Laden steht immer für sich, dazwischen kommen Automaten und leere Buchten mit Picknicktisch.
 			var kind := "shop" if _plain_bays >= 3 or (_plain_bays == 2 and _rng.randf() < 0.55) else ("slots" if _rng.randf() < 0.45 else "empty")
+			# Jede Etappe braucht ihr Ziel, deshalb kommt spätestens nach gut vier Kilometern eine leere Bucht.
+			if i - _last_empty > 1000:
+				kind = "empty"
+			if kind == "empty":
+				_last_empty = i
 			_plain_bays = 0 if kind == "shop" else _plain_bays + 1
 			# In manchen leeren Buchten liegt ein Andenken aus diesem Gebiet auf dem Tisch.
 			var gift: int = _state["biome"] if kind == "empty" and _rng.randf() < 0.5 else -1
@@ -358,6 +364,9 @@ func _add_extra(i: int) -> void:
 		perils.append({"i": i + lead, "kind": kind, "t": 0.0, "a": 0.0, "len": {"bridge": BRIDGE, "slide": 40, "mist": 36, "load": 40}.get(kind, 0), "side": 1.0 if _rng.randf() < 0.5 else -1.0, "seed": _rng.randi() % 1000, "drops": []})
 		if lead > 0:
 			_quiet = i + room
+		if kind in ["cows", "rail", "load", "ford"] and i > 900 and _rng.randf() < 0.3:
+			# Später auf der Reise kommt manches zusammen: Dann taucht es erst aus dem Nebel auf.
+			perils.append({"i": maxi(i + lead - 22, 1), "kind": "mist", "t": 0.0, "a": 0.0, "len": 40, "side": 1.0, "seed": _rng.randi() % 1000, "drops": []})
 		hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 6) * STEP)
 	if kind in ["works", "ramp", "rock", "deer"]:
 		# Kein Hindernis mitten in einer Kehre.
