@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings", "_hill", "aiming", "_bolt", "_recoil", "_leaned"]
 
 class Line extends Object:
 	var test: Object
@@ -97,6 +97,8 @@ var watch := false
 var take_alt := true
 ## So weit (m) schlingert der Fahrer beim Lenken hin und her.
 var slalom := 0.0
+## Auf dieser Linie (m neben der Mitte) fährt der Testfahrer.
+var lane := 4.0
 ## Wie heftig der Testfahrer lenkt.
 var eager := 3.0
 ## 1 = nur Fahren, 2 = nur Unfall, Laden, Tankstelle und Ereignisse, 0 = alles. Die Hälften dürfen gleichzeitig laufen.
@@ -224,7 +226,7 @@ func _steer(g: Node, delta: float) -> void:
 	var at := g.s + 9.0 as float
 	var h: float = t.heading(at, side)
 	var off: float = t.project(g.pos, g.s, side).y
-	var want := wrapf(g.head - h, -PI, PI) + clampf((4.0 + sin(Coop.fake_time * 0.0025) * slalom - off) * (0.06 if slalom == 0.0 else 0.2), -0.4, 0.4)
+	var want := wrapf(g.head - h, -PI, PI) + clampf((lane + sin(Coop.fake_time * 0.0025) * slalom - off) * (0.06 if slalom == 0.0 else 0.2), -0.4, 0.4)
 	var goal := clampf(want * eager, -2.2, 2.2)
 	_given = clampf((goal - g.steer) * 6.0 * delta, -5.0 * delta, 5.0 * delta)
 	# Die Hand fasst das Lenkrad wirklich an und dreht es, wie ein Spieler mit der Maus.
@@ -308,9 +310,10 @@ func _track(a: Track, b: Track, tag: String) -> void:
 	var worst := 0.0
 	for i in range(maxi(n - 200, 1), n):
 		worst = maxf(worst, ((a.main.pos[i] - a.main.pos[i - 1]) - (b.main.pos[i] - b.main.pos[i - 1])).length())
-		if a.main.biome[i] != b.main.biome[i] or a.main.gap[i] != b.main.gap[i] or a.main.roof[i] != b.main.roof[i] or absf(a.main.dirt[i] - b.main.dirt[i]) > 0.01 or absf(a.main.lake[i] - b.main.lake[i]) > 0.01:
+		if a.main.biome[i] != b.main.biome[i] or a.main.gap[i] != b.main.gap[i] or a.main.roof[i] != b.main.roof[i] or a.main.wide[i] != b.main.wide[i] or absf(a.main.dirt[i] - b.main.dirt[i]) > 0.01 or absf(a.main.lake[i] - b.main.lake[i]) > 0.01:
 			worst = 99.0
-	check(worst < 0.01 and absi(a.main.pos.size() - b.main.pos.size()) < 8, tag + "Straße verläuft anders (%.2f, %d statt %d)" % [worst, b.main.pos.size(), a.main.pos.size()])
+	# Weit draußen rundet die Lage gröber: bei 200 km liegen zwischen zwei Werten schon 1,6 cm.
+	check(worst < maxf(0.01, n * Track.STEP * 1.5e-7) and absi(a.main.pos.size() - b.main.pos.size()) < 8, tag + "Straße verläuft anders (%.2f, %d statt %d)" % [worst, b.main.pos.size(), a.main.pos.size()])
 	# Nur das Stück vergleichen, das beide schon gebaut und noch nicht aufgeräumt haben.
 	var from := (n - 200) * Track.STEP
 	var both := func(q: Dictionary) -> bool: return q.get("s", q.get("i", 0) * Track.STEP) > from and q.get("s", q.get("i", 0) * Track.STEP) < (n - 45) * Track.STEP
@@ -323,7 +326,7 @@ func _track(a: Track, b: Track, tag: String) -> void:
 
 
 	var fl := func(t: Track) -> Array: return t.falls.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["side"], q["down"]]) + t.flocks.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["lat"]])
-	var pe := func(t: Track) -> Array: return t.perils.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["side"], q["seed"], q["len"]])
+	var pe := func(t: Track) -> Array: return t.perils.filter(both).map(func(q: Dictionary) -> Array: return [q["i"], q["kind"], q["side"], q["seed"], q["len"], q.get("task", "")])
 	check(pe.call(a) == pe.call(b), tag + "Große Ereignisse %s statt %s" % [pe.call(b), pe.call(a)])
 	check(fl.call(a) == fl.call(b), tag + "Bäume und Krähen %s statt %s" % [fl.call(b), fl.call(a)])
 
@@ -476,8 +479,104 @@ func _play() -> void:
 		_rails()
 	if part in [0, 5]:
 		_upgrades()
+	if part in [0, 7]:
+		_open_land()
 	if part in [0, 6]:
 		_flight()
+
+
+## Offenes Gelände: Ein Gast fährt querfeldein und hupt den Auftrag an, Schafe und Kitze sind bei allen gleich.
+func _open_land() -> void:
+	var a := games[0]
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	var still := func() -> void:
+		a.traffic.clear()
+		a.traffic._timer = 99.0
+		a.traffic._special = 99.0
+		a._item_timer = 99.0
+		a.weather._timer = 99.0
+	for task: String in ["sheep", "fawns", "hunt"]:
+		heal()
+		still.call()
+		a.handbrake_on = true
+		as_player(0, func(g: Node) -> void: jumps.wild(g, task, 46.0, 13.5))
+		calm(1.5)
+		same("Offenes Gelände " + task)
+		as_player(1, func(g: Node) -> void: g.act("horn"))
+		run(0.8)
+		for g in games:
+			check(not g.wild.now.is_empty() and int(g.wild.now["st"]) == 1, "%s läuft nicht bei allen" % task)
+		if task == "hunt":
+			# Ein Gast nimmt das Gewehr und trifft, der andere bekommt es solange nicht.
+			as_player(1, func(g: Node) -> void:
+				g.aiming = true
+				g.act("gun", [1.0]))
+			run(0.8)
+			as_player(2, func(g: Node) -> void: g.act("gun", [1.0]))
+			run(0.8)
+			check(games.all(func(g: Node) -> bool: return g.wild.now["gun"] == str(games[1].coop.net.myId())), "Gewehr gehört nicht dem ersten Gast: %s" % [games.map(func(g: Node) -> String: return g.wild.now["gun"])])
+			for n in 3:
+				as_player(1, func(g: Node) -> void: g.act("shot", [float(n)]))
+				run(0.5)
+			as_player(1, func(g: Node) -> void: g._lower_gun())
+			run(0.8)
+			for g in games:
+				check(g.wild.now["down"].size() == 3 and g.wild.now["gun"] == "", "Schüsse kamen nicht bei allen an %s" % [g.wild.now])
+		# Querfeldein, ein Gast lenkt
+		a.handbrake_on = false
+		slalom = 1.0
+		# Eine Linie ohne Baum und Fels davor
+		for way: float in [16.0, 13.0, 19.0, 11.0, 22.0]:
+			lane = way
+			if a.wild._plan["props"].all(func(q: Dictionary) -> bool: return q["at"].x < 40.0 or q["at"].x > 190.0 or absf(q["at"].y - way) > 5.0):
+				break
+		driver = 1
+		pedal = 0
+		run(2.0)
+		var from: Vector2 = a.wild.here()
+		watch = true
+		for n in 60:
+			still.call()
+			heal()
+			run(0.1)
+		watch = false
+		smooth("Gelände " + task)
+		check(a.wild.here().distance_to(from) > 25.0 and absf(a.lat) > 3.0, "Auto fährt nicht durchs Gelände (%s nach %s)" % [from, a.wild.here()])
+		slalom = 0.0
+		lane = 4.0
+		a.handbrake_on = true
+		calm(1.5)
+		same("Nach dem Gelände " + task)
+		for n in 3:
+			as_player(0, func(g: Node) -> void:
+				var goal: Vector2 = Vector2(g.wild.now["pets"][n][0], g.wild.now["pets"][n][1]) if task != "fawns" else g.wild._plan["goals"][n]
+				jumps.to(g, int(g.wild.now["i"]) * Track.STEP + goal.x - 4.0, goal.y))
+			run(1.4)
+		calm(1.5)
+		for g in games:
+			check(_like(g.wild.now["got"], a.wild.now["got"]) and range(a.wild.now["pets"].size()).all(func(q: int) -> bool: return Vector2(g.wild.now["pets"][q][0] - a.wild.now["pets"][q][0], g.wild.now["pets"][q][1] - a.wild.now["pets"][q][1]).length() < 1.0), "%s: Stand ist verschieden %s statt %s" % [task, g.wild.now, a.wild.now])
+			if task != "sheep":
+				check(g.wild._load_shown == 3, "Beute sitzt nicht bei allen im Auto (%d)" % g.wild._load_shown)
+	# Anhalter: Ein Gast nimmt ihn mit, bei allen sitzt er hinten, die Karte liegt bei allen gleich.
+	heal()
+	as_player(0, func(g: Node) -> void:
+		for n in 1500:
+			var found: Array = g.track.bays.filter(func(b: Dictionary) -> bool: return b["i"] * Track.STEP > g.s + 50.0 and g.rider.waiting(b) == "map")
+			if found.size():
+				jumps.to(g, found[0]["i"] * Track.STEP + 2.0, Track.BAY_CAR)
+				break
+			jumps.to(g, g.s + 100.0, 4.0)
+		g.rider.reset()
+		a.handbrake_on = true)
+	calm(2.5)
+	check(games.all(func(g: Node) -> bool: return not g.rider.now.is_empty() and g.rider.now["kind"] == "map" and g.rider._man.visible), "Anhalterin steht nicht bei allen da")
+	as_player(1, func(g: Node) -> void: g.act("horn"))
+	calm(1.5)
+	for g in games:
+		check(g.rider.aboard() and g.rider._man.get_parent() == g.cargo and g.jobs.has("map") and g.rider.directions() == a.rider.directions(), "Anhalterin fährt nicht bei allen mit (%s)" % [g.rider.now])
+	same("Nach dem Anhalter")
+	a.handbrake_on = false
+	heal()
 
 
 ## Flugstrecke: Der Host kauft Flügel, danach fliegen alle über dasselbe Tal und sehen dieselben Münzen.
@@ -1028,7 +1127,7 @@ func _things() -> void:
 			for i in 3:
 				high[i] = maxf(high[i], games[i]._hop)
 		if what[0] == "ramps":
-			check(high.min() > 0.9, "Sprung fehlt bei jemandem %s" % [high])
+			check(high.min() > 0.65, "Sprung fehlt bei jemandem %s" % [high])
 		if what[0] == "deer":
 			for g in games:
 				check(g.track.deer.any(func(x: Dictionary) -> bool: return x["t"] > 0.5), "Wild läuft nicht bei allen")

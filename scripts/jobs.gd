@@ -37,7 +37,7 @@ const EASY := ["can", "eggs", "drunk", "radio", "parcel", "dog", "ice", "photo"]
 const MELT := 170.0
 const PRAISE := ["Hey, das hast du gut gemacht!", "Potzblitz, auf dich ist Verlass!", "Hehe! Ich wusste, du bist genauso verrückt wie ich!", "Donnerwetter! Komm, das hast du dir verdient."]
 ## Diese Dinge bleiben im Auto liegen, bis man sie abgibt. Platz auf dem Beifahrersitz oder davor.
-const REST := {"can": Vector3(0.42, 0.5, -0.12), "dog": Vector3(0.44, 0.50, -0.02), "radio": Vector3(0.36, 0.52, -0.20), "parcel": Vector3(0.44, 0.52, -0.10), "eggs": Vector3(0.40, 0.47, -0.16), "note": Vector3(0.27, 0.62, -0.50), "ice": Vector3(0.44, 0.50, -0.12), "photo": Vector3(0.27, 0.62, -0.50)}
+const REST := {"can": Vector3(0.42, 0.5, -0.12), "dog": Vector3(0.44, 0.50, -0.02), "radio": Vector3(0.36, 0.52, -0.20), "parcel": Vector3(0.44, 0.52, -0.10), "eggs": Vector3(0.40, 0.47, -0.16), "note": Vector3(0.27, 0.62, -0.50), "ice": Vector3(0.44, 0.50, -0.12), "photo": Vector3(0.27, 0.62, -0.50), "map": Vector3(0.34, 0.64, -0.44)}
 
 var game: Node
 var _last := ""

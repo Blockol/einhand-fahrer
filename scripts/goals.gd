@@ -10,7 +10,7 @@ const LIST := [
 	["storm", "Fahr %d m im Gewitter", 1500, 2], ["wheels", "Repariere %d Räder", 4, 2], ["dust", "Fahr %d m im Sandsturm", 1500, 2],
 	["rocks", "Komm an %d Steinschlägen oder Bäumen vorbei", 3, 3], ["jump", "Spring %d-mal über eine Rampe", 3, 2], ["freddy", "Schlag Freddy %d-mal", 1, 4], ["total", "Fahr zusammen %d m", 15000, 4],
 	["train", "Überquere %d Bahnübergänge", 2, 2], ["slide", "Entkomm %d Lawinen", 1, 3], ["cows", "Hup %d Kuhherden von der Straße", 2, 2],
-	["bridge", "Fahr über %d alte Holzbrücken", 2, 2], ["ford", "Durchquere %d Bäche", 2, 2], ["keep", "Finde %d Andenken", 1, 3], ["drift", "Drifte %d m", 400, 3], ["fly", "Flieg %d-mal heil über ein Tal", 1, 4],
+	["bridge", "Fahr über %d alte Holzbrücken", 2, 2], ["ford", "Durchquere %d Bäche", 2, 2], ["keep", "Finde %d Andenken", 1, 3], ["drift", "Drifte %d m", 400, 3], ["ride", "Nimm %d Anhalter mit", 2, 4], ["aid", "Hilf %d Leuten im offenen Gelände", 2, 4], ["fly", "Flieg %d-mal heil über ein Tal", 1, 4],
 ]
 const OPEN := 3
 

@@ -15,6 +15,8 @@
 - Flugstrecke: `tests/sky_test.gd -- <seed>`, im Mehrspieler Teil 6. Sie taucht erst auf, wenn `track.sky_from` gesetzt ist (Kauf der Flügel), und muss mit einer Hand zu schaffen sein. Nach Änderungen an `_soar`, `soar.gd` oder Gabelungen laufen lassen.
 - Dieser Ordner ist die Entwicklungsversion (Zweig `entwicklung`): eigener Spielstand, eigener Raum-Präfix, Bau nach `build/web`. Nichts davon nach `main` oder `docs/` bringen, bevor der Nutzer es sagt.
 
+- Offene Gebiete mit Aufträgen (Kitze, Schafe, Knochen, Hirsch, Jagd), Gewehr und hinten Abgelegtes: `tests/wild_test.gd -- <seed>`. Anhalter: `tests/rider_test.gd -- <seed>`. Mehrspieler dazu: Teil 7. Neue Befehle von Gästen auch in `counts` in `_guest_command` (scripts/coop.gd) eintragen, sonst verwirft der Host sie.
+
 ## Ruckler durch Shader
 - Jedes neue Material muss in `_warm_up()` (scripts/game.gd) wirklich im Bild sein: nah und fern von Lampen, Tag und Nacht, einzeln und mehrfach. Sonst übersetzt der Browser den Shader mitten im Spiel (0,1 bis 0,4 s Hänger).
 - Materialien statisch festhalten. Mit dem letzten Objekt wirft Godot sonst den Shader weg und übersetzt ihn beim nächsten Mal neu.

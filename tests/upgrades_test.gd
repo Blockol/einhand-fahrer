@@ -161,10 +161,16 @@ func _run() -> void:
 	# Fahrwerk
 	g.setup["springs"] = ""
 	var grips := []
+	var from := 0.0
 	for mode: Array in [["", ""], ["lift", ""], ["lift", "high"]]:
 		g.setup["chassis"] = mode[0]
 		g.setup["ride"] = mode[1]
 		fresh(20.0)
+		# Immer dieselbe Stelle, sonst entscheidet das Gefälle.
+		if grips.is_empty():
+			from = g.s
+		jumps.to(g, from, 4.0)
+		g.vel = Track.dir(g.head) * 20.0
 		for n in 90:
 			quiet()
 			g.track.hazards.append({"kind": "mud", "s": g.s, "lat": g.lat, "len": 30.0, "wid": 6.0, "used": true})

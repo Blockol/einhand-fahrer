@@ -71,6 +71,7 @@ class Path:
 	var deep := PackedFloat32Array()
 	var mark := PackedByteArray()         # 1 Leitplanke fehlt beidseits, 2 Holzbrücke, 3 Bachbett, 4 Gleise, 5 Aquädukt, 6 Plattform darauf
 	var slim := PackedFloat32Array()      # halbe Breite, wo die Straße schmaler ist, sonst 0
+	var wide := PackedFloat32Array()      # offenes Gelände: so weit darf man zur Seite fahren, sonst 0
 	var brink := PackedFloat32Array()     # Höhe der Gabelachse gegenüber der Straße
 	var rail := -1                        # Wegpunkt der Gabelung, hinter der dieser Ast auf alten Gleisen weiterführt
 
@@ -78,7 +79,7 @@ class Path:
 
 	func copy() -> Path:
 		var p := Path.new()
-		for key: String in ["pos", "head", "biome", "color", "zone", "hills", "edge", "gap", "inner", "curve", "roof", "lake", "level", "dirt", "brink", "cut", "deep", "mark", "slim"]:
+		for key: String in ["pos", "head", "biome", "color", "zone", "hills", "edge", "gap", "inner", "curve", "roof", "lake", "level", "dirt", "brink", "cut", "deep", "mark", "slim", "wide"]:
 			p.set(key, get(key).duplicate())
 		p.rail = rail
 		p.sky = sky
@@ -106,7 +107,10 @@ var ramps: Array[Dictionary] = []
 ## rail Bahnübergang, slide Lawine, twist Windhose, ford Bach, bridge Holzbrücke, cows Kühe, load Ladung, mist Nebelbank, wave Welle
 var perils: Array[Dictionary] = []
 ## Platz in Wegpunkten samt Anlauf und Anlauf, auf dem die Straße gerade und eben wird.
-const PERILS := {"rail": [28, 16], "ford": [27, 16], "bridge": [40, 16], "cows": [28, 14], "slide": [46, 0], "twist": [16, 0], "load": [44, 0], "mist": [42, 0]}
+const PERILS := {"rail": [28, 16], "ford": [27, 16], "bridge": [40, 16], "cows": [28, 14], "slide": [46, 0], "twist": [16, 0], "load": [44, 0], "mist": [42, 0], "open": [118, 24]}
+## Offenes Gebiet: Länge in Wegpunkten und Breite zu jeder Seite in Metern.
+const OPEN_LEN := 80
+const OPEN_WIDE := 62.0
 const BRIDGE := 12
 ## Gleisstrecke, gezählt ab der Gabelung: Tunnel, Aquädukt mit Plattform in der Mitte, zweiter Tunnel, wieder Straße.
 const RAIL_ON := 30
@@ -138,6 +142,8 @@ var _recent: Array[String] = []
 var _met := {}
 var _want_until := 0
 var _next_flock := 260
+var _next_open := 300
+var _last_task := ""
 var _next_fall := 420
 var _plain_bays := 0
 var obstacles: Array[Dictionary] = []
@@ -251,9 +257,9 @@ func _grow() -> void:
 	if i >= _next_bay and i > _fork_free and not lot and i > _lot_until + 14 and i > _tunnel_until + 6:
 		if i + BAY + 10 < mini(_next_station, _next_fork) and absf(_state["curve"]) < 0.010:
 			_bay_from = i
-			_next_bay = i + _rng.randi_range(120, 210)
+			_next_bay = i + _rng.randi_range(95, 165)
 			# Der Laden steht immer für sich, dazwischen kommen Automaten und leere Buchten mit Picknicktisch.
-			var kind := "shop" if _plain_bays >= 3 or (_plain_bays == 2 and _rng.randf() < 0.55) else ("slots" if _plain_bays == 0 or _rng.randf() < 0.45 else "empty")
+			var kind := "shop" if _plain_bays >= 3 or (_plain_bays == 2 and _rng.randf() < 0.55) else ("slots" if _rng.randf() < 0.45 else "empty")
 			_plain_bays = 0 if kind == "shop" else _plain_bays + 1
 			# In manchen leeren Buchten liegt ein Andenken aus diesem Gebiet auf dem Tisch.
 			var gift: int = _state["biome"] if kind == "empty" and _rng.randf() < 0.5 else -1
@@ -296,9 +302,13 @@ func _grow() -> void:
 		if main.biome[i] in [Biome.SNOW, Biome.FOREST] and absf(main.curve[i]) < 0.006:
 			_next_fall = i + _rng.randi_range(550, 1000)
 			_next_hazard = maxi(_next_hazard, i + 25)
+			# Sonst läge der Baum genau dort, wo gleich Wild oder eine Baustelle kommt.
+			_next_extra = maxi(_next_extra, i + 16)
 			falls.append({"i": i, "side": 1.0 if _rng.randf() < 0.75 else -1.0, "t": 0.0, "down": false, "kind": "tree"})
 		else:
 			_next_fall = i + 6
+	if i >= _next_open and i > _fork_free and not lot and not bay and not quiet:
+		_add_open(i)
 	if i >= _next_extra and free and i > _spill_end + 6:
 		_add_extra(i)
 	if not lot and i >= _next_hazard and i > _tunnel_until + 3 and not bay:
@@ -414,6 +424,30 @@ func _form(i: int) -> void:
 			"cows":
 				if absi(d) <= 3:
 					main.mark[i] = 1
+			"open":
+				if d >= 0 and d < OPEN_LEN:
+					main.mark[i] = 1
+					main.wide[i] = OPEN_WIDE
+
+
+## Offenes Gebiet: Dafür rücken Gabelung und Rastplatz ein Stück weiter weg, sonst fände sich nie genug Platz.
+func _add_open(i: int) -> void:
+	var room := _room("open")
+	if _state["biome"] == Biome.CANYON or main.lake[i] != 0.0 or _state["wait"] >= 0 or _state["lake"] > 0 or absf(main.curve[i]) > 0.016 or main.dirt[i] > 0.0 or _state.get("rough", 0) > 0 or i <= maxi(maxi(_lot_until, _tunnel_until), maxi(_bay_from + BAY, _slim_until)) + 8 or i >= mini(_next_fork, _next_station) - 4 or perils.any(func(p: Dictionary) -> bool: return p["i"] + p["len"] > i - 4):
+		_next_open = i + 2
+		return
+	_next_open = i + _rng.randi_range(620, 900)
+	var list: Array = {Biome.DESERT: ["digs", "photo"], Biome.SNOW: ["fawns", "photo", "hunt"], Biome.FOREST: ["fawns", "sheep", "photo", "hunt"], Biome.SAKURA: ["sheep", "fawns", "photo"]}[_state["biome"]].filter(func(k: String) -> bool: return k != _last_task)
+	_last_task = list[_rng.randi() % list.size()]
+	perils.append({"i": i + PERILS["open"][1], "kind": "open", "t": 0.0, "a": 0.0, "len": OPEN_LEN, "side": 1.0, "seed": _rng.randi() % 1000, "drops": [], "task": _last_task})
+	_quiet = i + room
+	_state["bleft"] = maxi(_state["bleft"], room + 30)
+	_next_fork = maxi(_next_fork, i + room + 20)
+	_next_station = maxi(_next_station, i + room + 12)
+	for key: String in ["_next_hazard", "_next_flock", "_next_fall", "_next_bay", "_next_tunnel", "_next_extra"]:
+		set(key, maxi(get(key), i + room + 6))
+	_spill_end = mini(_spill_end, i)
+	hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 6) * STEP)
 
 
 ## Am Seeufer schlägt ab und zu eine Riesenwelle über die Straße.
@@ -657,6 +691,7 @@ func _push(p: Path, s: Dictionary) -> void:
 	p.deep.append(0.0)
 	p.mark.append(0)
 	p.slim.append(0.0)
+	p.wide.append(0.0)
 	p.brink.append(0.0)
 	var rough: int = s.get("rough", 0)
 	s["rough"] = maxi(rough - 1, 0)
@@ -1198,6 +1233,8 @@ func _ground(p: Path, i: int, sgn: float, dist: float) -> float:
 		# Am Aquädukt läuft er zur Seite hin aus und geht in die Hänge des Tals über.
 		var fade := smoothstep(55.0, 140.0, dist + _noise.get_noise_2d(i * 9.0, sgn * 300.0) * 30.0) * 62.0 if p.mark[i] == 4 or p.sky and i > p.rail else 0.0
 		return ROOF - fade + smoothstep(0.0, 60.0, dist) * 14.0 + (_noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) + 0.5) * 3.0 * smoothstep(0.0, 14.0, dist)
+	if p.wide[i] > 0.0:
+		return _meadow(p, i, sgn, dist)
 	var h := p.hills[i].x if sgn < 0.0 else p.hills[i].y
 	var n := _noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) * 0.5 + 0.5
 	if p.lake[i] * sgn > 0.0:
@@ -1213,6 +1250,40 @@ func _ground(p: Path, i: int, sgn: float, dist: float) -> float:
 	return -0.12 + rise * h * (0.35 + n * 0.95)
 
 
+## Offenes Gelände: sanfte Hügel, an den Seiten schließt eine Böschung es ab.
+func _meadow(p: Path, i: int, sgn: float, dist: float) -> float:
+	var lat := sgn * (dist + EDGE)
+	var n := _noise.get_noise_2d(i * STEP * 1.1, lat * 1.1 + 2000.0)
+	var fine := _noise.get_noise_2d(i * STEP * 3.0 + 400.0, lat * 3.0)
+	return -0.12 * smoothstep(0.0, 1.5, dist) + smoothstep(2.0, 24.0, dist) * (n * 11.0 + fine * 1.3 + 0.8) + smoothstep(OPEN_WIDE - EDGE - 2.0, OPEN_WIDE - EDGE + 26.0, dist) * 20.0
+
+
+const COLS: Array[float] = [0.0, 1.5, 4.0, 8.0, 14.0, 24.0, 40.0, 65.0, 100.0, 150.0]
+const FINE: Array[float] = [0.0, 1.5, 4.0, 8.0, 14.0, 19.0, 24.0, 32.0, 40.0, 48.0, 56.0, 65.0, 80.0, 100.0, 150.0]
+
+
+## Höhe des Bodens über der Straße, genau so, wie das Gelände gezeichnet ist. 0 auf der Fahrbahn und überall, wo man nicht hinunter darf.
+func ground(s: float, lat: float) -> float:
+	var f := clampf(s / STEP, 0.0, main.pos.size() - 2.001)
+	var i := int(f)
+	var dist := absf(lat) - EDGE - 0.3
+	if dist <= 0.0 or main.wide[i] <= 0.0 and main.wide[i + 1] <= 0.0:
+		return 0.0
+	var c := 0
+	while c < FINE.size() - 2 and FINE[c + 1] < dist:
+		c += 1
+	var sgn := signf(lat)
+	var u := (dist - FINE[c]) / (FINE[c + 1] - FINE[c])
+	var w := f - i
+	var a := _height(main, i, sgn, FINE[c + 1])
+	var b := _height(main, i + 1, sgn, FINE[c])
+	if u + w <= 1.0:
+		var h := _height(main, i, sgn, FINE[c])
+		return h + u * (a - h) + w * (b - h)
+	var far := _height(main, i + 1, sgn, FINE[c + 1])
+	return far + (1.0 - u) * (b - far) + (1.0 - w) * (a - far)
+
+
 func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 	var root := Node3D.new()
 	var i0 := chunk * ROWS
@@ -1224,6 +1295,9 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 		for st in stations:
 			if st["i"] / ROWS == chunk:
 				Station.build(root, self, st["i"], p.pos[st["i"]] - origin, p.head[st["i"]])
+		for f in perils:
+			if f["kind"] == "open" and f["i"] < i0 + ROWS and f["i"] + f["len"] > i0:
+				_wild_solids(f, chunk)
 	if fork_at / ROWS == chunk and not is_alt and alt:
 		_build_fork_sign(root, origin)
 	# Der Ursprung wird erst beim Ausführen gelesen, denn die Welt kann sich dazwischen verschieben.
@@ -1250,6 +1324,8 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 	rng.seed = hash([_noise.seed, chunk, p.head[i0]])
 	var lists := {}
 	steps.append(func() -> void: _add_trees(p, i0, p.pos[i0], rng, lists))
+	if not is_alt:
+		steps.append(func() -> void: _add_wild(p, i0, p.pos[i0], lists))
 	steps.append(func() -> void: _add_thicket(p, i0, p.pos[i0], rng, lists))
 	for part in 3:
 		steps.append(func() -> void: _add_grass(p, i0, p.pos[i0], rng, lists))
@@ -1389,7 +1465,8 @@ func _build_terrain(root: Node3D, p: Path, first: int, origin: Vector3, sgn: flo
 	var i0 := first + from
 	var base := p.pos[first] + _moved
 	base = Vector3(fposmod(base.x, 1000.0), 0, fposmod(base.z, 1000.0))
-	var cols := [0.0, 1.5, 4.0, 8.0, 14.0, 24.0, 40.0, 65.0, 100.0, 150.0]
+	var fields := range(i0, i0 + count + 1).any(func(k: int) -> bool: return p.wide[k] > 0.0)
+	var cols := FINE if fields else COLS
 	var n := cols.size()
 	var grid := PackedVector3Array()
 	for r in range(-1, count + 2):
@@ -1777,6 +1854,49 @@ func _add_thicket(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator,
 				lists[kind].append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), spot))
 
 
+func _wild_solids(f: Dictionary, chunk: int) -> void:
+	for q: Dictionary in Wild.plan(f, main.biome[f["i"]])["props"]:
+		var s: float = f["i"] * STEP + q["at"].x
+		if int(s / STEP) / ROWS == chunk:
+			var box := Wild.solid(q)
+			obstacles.append({"pos": at(s, q["at"].y), "head": heading(s) + q["turn"], "half": box[0], "i": int(s / STEP), "name": box[1]})
+
+
+## Bäume und Felsen im offenen Gelände und die dichte Reihe ringsherum.
+func _add_wild(p: Path, i0: int, origin: Vector3, lists: Dictionary) -> void:
+	var put := func(kind: String, s: float, lat: float, size: float, turn: float) -> void:
+		var i := int(s / STEP)
+		var spot := p.pos[i].lerp(p.pos[i + 1], s / STEP - i) + side(p.head[i]) * lat - origin
+		spot.y += ground(s, lat) - 0.25
+		if not lists.has(kind):
+			lists[kind] = []
+		lists[kind].append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), spot))
+	for f in perils:
+		if f["kind"] != "open" or f["i"] >= i0 + ROWS or f["i"] + f["len"] <= i0:
+			continue
+		for q: Dictionary in Wild.plan(f, p.biome[f["i"]])["props"]:
+			var s: float = f["i"] * STEP + q["at"].x
+			if s >= i0 * STEP and s < (i0 + ROWS) * STEP:
+				put.call(q["kind"], s, q["at"].y, q["size"], p.head[i0] + q["turn"])
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([f["seed"], i0])
+		var kinds: Array = Wild.TREES[p.biome[f["i"]]]
+		var low: Array = [["straw", "straw", "scrub", "bush"], [], ["sap_snow"], ["grass", "grass", "fern", "shrub"], ["grass", "grass", "sakura_bush", "shrub"]][p.biome[f["i"]]]
+		for i in range(maxi(i0, f["i"]), mini(i0 + ROWS, f["i"] + f["len"])):
+			for sgn: float in [-1.0, 1.0]:
+				for row in 2:
+					var kind: String = kinds[rng.randi() % kinds.size()]
+					put.call(kind, (i + rng.randf()) * STEP, sgn * (OPEN_WIDE + 2.0 + row * 7.0 + rng.randf() * 3.0), rng.randf_range(0.9, 1.4) * (2.2 if kind == "rock" else 1.0), rng.randf() * TAU)
+			# Quer vor beiden Enden
+			if i == f["i"] or i == f["i"] + f["len"] - 1:
+				for n in 30:
+					var kind: String = kinds[rng.randi() % kinds.size()]
+					put.call(kind, (i + (0.1 if i == f["i"] else 0.9)) * STEP, (13.0 + (n / 2) * 3.4 + rng.randf()) * (1.0 if n % 2 else -1.0), rng.randf_range(0.8, 1.2) * (1.6 if kind == "rock" else 1.0), rng.randf() * TAU)
+			# Büsche und Gras verstreut im Gelände
+			for n in [3, 0, 0, 9, 7][p.biome[f["i"]]]:
+				put.call(low[rng.randi() % low.size()], (i + rng.randf()) * STEP, rng.randf_range(10.0, OPEN_WIDE) * (1.0 if rng.randf() < 0.5 else -1.0), rng.randf_range(0.8, 1.6), rng.randf() * TAU)
+
+
 ## Hohes Gras am Straßenrand, in trockenen Gebieten strohig.
 func _add_grass(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, lists: Dictionary) -> void:
 	var amount: int = [60, 24, 0, 520, 360][p.biome[i0]]
@@ -1823,7 +1943,7 @@ func _build_wires(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
 		var i: int = i0 + r
 		var ends := []
 		for q: int in [i, i + 10]:
-			if q >= p.pos.size() or p.cut[q] > 0.0 or p.slim[q] > 0.0 or p.roof[q] or p.roof[maxi(q - 5, 0)] or p.hills[q].x < 0.0 or p.inner[q] != 0.0 or p.biome[q] == Biome.CANYON or absf(p.curve[q]) > 0.02:
+			if q >= p.pos.size() or p.cut[q] > 0.0 or p.slim[q] > 0.0 or p.roof[q] or p.roof[maxi(q - 5, 0)] or p.wide[q] > 0.0 or p.hills[q].x < 0.0 or p.inner[q] != 0.0 or p.biome[q] == Biome.CANYON or absf(p.curve[q]) > 0.02:
 				ends = []
 				break
 			var lean := sin(q * 12.9) * 0.07

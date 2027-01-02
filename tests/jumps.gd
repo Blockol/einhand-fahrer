@@ -207,3 +207,14 @@ static func sky(g: Node, n: int) -> void:
 	while t.main.pos.size() < t.main.rail + n + 60:
 		t._grow()
 	to(g, (t.main.rail + n) * Track.STEP, 0.0)
+
+
+## Zum nächsten offenen Gebiet mit dieser Aufgabe, neben die wartende Person.
+static func wild(g: Node, task := "", ahead := 46.0, lat := 4.0) -> void:
+	for n in 900:
+		for f in g.track.perils:
+			if f["kind"] == "open" and f["i"] * Track.STEP > g.s + 40.0 and f["i"] < g.track.main.pos.size() and (task == "" or f["task"] == task):
+				to(g, f["i"] * Track.STEP + ahead, lat)
+				return
+		to(g, g.s + 100.0, lat)
+	print("KEIN GEBIET ", task)

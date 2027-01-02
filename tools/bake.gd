@@ -25,6 +25,10 @@ func _initialize() -> void:
 		_save("part_" + id, Parts._model(id))
 	for id: String in ["wing_l", "wing_r"]:
 		_save("part_" + id, Parts._model(id))
+	for id: String in Rider.PARTS:
+		_save(id, Rider.PARTS[id].call())
+	for id: String in Wild.PARTS:
+		_save(id, Wild.PARTS[id].call())
 	for id: String in ["coin", "rock", "balloon"]:
 		_save("sky_" + id, Soar.make(id))
 	var t := Track.new()

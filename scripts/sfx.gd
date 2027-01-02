@@ -57,6 +57,7 @@ func _ready() -> void:
 	_sounds["ratchet"] = _make(0.06, func(t: float) -> float: return (randf_range(-0.5, 0.5) + sin(t * 9000.0) * 0.4) * exp(-t * 90.0))
 	_sounds["gulp"] = _make(0.22, func(t: float) -> float: return sin(TAU * (150.0 * t + 900.0 * t * t)) * sin(minf(t / 0.22, 1.0) * PI) * 0.8)
 	_sounds["burp"] = _make(0.45, func(t: float) -> float: return signf(sin(TAU * (95.0 - 40.0 * t) * t)) * (0.6 + 0.4 * sin(t * 150.0)) * sin(t / 0.45 * PI) * 0.35)
+	_sounds["shot"] = _make(1.3, func(t: float) -> float: return randf_range(-1, 1) * (exp(-t * 30.0) + 0.28 * exp(-t * 4.5)) + sin(t * 420.0) * exp(-t * 16.0) * 0.7)
 	# Klingel, Gebrummel des Alten, knarzender Baum
 	_sounds["bell"] = _make(1.1, func(t: float) -> float: return (sin(TAU * 2093.0 * t) + sin(TAU * 4186.0 * 1.003 * t) * 0.45 + sin(TAU * 5650.0 * t) * 0.22) * exp(-t * 5.0) * 0.38)
 	_sounds["mumble"] = _make(1.7, func(t: float) -> float:
