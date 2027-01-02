@@ -19,6 +19,7 @@ const DOZE_SUDDEN := 0.35
 ## Faktor darauf, für Tests.
 var careless := 1.0
 var _pv := 0.0
+var _ps := 0.0
 var _slowing := 0.0
 var _sudden := false
 ## So lange hat der Spieler noch einen guten Grund zu bremsen. Dann passen alle hinter ihm auf.
@@ -46,6 +47,9 @@ func spawn(kind: String, s: float, lat: float, v: float, dir: int, type := "") -
 	add_child(node)
 	var axles := Cars.axles(type, node)
 	var on_alt := track.alt != null and s > track.fork_at * Track.STEP and _rng.randf() < 0.5
+	if track.alt and s > track.fork_at * Track.STEP:
+		# Auf den alten Gleisen ist sonst niemand unterwegs.
+		on_alt = (on_alt or track.main.rail == track.fork_at) and track.alt.rail != track.fork_at
 	var c := {"id": _ids, "variant": variant, "kind": kind, "type": type, "s": s, "lat": lat, "goal": lat, "v": v, "cruise": v, "dir": dir, "node": node, "phase": _rng.randf() * TAU, "stun": 0.0, "ghost": 0.0, "spin": 0.0, "push": 0.0, "alt": on_alt, "half": Cars.TYPES[type]["half"], "pos": Vector3.ZERO, "head": 0.0, "honk": 0.0, "axles": axles, "rolled": s}
 	cars.append(c)
 	_place(c)
@@ -53,6 +57,7 @@ func spawn(kind: String, s: float, lat: float, v: float, dir: int, type := "") -
 
 
 func update(delta: float, ps: float, plat: float, pv: float) -> void:
+	_ps = ps
 	_timer -= delta
 	_special -= delta
 	_danger -= delta
@@ -64,6 +69,8 @@ func update(delta: float, ps: float, plat: float, pv: float) -> void:
 			_try(func() -> void: spawn("normal", ps + 420.0, [-2.1, -6.2][_rng.randi() % 2], _rng.randf_range(13, 20), -1), ps + 420.0, limit)
 		elif pv > 8.0:
 			_try(func() -> void: spawn("normal", ps + 380.0, [2.1, 6.2][_rng.randi() % 2], _rng.randf_range(9, 14), 1), ps + 380.0, limit)
+	if _special <= 0.0 and _alone(ps + 260.0):
+		_special = 4.0
 	if _special <= 0.0 and cars.size() < MAX_CARS + 3 and pv > 8.0:
 		_special = _rng.randf_range(16, 32) / density
 		if _danger <= 0.0:
@@ -142,8 +149,13 @@ func _dozing(c: Dictionary, delta: float, dist: float, pv: float) -> bool:
 	return left > 0.0
 
 
+## Solange die Spieler auf der Gleisstrecke sind, kommt ihnen niemand entgegen und niemand hinterher.
+func _alone(s: float) -> bool:
+	return track.alt == null and track.on_rails(minf(s, _ps) - 20.0, maxf(s, _ps) + 20.0)
+
+
 func _try(f: Callable, s: float, limit: float) -> void:
-	if s >= limit:
+	if s >= limit or _alone(s):
 		return
 	for c in cars:
 		if absf(c["s"] - s) < 14.0:
@@ -171,6 +183,12 @@ func special(kind: String, ps: float, plat: float, pv: float) -> void:
 
 func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> void:
 	c["phase"] += delta
+	if track.main.rail >= 0 and not c["alt"] and track.on_rails(c["s"], c["s"]):
+		# Alle anderen nehmen an der Gabelung die Straße.
+		c["alt"] = track.alt != null
+		c["gone"] = track.alt == null
+	elif track.alt and track.alt.rail >= 0 and c["alt"] and c["s"] > (track.alt.rail + 16) * Track.STEP:
+		c["alt"] = false
 	c["ghost"] = maxf(c["ghost"] - delta, 0.0)
 	c["honk"] = maxf(c["honk"] - delta, 0.0)
 	if c["stun"] > 0.0:
@@ -233,6 +251,15 @@ func _drive(c: Dictionary, delta: float, ps: float, plat: float, pv: float) -> v
 			if f["t"] > 0.0 and to > -4.0 and to < 75.0 and not c["alt"]:
 				goal = -f["side"] * (5.4 if f["side"] > 0.0 else 5.0)
 				want = minf(want, 10.0)
+		# In engen Kurven langsamer, und im engen Stück mittig auf der eigenen Spur.
+		var road := track.alt if c["alt"] and track.alt else track.main
+		# Raser und Freddy nehmen Kurven deutlich schneller als die anderen.
+		var grip := 17.0 if c["kind"] in ["freddy", "race"] else 6.0
+		for step: int in [0, 4, 8]:
+			var q := clampi(int(c["s"] / Track.STEP) + step * int(c["dir"]), 0, road.pos.size() - 1)
+			want = minf(want, sqrt(grip / maxf(absf(road.curve[q]), 0.001)))
+			if step < 8 and road.slim[q] > 0.0 and road.slim[q] < 8.0 and absf(goal) > 0.5:
+				goal = signf(goal) * minf(absf(goal), road.slim[q] - 2.6)
 		# Hinter langsameren Autos und dem Spieler bremsen.
 		for o in cars:
 			if o != c and not c.get("rush", false) and o["alt"] == c["alt"] and absf(o["lat"] - c["lat"]) < 2.1:

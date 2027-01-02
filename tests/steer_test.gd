@@ -52,11 +52,14 @@ func _run() -> void:
 	# Sakura
 	fresh()
 	jumps.biome(g, Track.Biome.SAKURA)
+	while g.track.roofed(g.s) or g.track.roofed(g.s + 50.0):
+		jumps.to(g, g.s + 20.0, 6.2)
 	check(g.track.biome_at(g.s) == Track.Biome.SAKURA, "Sakura-Gebiet kommt vor")
 	g.weather.set_weather("clear")
 	g.cockpit.clean_glass()
 	for n in int(3.0 / DT):
 		quiet()
+		g.track.hazards.clear()
 		g.head = g.track.heading(g.s)
 		g.vel = Track.dir(g.head) * 16.0
 		g._process(DT)

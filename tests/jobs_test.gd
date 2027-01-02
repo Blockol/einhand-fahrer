@@ -43,6 +43,7 @@ func drive(sec: float, until: Callable) -> bool:
 		for c: Dictionary in g.traffic.cars:
 			if c["s"] > g.s and c["s"] < g.s + 40.0 and absf(c["lat"] - 4.0) < 2.4:
 				lane = 6.3 if c["lat"] < 4.0 else 1.8
+		jumps.off_rails(g, 30.0)
 		var want := wrapf(g.head - t.heading(g.s + 9.0), -PI, PI) + clampf((lane - g.lat) * 0.06, -0.4, 0.4)
 		g.act("steer", [clampf((clampf(want * 3.0, -2.2, 2.2) - g.steer) * 0.1, -0.09, 0.09)])
 		g._process(DT)

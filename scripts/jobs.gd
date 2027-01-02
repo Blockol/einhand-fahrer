@@ -275,7 +275,7 @@ func _race(delta: float) -> void:
 			if game.state == 2:
 				game.shout("Freddy ist weg", "Er kommt wieder vorbei. Dann gib mehr Gas")
 		_wait -= delta
-		if _wait <= 0.0 and game.vel.length() > 9.0 and (game.track.alt == null or game.track.fork_at * Track.STEP > game.s + 350.0) and game.state == 2:
+		if _wait <= 0.0 and game.vel.length() > 9.0 and (game.track.alt == null or game.track.fork_at * Track.STEP > game.s + 350.0) and game.state == 2 and not game.track.on_rails(game.s - 80.0, game.s + 100.0):
 			_racer = {"car": tr.spawn("freddy", game.s - 60.0, 2.1 if game.lat > 4.0 else 6.2, game.vel.length() + 11.0, 1, "freddy"), "t": 0.0, "ahead": false}
 		return
 	var c: Dictionary = _racer["car"]

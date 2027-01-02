@@ -217,6 +217,30 @@ func note(text: String, at := Vector2.ZERO) -> void:
 		_center_note.position = at - Vector2(_center_note.size.x * 0.5, _center_note.size.y)
 
 
+var _scene: Control
+var _scene_kind := ""
+
+
+## Knopf für die Aussichtskamera: "offer" bietet sie an, "back" zeigt, wie man zurückkommt, "" nichts.
+func scene(kind: String) -> void:
+	if kind == _scene_kind:
+		return
+	_scene_kind = kind
+	if _scene:
+		_scene.queue_free()
+		_scene = null
+	if kind == "offer":
+		_scene = button("Aussicht genießen", "scene", null, 20)
+	elif kind == "back" and hints != Hints.NONE:
+		_scene = label("Ziehen dreht die Kamera, ein Klick bringt dich zurück ans Steuer", 17, Color(1, 0.97, 0.88, 0.75))
+	if _scene:
+		add_child(_scene)
+		_scene.reset_size()
+		_scene.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 26)
+		if kind == "offer":
+			_scene.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 22)
+
+
 func loading(show: bool) -> void:
 	if show:
 		_loading = ColorRect.new()

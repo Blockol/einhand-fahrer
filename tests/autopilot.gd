@@ -88,6 +88,13 @@ func _run() -> void:
 					if w.x - game.s < 60.0 and w.x - game.s > -6.0:
 						goal = 6.3 if w.y < 4.0 else 1.9
 						cap = 13.0
+		var q: int = game.track.index(game.s + 24.0)
+		if game.track.main.slim[q] > 0.0 and game.track.main.mark[q] != 2:
+			# Enges Stück oder Gleise
+			goal = 2.5 if game.track.main.slim[q] > 4.0 and game.track.main.mark[q] < 4 else 0.0
+			cap = 13.0 if goal > 0.0 else 9.0
+			if goal == 0.0 and game.track.main.mark[game.track.index(game.s)] >= 5:
+				met["hoch"] = met.get("hoch", 0) + 1
 		if game.track.obstacles.any(func(o: Dictionary) -> bool: return o["pos"].distance_to(game.pos) < 60.0):
 			var free := free_lane(goal)
 			if free != goal:

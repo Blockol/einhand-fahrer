@@ -38,6 +38,8 @@ var sfx := Sfx.new()
 var body := Node3D.new()
 var outside := PlayerCar.new()
 var cockpit := Cockpit.new()
+## Was lose im Auto liegt. Hängt am Auto und nicht am Innenraum, der von draußen ausgeblendet ist.
+var cargo := Node3D.new()
 var hand := Hand.new()
 var slots := Slots.new()
 var shop := Shop.new()
@@ -127,6 +129,20 @@ var _last_angle := 0.0
 var _lever_pos := 0.0
 var _yaw := 0.0
 var _pitch := -0.36
+## Freies Umsehen mit gehaltener rechter Maustaste: [Mausstelle, Drehung, Neigung] beim Drücken, sonst leer.
+var _look_from: Array = []
+## Der Blick bleibt so stehen, bis man kurz rechts klickt oder losfährt.
+var _looking := false
+var _look_to := Vector2.ZERO
+## Aussichtskamera hinter dem stehenden Auto: Drehung, Höhe und wie weit sie schon hinausgeglitten ist.
+var scenic := false
+var _scene_turn := Vector2(0.5, 0.22)
+var _scene_goal := Vector2(0.5, 0.22)
+var _scene_drag: Variant = null
+var _scene_t := 0.0
+## Strecke bis zum Ende des Aquädukts, für die Belohnung.
+var _crossed := -1
+var _rise := 0.0
 var _items: Array[Dictionary] = []
 var _item_timer := 7.0
 var _nitro := 3.0
@@ -199,6 +215,7 @@ func _ready() -> void:
 	add_child(body)
 	body.add_child(outside)
 	body.add_child(cockpit)
+	body.add_child(cargo)
 	add_child(slots)
 	slots.visible = false
 	add_child(shop)
@@ -539,6 +556,10 @@ func _new_run(fixed_seed := -1) -> void:
 	_hop_v = 0.0
 	_hop_nose = 0.0
 	_hop_s = -1.0
+	_rise = 0.0
+	_crossed = -1
+	_leave_scene()
+	_look_front()
 	keeps = save["keeps"].duplicate()
 	cockpit.show_keeps(keeps)
 	_truck_at = -1
@@ -690,6 +711,8 @@ func _on_action(id: String, value: Variant) -> void:
 				save["tickets"] -= REVIVE
 				_store()
 				_revive()
+		"scene":
+			_enter_scene()
 		"resume":
 			state = _prev_state
 			ui.close()
@@ -715,9 +738,13 @@ func _own_gearbox_back() -> void:
 
 func _revive() -> void:
 	traffic.clear()
-	s = maxf(s, START_S)
+	_leave_scene()
+	_look_front()
+	# Auf dem Aquädukt ein Stück vor der Absturzstelle, mitten auf den Gleisen.
+	var high: bool = track.main.mark[track.index(s)] >= 4
+	s = maxf(s - (8.0 if high else 0.0), START_S)
 	# Nicht im Abgrund oder in einem Hindernis weitermachen.
-	lat = 6.2 if track.edges(track.main, track.index(s)).y >= 8.0 else 2.1
+	lat = 0.0 if high else (6.2 if track.edges(track.main, track.index(s)).y >= 8.0 else 2.1)
 	pos = track.at(s, lat)
 	head = track.heading(s)
 	vel = Vector3.ZERO
@@ -881,6 +908,18 @@ func _die(reason: String) -> void:
 # --- Eingabe ---
 
 func _unhandled_input(event: InputEvent) -> void:
+	if scenic and state == State.DRIVE:
+		_scene_input(event)
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and state == State.DRIVE and not stepping():
+		if event.pressed:
+			_look_from = [event.position, _yaw, _pitch]
+		elif not _look_from.is_empty():
+			# Nur kurz geklickt: wieder nach vorn.
+			if event.position.distance_to(_look_from[0]) < 12.0:
+				_look_front()
+			_look_from = []
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		mouse = _aim(event.position)
 		if event.pressed:
@@ -900,6 +939,82 @@ func _unhandled_input(event: InputEvent) -> void:
 			_show_pause()
 		elif state == State.PAUSE:
 			_on_action("resume", null)
+
+
+## Blick wieder nach vorn.
+func _look_front() -> void:
+	_looking = false
+	_look_from = []
+
+
+## Gerade parkt das Auto an einem Ort mit Aussicht: Plattform auf dem Aquädukt oder eine Parkbucht.
+func _at_view() -> bool:
+	if state != State.DRIVE or not handbrake_on or vel.length() > 0.3 or stepping() or _fall > 0.0:
+		return false
+	var i := track.index(s)
+	if track.main.mark[i] in [5, 6]:
+		return true
+	return track.bays.any(func(b: Dictionary) -> bool: return b["kind"] == "empty" and absi(b["i"] - i) < 6) and lat > 6.0
+
+
+## Wie weit man hier schauen kann, 0 bis 1. Im Tunnel davor lichtet sich der Dunst schon.
+func _outlook() -> float:
+	if track.main.rail < 0:
+		return 0.0
+	var n := s / Track.STEP - track.main.rail
+	return smoothstep(Track.RAIL_TUNNEL + 16.0, Track.RAIL_HIGH - 4.0, n) * (1.0 - smoothstep(Track.RAIL_LOW + 2.0, Track.RAIL_OUT, n))
+
+
+func _enter_scene() -> void:
+	if not _at_view():
+		return
+	_drop()
+	_look_front()
+	scenic = true
+	_scene_t = 0.0
+	_scene_drag = null
+	_scene_turn = Vector2(0.5, 0.20)
+	_scene_goal = _scene_turn
+	ui.hush()
+
+
+func _leave_scene() -> void:
+	if not scenic:
+		return
+	scenic = false
+	ui.scene("")
+
+
+## In der Aussicht: ziehen dreht die Kamera, kurz klicken oder eine Taste bringt zurück ans Steuer.
+func _scene_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if event.pressed:
+			_scene_drag = [event.position, _scene_goal]
+		elif _scene_drag != null:
+			if event.position.distance_to(_scene_drag[0]) < 10.0 and _scene_t > 0.6:
+				_leave_scene()
+			_scene_drag = null
+	elif event is InputEventMouseMotion and _scene_drag != null:
+		var d: Vector2 = (event.position - _scene_drag[0]) / get_viewport().get_visible_rect().size
+		_scene_goal = Vector2(_scene_drag[1].x - d.x * 4.5, clampf(_scene_drag[1].y + d.y * 1.6, 0.03, 1.1))
+	elif event is InputEventKey and event.pressed:
+		_leave_scene()
+
+
+## Die Kamera gleitet hinter das Auto und dreht sich danach ganz langsam weiter, solange niemand sie anfasst.
+func _scene_camera(delta: float) -> void:
+	_scene_t += delta
+	if _scene_drag == null and _scene_t > 3.0:
+		_scene_goal.x += delta * 0.035
+	_scene_turn = _scene_turn.lerp(_scene_goal, 1.0 - exp(-5.0 * delta))
+	var far := 5.6 + _half().y * 0.8
+	var b := Basis(Vector3.UP, head + _scene_turn.x) * Basis(Vector3.RIGHT, -_scene_turn.y)
+	var goal := body.position + Vector3.UP * 1.25
+	var at := goal + b.z * far
+	# Nicht in den Hang oder unter die Straße tauchen.
+	at.y = maxf(at.y, body.position.y + 0.55)
+	var tf := Transform3D(Basis.IDENTITY, at).looking_at(goal + Vector3.UP * 0.55)
+	cam.global_transform = cam.global_transform.interpolate_with(tf, 1.0 - exp(-(1.2 + _scene_t * 4.0) * delta))
 
 
 func _input(event: InputEvent) -> void:
@@ -1257,8 +1372,8 @@ func _simulate(delta: float) -> void:
 		_fall += delta
 		vel.y -= 14.0 * delta
 		pos += vel * delta
-		if _fall > 1.7:
-			_die("Du bist in den Canyon gefallen")
+		if _fall > (1.7 if track.main.mark[track.index(s)] < 4 else 2.6):
+			_die("Du bist in den Canyon gefallen" if track.main.mark[track.index(s)] < 4 else "Du bist vom Aquädukt gestürzt")
 	elif running or state == State.DEAD:
 		_drive(delta)
 	if state not in [State.LOBBY, State.SHOP]:
@@ -1280,6 +1395,7 @@ func _simulate(delta: float) -> void:
 		_update_items(delta)
 		jobs.update(delta)
 		_update_station(delta)
+		_cross()
 		_update_glass(delta)
 		_near_miss(delta)
 		dist = maxf(dist, s - START_S)
@@ -1289,6 +1405,21 @@ func _simulate(delta: float) -> void:
 				_die("Dein Tank ist leer")
 		else:
 			_empty = 0.0
+
+
+## Wer heil über das Aquädukt kommt, findet drüben etwas Geld.
+func _cross() -> void:
+	var i := track.index(s)
+	if track.main.rail < 0:
+		return
+	var n := i - track.main.rail
+	if n >= Track.RAIL_HIGH and n < Track.RAIL_LOW and _crossed != -2 - track.main.rail:
+		_crossed = track.main.rail
+	elif n >= Track.RAIL_LOW and _crossed == track.main.rail:
+		_crossed = -2 - track.main.rail
+		money += 3
+		Sfx.play("coin")
+		shout("Heil hinübergekommen!", "Das gibt $3")
 
 
 func _part(slot: String, key: String) -> float:
@@ -1314,6 +1445,9 @@ func _drive(delta: float, live := true) -> void:
 		swing = clampf(swing + (sin(s * 0.21) * 1.5 * (1.0 - catch * 0.8) + steer / MAX_STEER * 2.5) * wild * 2.4 * delta, -1.5, 1.5)
 	else:
 		swing = move_toward(swing * exp(-1.7 * delta), 0.0, 0.05 * delta)
+	if track.main.mark[track.index(s)] == 5 and brake > 0.0 and absf(vf) > 11.0:
+		# Wer auf den Schienen in voller Fahrt bremst, kommt ins Schlingern. Lieber früh vom Gas.
+		swing = clampf(swing + sin(s * 0.3) * (absf(vf) - 11.0) * 0.16 * delta, -0.5, 0.5)
 	if _water > 0.3 and absf(vf) > 15.0:
 		# Zu schnell ins Wasser: Das Auto schwimmt auf.
 		swing = clampf(swing + (sin(s * 0.33) + steer / MAX_STEER * 1.6) * (absf(vf) - 15.0) * 0.34 * delta, -1.1, 1.1)
@@ -1455,6 +1589,13 @@ func _rails(_delta: float) -> void:
 	var i := track.index(s)
 	var e := track.edges(track.main, i)
 	var inner: float = track.main.inner[i]
+	if track.main.mark[i] == 5:
+		# Bei ruhiger Fahrt spuren die Räder ein wenig in den Schienen. Wer rast, verliert diese Hilfe.
+		var v := vel.dot(Track.dir(head))
+		var ease_in := clampf(v / 4.0, 0.0, 1.0) * (1.0 - smoothstep(13.0, 21.0, v))
+		head -= wrapf(head - track.heading(s), -PI, PI) * (1.0 - exp(-1.3 * ease_in * _delta))
+		_balance(_delta)
+		return
 	for sgn: float in [-1.0, 1.0]:
 		if signf(inner) == sgn and absf(inner) < Track.EDGE + 0.5:
 			continue
@@ -1485,6 +1626,30 @@ func _rails(_delta: float) -> void:
 				head = lerp_angle(head, h, clampf(hit * 0.06, 0.02, 0.5))
 			if not coop.guest:
 				_crash(hit * 1.35, "das Dickicht" if track.main.dirt[i] > 0.4 else "die Leitplanke", -out)
+
+
+## Wie weit das Auto über die Kante kippt: 0 steht fest, 1 stürzt ab. Hängt nur vom Ort ab, damit es bei allen gleich aussieht.
+func _tip() -> float:
+	var i := track.index(s)
+	if track.main.mark[i] != 5:
+		return 0.0
+	return clampf((absf(lat) - (track.main.slim[i] - 0.82)) / 1.10, 0.0, 1.0)
+
+
+## Auf dem Aquädukt hält keine Leitplanke. Ein Rad über der Kante zieht das Auto weiter hinaus, bis man gegenlenkt oder es kippt.
+func _balance(delta: float) -> void:
+	var tip := _tip()
+	if tip <= 0.0:
+		return
+	var out := Track.side(track.heading(s)) * signf(lat)
+	pos += out * (0.12 + tip * 0.65) * delta * clampf(vel.length() / 3.0, 0.0, 1.0)
+	_shake = maxf(_shake, 0.10 + tip * 0.35)
+	if tip >= 1.0 and not coop.guest and _fall == 0.0:
+		_fall = 0.01
+		vel = vel * 0.6 + out * 2.2
+		vel.y = 0.0
+		Sfx.play("scrape")
+		_drop()
 
 
 func _collide() -> void:
@@ -1885,6 +2050,8 @@ func _update_items(delta: float) -> void:
 					n.queue_free()
 					_items.erase(it)
 		elif it["kind"] in Jobs.REST:
+			# Liegt es im Auto, gehört es nicht mehr in den Automaten, aus dem es kam.
+			it.erase("home")
 			n.position = n.position.lerp(Jobs.REST[it["kind"]], 1.0 - exp(-8.0 * delta))
 			n.rotation = REST_TURN.get(it["kind"], Vector3(0, 0.3, 0))
 		elif it["kind"] == "crow":
@@ -1937,7 +2104,7 @@ func _item_node(kind: String) -> Node3D:
 	match kind:
 		"money":
 			node.add_child(Bill.node())
-			cockpit.add_child(node)
+			cargo.add_child(node)
 			return node
 		"can":
 			var red := Color(0.62, 0.10, 0.07)
@@ -2051,7 +2218,7 @@ func _item_node(kind: String) -> Node3D:
 				node.add_child(l)
 	if not k.verts.is_empty():
 		k.node(node)
-	cockpit.add_child(node)
+	cargo.add_child(node)
 	return node
 
 
@@ -2285,7 +2452,9 @@ func _update_glass(delta: float) -> void:
 # --- Darstellung ---
 
 func _present(delta: float) -> void:
-	var inside := state in [State.DRIVE, State.DEAD, State.SHOP] or (state == State.PAUSE and _prev_state == State.DRIVE)
+	if scenic and (state not in [State.DRIVE, State.PAUSE] or vel.length() > 0.8):
+		_leave_scene()
+	var inside := (state in [State.DRIVE, State.DEAD, State.SHOP] or (state == State.PAUSE and _prev_state == State.DRIVE)) and not scenic
 	_update_step(delta)
 	# Beim Ein- und Aussteigen sind Innenraum und Karosserie zusammen zu sehen, sobald die Kamera durch die Tür ist.
 	var x := absf((body.global_transform.affine_inverse() * cam.global_position).x)
@@ -2305,9 +2474,15 @@ func _present(delta: float) -> void:
 	_jump(delta)
 	body.position = pos + Vector3.UP * _hop
 	body.rotation = Vector3(tilt + _hop_nose, head, 0)
+	if _fall > 0.0 and track.main.mark[track.index(s)] >= 4:
+		body.rotation.z = -signf(lat) * (0.42 + _fall * 0.9)
+	else:
+		# Über der Kante neigt sich das Auto, und die losen Schienen schaukeln es ein wenig.
+		var sway := sin(s * 0.19) * 0.012 * clampf(vel.length() / 12.0, 0.0, 1.5) if track.main.mark[track.index(s)] >= 4 else 0.0
+		body.rotation.z = -signf(lat) * _tip() * 0.42 + sway
 	if coop.guest:
 		weather.hour = fposmod(weather.hour, 24.0)
-	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest, track.mist(s)):
+	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest, track.mist(s), _outlook()):
 		if state in [State.DRIVE, State.OUT] and not _warming:
 			ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1], 5.0, true)
 	_tunnel = move_toward(_tunnel, 1.0 if track.roofed(s) else 0.0, delta * 1.6)
@@ -2355,7 +2530,7 @@ func _present(delta: float) -> void:
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
 		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, 1.0 - dark)})
-	ui.hud(state in [State.DRIVE, State.OUT, State.GARAGE, State.PAUSE], dist, money, handbrake_on, state == State.GARAGE)
+	ui.hud(state in [State.DRIVE, State.OUT, State.GARAGE, State.PAUSE] and not scenic, dist, money, handbrake_on, state == State.GARAGE)
 	if state == State.DEAD:
 		_dead_t += delta
 		ui.fade(clampf(_dead_t * 1.2, 0.0, 0.8))
@@ -2375,6 +2550,11 @@ func _mirror_view(inside: bool) -> void:
 
 
 func _camera(delta: float, inside: bool) -> void:
+	if scenic:
+		cam.h_offset = 0.0
+		cam.v_offset = 0.0
+		_scene_camera(delta)
+		return
 	var view := get_viewport().get_visible_rect().size
 	var n := (mouse / view * 2.0 - Vector2.ONE).clampf(-1.0, 1.0)
 	var jolt := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * maxf(_shake, _knock) * 0.05
@@ -2414,6 +2594,17 @@ func _camera(delta: float, inside: bool) -> void:
 			pitch -= smoothstep(0.75, 1.0, n.y) * 0.2
 		if grabbed == "handbrake":
 			pitch = -0.56
+		if not _look_from.is_empty():
+			var moved: Vector2 = (mouse - _look_from[0]) / view
+			if (mouse - _look_from[0]).length() > 12.0:
+				_looking = true
+				# Bis ganz nach hinten zur Rückbank, hinauf zum Himmel und hinunter zu den Pedalen.
+				_look_to = Vector2(clampf(_look_from[1] - moved.x * 6.0, -2.95, 2.95), clampf(_look_from[2] - moved.y * 2.4, -1.05, 0.65))
+		if grabbed in ["wheel", "gas", "brake", "lever", "nitro"]:
+			_looking = false
+		if _looking:
+			yaw = _look_to.x
+			pitch = _look_to.y
 		_yaw = lerpf(_yaw, yaw, 1.0 - exp(-7.0 * delta))
 		_pitch = lerpf(_pitch, pitch, 1.0 - exp(-7.0 * delta))
 		var bob := Vector3(0, sin(Time.get_ticks_msec() * 0.02) * 0.0012 * minf(vel.length() / 10.0, 1.0), 0)
@@ -2580,6 +2771,12 @@ func _lay_hose(from: Vector3, to: Vector3) -> void:
 
 func _hand_and_cursor(inside: bool) -> void:
 	var menu := state in [State.LOBBY, State.SHOP, State.GARAGE, State.DEAD, State.PAUSE]
+	ui.scene("" if not _at_view() else ("back" if scenic else "offer"))
+	if scenic:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		hand.visible = false
+		ui.cursor(mouse, "", false)
+		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if menu else Input.MOUSE_MODE_HIDDEN
 	hand.visible = not menu
 	if menu:
@@ -2720,6 +2917,8 @@ func _hand_and_cursor(inside: bool) -> void:
 			over_wheel = body.to_global(outside.spec()["top"] + Vector3(0.45 * out_side, 0.26, -0.37))
 		ui.note(hit["count"], cam.unproject_position(over_wheel) if hit["count"] != "" else Vector2.ZERO)
 		hand.target_curl = 1.0 if hit["glass"] or (hit["wheel"] >= 0 and damage[hit["wheel"]] > 0) else 0.12
+	if inside and _looking and _look_from.is_empty() and hint == "" and absf(_yaw) > 0.9:
+		hint = "Kurzer Rechtsklick: wieder nach vorn"
 	var follow := 1.0 - exp(-28.0 * get_process_delta_time())
 	hand.position = hand.position.lerp(target, follow if hand.position.distance_to(target) < 3.0 else 1.0)
 	hand.basis = hand.basis.orthonormalized().slerp(basis.orthonormalized(), follow)
@@ -2854,6 +3053,16 @@ func _jump(delta: float) -> void:
 		var into: float = s + _half().y * 0.5 - r["i"] * Track.STEP
 		if into > 0.0 and into < RAMP_LONG and absf(lat - r["lat"]) < 1.9:
 			on = into / RAMP_LONG
+	# Kuppen: Fällt die Straße schneller weg, als das Auto fallen kann, hebt es ab.
+	var rise := v * track.slope(s)
+	var drop := _rise - rise
+	_rise = rise
+	if on < 0.0 and _hop == 0.0 and v > 17.0 and delta > 0.0 and drop > 9.8 * delta and drop < 1.5 and _fall == 0.0:
+		_hop_v = maxf(drop - 9.8 * delta, 0.0) + 0.02
+		_hop_s = s
+		_hop = 0.001
+	elif on < 0.0 and _hop > 0.0:
+		_hop_v += clampf(drop, -1.5, 1.5)
 	if on >= 0.0 and _hop_v == 0.0 and _hop <= RAMP_HIGH + 0.1:
 		_hop = lerpf(_hop, on * on * RAMP_HIGH * 0.4 + on * RAMP_HIGH * 0.6, 1.0 - exp(-30.0 * delta))
 		_hop_nose = lerpf(_hop_nose, 0.17, 1.0 - exp(-9.0 * delta))
@@ -2872,8 +3081,10 @@ func _jump(delta: float) -> void:
 		return
 	_hop = 0.0
 	_hop_v = 0.0
-	_shake = maxf(_shake, 0.55)
 	var far := s - _hop_s
+	if far < 7.0:
+		return
+	_shake = maxf(_shake, 0.55)
 	if coop.guest or state != State.DRIVE and state != State.PAUSE:
 		return
 	Sfx.play("bump", 0.0, 0.85)

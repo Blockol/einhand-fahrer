@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise"]
 
 class Line extends Object:
 	var test: Object
@@ -470,6 +470,75 @@ func _play() -> void:
 		_things()
 	if part in [0, 3]:
 		_perils()
+	if part in [0, 4]:
+		_rails()
+
+
+## Gleisstrecke: Tunnel, Balance auf dem Aquädukt, Belohnung, Absturz und Weiterfahren
+func _rails() -> void:
+	var a := games[0]
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	var still := func() -> void:
+		a.traffic.clear()
+		a.traffic._timer = 99.0
+		a.traffic._special = 99.0
+		a._item_timer = 99.0
+	heal()
+	as_player(0, func(g: Node) -> void: jumps.rails(g, Track.RAIL_TUNNEL + 6))
+	still.call()
+	a.handbrake_on = true
+	calm(1.5)
+	same("Gleise im Tunnel")
+	for g in games:
+		check(g.track.main.rail == a.track.main.rail and g.track.main.mark[g.track.index(g.s)] == 4, "Gleise liegen nicht bei allen gleich")
+	# Hinüber, der Host lenkt
+	as_player(0, func(g: Node) -> void: jumps.rails(g, Track.RAIL_LOW - 24))
+	a.handbrake_on = false
+	for g in games:
+		g._crossed = a.track.main.rail
+	var cash: int = a.money
+	var wide := 0.0
+	for n in 180:
+		as_player(0, func(g: Node) -> void:
+			g.gear = "D"
+			g.grabbed = ""
+			g.head = g.track.heading(g.s) + clampf(g.lat * 0.12, -0.2, 0.2)
+			g.vel = Track.dir(g.head) * 11.0)
+		run(0.1)
+		if n > 10:
+			for i in [1, 2]:
+				if games[i].track.main.mark[games[i].track.index(games[i].s)] == 5:
+					wide = maxf(wide, absf(games[i].lat - a.lat))
+		if a.s > (a.track.main.rail + Track.RAIL_LOW + 4) * Track.STEP:
+			break
+	check(a.state == 2 and a.s > (a.track.main.rail + Track.RAIL_LOW) * Track.STEP, "Host kommt nicht über das Aquädukt (Zustand %d)" % a.state)
+	check(wide < 0.5, "Gäste fahren auf dem Aquädukt neben der Spur des Hosts (%.2f m)" % wide)
+	a.handbrake_on = true
+	calm(1.5)
+	check(a.money == cash + 3, "Belohnung nach dem Aquädukt: %d statt %d" % [a.money, cash + 3])
+	same("Nach dem Aquädukt")
+	# Absturz: Niemand lenkt gegen.
+	a.handbrake_on = false
+	as_player(0, func(g: Node) -> void: jumps.rails(g, Track.RAIL_HIGH + 6, 1.3))
+	run(0.5)
+	for n in 80:
+		as_player(0, func(g: Node) -> void:
+			if g._fall == 0.0 and g.state == 2:
+				g.head = g.track.heading(g.s)
+				g.vel = Track.dir(g.head) * 9.0)
+		run(0.1)
+		if a.state == 5:
+			break
+	run(1.0)
+	for i in 3:
+		check(games[i].state == 5 and "Aquädukt" in games[i].death_text, "Absturz kommt bei Spieler %d nicht an (Zustand %d, %s)" % [i + 1, games[i].state, games[i].death_text])
+	as_player(0, func(g: Node) -> void: g._on_action("revive", null))
+	a.handbrake_on = true
+	calm(1.5)
+	for i in 3:
+		check(games[i].state == 2 and absf(games[i].lat) < 0.3 and games[i]._fall == 0.0, "Spieler %d steht nach dem Absturz nicht auf den Gleisen (%d, %.2f)" % [i + 1, games[i].state, games[i].lat])
+	same("Nach dem Absturz")
+	a.handbrake_on = false
 
 
 ## Fahren: alle Aufteilungen, Abzweigung, spät dazukommen, Naturweg, Untergründe
@@ -808,7 +877,8 @@ func _things() -> void:
 		for n in 20:
 			as_player(0, func(g: Node) -> void:
 				g.gear = "D"
-				g.head = g.track.heading(g.s)
+				# In der Spur bleiben, sonst streift der eine die Rampe und der andere fährt vorbei.
+				g.head = g.track.heading(g.s) + (clampf((g.lat - 5.3) * 0.08, -0.15, 0.15) if what[0] == "ramps" else 0.0)
 				g.vel = Track.dir(g.head) * (26.0 if what[0] in ["cams", "ramps"] else 15.0))
 			run(0.1)
 			for i in 3:

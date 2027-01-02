@@ -211,6 +211,13 @@ func sway(delta: float) -> void:
 	if not w.is_empty() and w["t"] > WAVE_HIT and w["t"] < WAVE_HIT + 1.6:
 		var u: float = w["t"] - WAVE_HIT
 		game.pos -= Track.side(t.heading(s)) * w["side"] * 5.2 * sin(u * 9.0) * exp(-u * 2.2) * delta
+	var i := t.index(s)
+	if t.main.mark[i] in [5, 6]:
+		# Seitenwind auf dem Aquädukt und Schienen, die schnelle Autos von einer Seite zur anderen werfen. Hängt nur vom Ort und Tempo ab.
+		var v: float = game.vel.length()
+		var push := sin(s * 0.043) * sin(s * 0.0171 + 1.0) * 0.50 * clampf(v / 6.0, 0.0, 1.0)
+		push += sin(s * 0.19) * clampf((v - 15.0) * 0.13, 0.0, 1.6)
+		game.pos += Track.side(t.heading(s)) * push * delta
 	w = t.peril("twist", s, 40.0, 40.0)
 	if not w.is_empty() and w["t"] > 0.0 and w["t"] < 15.0:
 		var c := eye(w)

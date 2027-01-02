@@ -119,6 +119,22 @@ static func trail(g: Node, ahead := 30) -> void:
 				return
 
 
+## Auf die nächste Gleisstrecke, n Punkte hinter ihrem Anfang.
+static func rails(g: Node, n: int, lat := 0.0) -> void:
+	var t: Track = g.track
+	for k in 400:
+		if t.main.rail > t.index(g.s) - 300 and t.main.rail >= 0:
+			break
+		if t.alt and t.alt.rail >= 0:
+			t.swaps.append(t.main.pos.size())
+			t.swap()
+			break
+		to(g, g.s + 40.0, 6.2)
+	while t.main.pos.size() < t.main.rail + n + 60:
+		t._grow()
+	to(g, (t.main.rail + n) * Track.STEP, lat)
+
+
 ## Vor den nächsten Krähenschwarm oder Baum.
 static func event(g: Node, key: String, back: float) -> void:
 	for n in 100:
@@ -140,13 +156,31 @@ static func truck(g: Node) -> void:
 
 ## Zum nächsten Eintrag einer Streckenliste (works, cams, deer, falls), dist Meter davor. kind filtert Stürze.
 static func next(g: Node, key: String, dist: float, lat := 5.0, kind := "") -> void:
-	for n in 300:
+	for n in 900:
 		for f in g.track.get(key):
-			if f["i"] * Track.STEP > g.s + dist and (kind == "" or f.get("kind", "") == kind):
+			if f["i"] * Track.STEP > g.s + dist and not g.track.on_rails(f["i"] * Track.STEP - dist, f["i"] * Track.STEP + 150.0) and (kind == "" or f.get("kind", "") == kind):
 				to(g, f["i"] * Track.STEP - dist, lat)
 				return
 		to(g, g.s + 100.0, lat)
 	print("NICHT GEFUNDEN ", key, kind)
+
+
+## Hinter die Gleisstrecke, falls eine im Weg ist.
+static func off_rails(g: Node, ahead := 400.0, lat := 4.0) -> void:
+	while g.track.on_rails(g.s - 20.0, g.s + ahead):
+		to(g, g.s + 100.0, lat)
+
+
+## Auf ein gerades Stück Straße, auf dem niemand wegen einer Kurve bremst.
+static func straight(g: Node, lat := 4.0) -> void:
+	for n in 300:
+		to(g, g.s + 60.0, lat)
+		var bent := g.track.on_rails(g.s - 100.0, g.s + 300.0) as bool
+		for i in range(g.track.index(g.s - 90.0), g.track.index(g.s + 170.0)):
+			bent = bent or absf(g.track.main.curve[i]) > 0.009 or g.track.main.slim[i] > 0.0
+		if not bent:
+			return
+	print("KEINE GERADE")
 
 
 ## Das nächste Ereignis vor dem Auto von Hand auslösen.

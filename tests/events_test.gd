@@ -1,6 +1,6 @@
 extends SceneTree
 ## Prüft Ereignisse, Teile, Ziele und die Aufträge Eis und Passbild ohne Fenster.
-## Aufruf: godot --headless --path . -s tests/events_test.gd -- <seed>
+## Aufruf: godot --headless --path . -s tests/events_test.gd -- <seed> <teil>
 const DT := 1.0 / 60.0
 var g: Node
 var bad := 0
@@ -217,6 +217,27 @@ func _run() -> void:
 	check(g.daily and g.run_seed == g.day_seed(), "Strecke des Tages hat den Tageswert")
 	g._on_action("drive", null)
 	quiet()
+	# Zweiter Wert nach dem Seed: 1 kleine Ereignisse, 2 große Ereignisse, 3 Verkehr und Hinweise, ohne Angabe alles nacheinander.
+	var args := OS.get_cmdline_user_args()
+	var part := int(args[1]) if args.size() > 1 else 0
+	if part in [0, 1]:
+		_small()
+	if part in [0, 2]:
+		_big()
+	if part in [0, 3]:
+		_knocks()
+		_behind()
+		_hints()
+	# Ziel geschafft: Tickets und ein neues Ziel
+	var t: int = g.save["tickets"]
+	goal("freddy")
+	g.tally("freddy")
+	check(g.save["tickets"] == t + 4 and g.save["goals"]["open"].size() == 3, "Ziel bringt Tickets")
+	print("EREIGNISSE OK" if bad == 0 else "EREIGNISSE FEHLER %d" % bad)
+	quit(0 if bad == 0 else 1)
+
+
+func _small() -> void:
 	# Baustelle: Sperre, Kegel, Verkehr weicht aus
 	jumps.next(g, "works", 60.0, 7.5)
 	run(0.1)
@@ -228,7 +249,8 @@ func _run() -> void:
 	var a := goal("cones")
 	jumps.next(g, "works", 22.0, 6.4)
 	go(20.0)
-	run(1.6)
+	hold(20.0, 0.9, 6.4)
+	run(0.7)
 	check(a[2] >= 1, "Kegel zählen (%d)" % a[2])
 	check(g.damage.max() > 0, "Wer in die Baustelle fährt, hat einen Schaden")
 	# Blitzer
@@ -284,6 +306,7 @@ func _run() -> void:
 		quiet()
 		go(20.0)
 		jumps.to(g, g.s + 30.0, 4.0)
+		jumps.off_rails(g)
 		go(20.0)
 		var o: Dictionary = g.traffic.spawn("normal", g.s + 60.0, 4.0 - g._half().x - Cars.TYPES["hatch"]["half"].x - 0.55, 14.0, -1, "hatch")
 		o["goal"] = o["lat"]
@@ -312,6 +335,7 @@ func _run() -> void:
 		run(2.0)
 		return before - g.fuel
 	jumps.to(g, g.s + 100.0, 4.0)
+	jumps.off_rails(g)
 	var thirst: float = use.call()
 	g.setup["tank"] = "tank"
 	var less: float = use.call()
@@ -333,6 +357,7 @@ func _run() -> void:
 		a = goal(kind)
 		g.weather.set_weather(kind)
 		jumps.to(g, g.s + 150.0, 4.0)
+		jumps.off_rails(g)
 		var x := 0.0
 		for n in 8:
 			go(20.0)
@@ -374,7 +399,8 @@ func _run() -> void:
 	g.job = ["photo", 0, 0, -1]
 	jumps.next(g, "cams", 40.0, 5.0)
 	go(27.0)
-	run(1.7)
+	hold(27.0, 1.5, 5.0)
+	run(0.2)
 	var pic: Array = g._items.filter(func(it: Dictionary) -> bool: return it["kind"] == "photo")
 	check(pic.size() == 1, "Foto fliegt herein")
 	if pic.size() == 1:
@@ -389,17 +415,6 @@ func _run() -> void:
 		g.act("give", [float(pic[0]["id"])])
 		g.held = {}
 		check(g.jobs_done == done + 1, "Foto abgegeben")
-	_big()
-	_knocks()
-	_behind()
-	_hints()
-	# Ziel geschafft: Tickets und ein neues Ziel
-	var t: int = g.save["tickets"]
-	goal("freddy")
-	g.tally("freddy")
-	check(g.save["tickets"] == t + 4 and g.save["goals"]["open"].size() == 3, "Ziel bringt Tickets")
-	print("EREIGNISSE OK" if bad == 0 else "EREIGNISSE FEHLER %d" % bad)
-	quit(0 if bad == 0 else 1)
 
 
 ## Stöße durch andere Autos: spürbar, aber das Auto fliegt nicht davon.
@@ -471,11 +486,13 @@ func _behind() -> void:
 		var hit := false
 		for n in 360:
 			if n == 0:
-				jumps.to(g, g.s + 60.0, k[2])
+				jumps.straight(g, k[2])
 				g.state = 2
 				go(k[1])
 				c = g.traffic.spawn(k[5], g.s + k[3], 2.1 if k[6] == "cut" else k[2], k[4], 1, "sedan")
 				c["alt"] = false
+				# Raser schlängeln zufällig, für den Vergleich immer gleich.
+				c["phase"] = 1.2
 				g.traffic.careless = k[8]
 				g.traffic._excuse = 0.0
 			g.track.obstacles.clear()

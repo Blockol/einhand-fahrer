@@ -69,14 +69,16 @@ class Path:
 	var dirt := PackedFloat32Array()      # Naturweg statt Asphalt, 0 bis 1
 	var cut := PackedFloat32Array()       # wie weit das Gelände hier auf deep eingeebnet ist, 0 bis 1
 	var deep := PackedFloat32Array()
-	var mark := PackedByteArray()         # 1 Leitplanke fehlt beidseits, 2 Holzbrücke, 3 Bachbett
+	var mark := PackedByteArray()         # 1 Leitplanke fehlt beidseits, 2 Holzbrücke, 3 Bachbett, 4 Gleise, 5 Aquädukt, 6 Plattform darauf
 	var slim := PackedFloat32Array()      # halbe Breite, wo die Straße schmaler ist, sonst 0
 	var brink := PackedFloat32Array()     # Höhe der Gabelachse gegenüber der Straße
+	var rail := -1                        # Wegpunkt der Gabelung, hinter der dieser Ast auf alten Gleisen weiterführt
 
 	func copy() -> Path:
 		var p := Path.new()
 		for key: String in ["pos", "head", "biome", "color", "zone", "hills", "edge", "gap", "inner", "curve", "roof", "lake", "level", "dirt", "brink", "cut", "deep", "mark", "slim"]:
 			p.set(key, get(key).duplicate())
+		p.rail = rail
 		return p
 
 var main := Path.new()
@@ -103,8 +105,25 @@ var perils: Array[Dictionary] = []
 ## Platz in Wegpunkten samt Anlauf und Anlauf, auf dem die Straße gerade und eben wird.
 const PERILS := {"rail": [28, 16], "ford": [27, 16], "bridge": [40, 16], "cows": [28, 14], "slide": [46, 0], "twist": [16, 0], "load": [44, 0], "mist": [42, 0]}
 const BRIDGE := 12
+## Gleisstrecke, gezählt ab der Gabelung: Tunnel, Aquädukt mit Plattform in der Mitte, zweiter Tunnel, wieder Straße.
+const RAIL_ON := 30
+const RAIL_TUNNEL := 62
+const RAIL_HIGH := 100
+const RAIL_REST := 152
+const RAIL_LOW := 214
+const RAIL_OUT := 232
+const RAIL_END := 250
+const RAIL_WIDE := 2.6
+const DECK := 2.1
+const DEPTH := 58.0
 var _quiet := -1
 var _next_wave := -1
+## Enges Straßenstück: erster und letzter Wegpunkt.
+var _slim_from := -1
+var _slim_until := -1
+var _forks := 0
+var _last_rail := 0
+var vista: Vista
 var _was_shore := false
 var _next_extra := 80
 var _recent: Array[String] = []
@@ -158,7 +177,7 @@ func setup(seed_value: int) -> void:
 	_noise.fractal_octaves = 3
 	# Jede Fahrt beginnt woanders. Alles hängt am Startwert, damit es bei allen gleich ist.
 	var first: int = [Biome.DESERT, Biome.DESERT, Biome.CANYON, Biome.SNOW, Biome.FOREST, Biome.FOREST, Biome.SAKURA, Biome.SAKURA][_rng.randi() % 8]
-	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": first, "bleft": 230, "wind": 0, "turn": 1.0, "wait": -1, "lake": 0, "shore": 0.0, "lside": 1.0, "level": 0.0, "pos": Vector3.ZERO, "head": 0.0}
+	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": first, "bleft": 230, "wind": 0, "turn": 1.0, "wait": -1, "lake": 0, "shore": 0.0, "lside": 1.0, "level": 0.0, "plan": [], "to": null, "rate": 0.0011, "moods": ["hairpin", "narrow"], "pos": Vector3.ZERO, "head": 0.0}
 	while main.pos.size() < 230:
 		_grow()
 
@@ -201,6 +220,9 @@ func _grow() -> void:
 	if alt != null and i < fork_at + FORK_LEN:
 		_grow_fork(i)
 		return
+	if _state.get("rail", -1) >= 0:
+		_grow_tracks(i)
+		return
 	if i > _fork_free and i >= _next_fork and i > _lot_until + 10:
 		_start_fork(i)
 		return
@@ -213,13 +235,13 @@ func _grow() -> void:
 	# Tunnel nur mit Abstand zu Rastplätzen und Weggabelungen.
 	if i >= _next_tunnel and i > _fork_free and not lot and i > _lot_until + 12:
 		var long := _rng.randi_range(26, 52)
-		if i + long + 14 < mini(_next_station, _next_fork) and _state["biome"] != Biome.DESERT and _state["wait"] < 0 and _state["lake"] <= 0 and i > _bay_from + BAY + 6:
+		if i + long + 14 < mini(_next_station, _next_fork) and _state["biome"] != Biome.DESERT and absf(_state["curve"]) < 0.016 and _state["wait"] < 0 and _state["lake"] <= 0 and i > _bay_from + BAY + 6:
 			_tunnel_until = i + long
 			_next_tunnel = i + long + _rng.randi_range(150, 330)
 		else:
 			_next_tunnel = i + 12
 	if i >= _next_bay and i > _fork_free and not lot and i > _lot_until + 14 and i > _tunnel_until + 6:
-		if i + BAY + 10 < mini(_next_station, _next_fork):
+		if i + BAY + 10 < mini(_next_station, _next_fork) and absf(_state["curve"]) < 0.010:
 			_bay_from = i
 			_next_bay = i + _rng.randi_range(120, 210)
 			# Der Laden steht immer für sich, dazwischen kommen Automaten und leere Buchten mit Picknicktisch.
@@ -241,7 +263,10 @@ func _grow() -> void:
 		_state["tgrade"] = 0.0
 		_state["grade"] *= 0.80
 		_state["wind"] = 0
+	_state["at"] = i
 	_advance(main, _state, lot, bay or quiet)
+	if i <= _slim_until:
+		main.slim[i] = lerpf(5.2, EDGE, 1.0 - smoothstep(0.0, 1.0, clampf(minf(i - _slim_from, _slim_until - i) / 8.0, 0.0, 1.0)))
 	if quiet:
 		main.gap[i] = 0
 		_form(i)
@@ -316,6 +341,9 @@ func _add_extra(i: int) -> void:
 		if lead > 0:
 			_quiet = i + room
 		hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 6) * STEP)
+	if kind in ["works", "ramp", "rock", "deer"]:
+		# Kein Hindernis mitten in einer Kehre.
+		_quiet = maxi(_quiet, i + room)
 	match kind:
 		"works":
 			works.append({"i": i, "len": 14, "built": false})
@@ -340,7 +368,7 @@ func _room(kind: String) -> int:
 func _fits(kind: String, i: int) -> bool:
 	var room := _room(kind)
 	var big := PERILS.has(kind)
-	if main.lake[i] != 0.0 or i + room >= mini(_next_fork, _next_station) or absf(main.curve[i]) > {"works": 0.011, "ramp": 0.008}.get(kind, 1.0):
+	if main.lake[i] != 0.0 or i + room >= mini(_next_fork, _next_station) or absf(main.curve[i]) > {"works": 0.011, "ramp": 0.008}.get(kind, 0.016):
 		return false
 	if kind in ["works", "ramp"] and (i < _lot_until + 24 or i < _bay_from + BAY + 22):
 		return false
@@ -411,6 +439,17 @@ func _advance(p: Path, s: Dictionary, straight := false, calm := false) -> void:
 	s["left"] -= 1
 	s["wind"] -= 1
 	var winding: bool = s["wind"] > 0
+	var flat: bool = s["wait"] >= 0 or s["lake"] > 0
+	if winding or straight:
+		s["plan"] = []
+		s["to"] = null
+	if s.get("to") != null:
+		# Eine Kehre endet nach ihrem Winkel, nicht nach ihrer Länge. Das Ausdrehen zählt schon mit.
+		var left: float = (s["to"] - s["head"]) * s["turn"]
+		s["left"] = 2
+		if left <= s["curve"] * s["curve"] / (2.0 * s["rate"]) * STEP + 0.02:
+			s["to"] = null
+			s["left"] = 0
 	if s["left"] <= 0:
 		if winding:
 			# Serpentinen: enge Kurven im Wechsel nach links und rechts.
@@ -418,21 +457,26 @@ func _advance(p: Path, s: Dictionary, straight := false, calm := false) -> void:
 			s["turn"] = -s["turn"]
 			s["target"] = s["turn"] / _rng.randf_range(55.0, 80.0)
 		else:
-			s["left"] = _rng.randi_range(12, 40)
-			var k := 1.0 / _rng.randf_range(75.0, 300.0) * (1.0 if _rng.randf() < 0.5 else -1.0)
-			if _rng.randf() < 0.18:
-				k = 0.0
-			# Nie so weit drehen, dass die Straße sich selbst kreuzt.
-			if absf(s["head"]) > 0.6:
-				k = -signf(s["head"]) * absf(k)
-			s["target"] = k
-	if absf(s["head"]) > 0.95 and signf(s["target"]) == signf(s["head"]):
+			if s["plan"].is_empty():
+				_plan(s, flat)
+			var step: Dictionary = s["plan"].pop_front()
+			s["rate"] = step.get("rate", 0.0011)
+			s["left"] = step.get("n", 1)
+			s["to"] = step.get("to")
+			s["target"] = step.get("k", 0.0)
+			if s["to"] != null:
+				s["turn"] = 1.0 if s["to"] > s["head"] else -1.0
+				s["target"] = s["turn"] / step["r"]
+	# Nie so weit drehen, dass die Straße sich selbst kreuzt.
+	if absf(s["head"]) > (0.95 if winding else 1.3) and signf(s["target"]) == signf(s["head"]):
 		s["target"] = -s["target"]
 		s["turn"] = signf(s["target"])
+		s["to"] = null
+		s["left"] = mini(s["left"], 12)
 	if straight:
 		s["wait"] = -1
 		s["lake"] = 0
-	s["curve"] = 0.0 if straight else move_toward(s["curve"], 0.0 if calm else s["target"], 0.0022 if winding or absf(s["head"]) > 0.95 else 0.0011)
+	s["curve"] = 0.0 if straight else move_toward(s["curve"], 0.0 if calm else s["target"], 0.0022 if winding else maxf(s["rate"], absf(s["curve"]) * 0.14 if calm or absf(s["target"]) < absf(s["curve"]) else 0.0))
 	# Lange, gleichmäßige Steigungen statt vieler kleiner Hügel, dazwischen bleibt es eben.
 	s["gleft"] -= 1
 	if s["gleft"] <= 0:
@@ -470,13 +514,114 @@ func _advance(p: Path, s: Dictionary, straight := false, calm := false) -> void:
 		s["lake"] -= 1
 		if s["lake"] == 0:
 			s["wait"] = -1
+	# Kuppen: kurze Wellen, über die man mit Tempo abhebt.
+	s["hump"] = maxi(s.get("hump", 0) - 1, 0)
+	var bumpy: bool = s["hump"] > 0 and not flat and not straight and not calm and not winding
+	s["swell"] = move_toward(s.get("swell", 0.0), 0.13 if bumpy else 0.0, 0.012 if bumpy else 0.03)
+	s["roll"] = s.get("roll", 0.0) + TAU / 16.0 if s["swell"] > 0.0 else 0.0
 	s["bleft"] -= 1
 	if s["bleft"] <= 0 and not straight:
 		s["biome"] = _other_biome(s["biome"])
 		s["bleft"] = _rng.randi_range(230, 420)
 	s["head"] += s["curve"] * STEP
-	s["pos"] += dir(s["head"]) * STEP + Vector3.UP * s["grade"] * STEP
+	s["pos"] += dir(s["head"]) * STEP + Vector3.UP * (s["grade"] + sin(s["roll"]) * s["swell"]) * STEP
 	_push(p, s)
+
+
+## Die nächsten Kurven. Jeder Abschnitt hat ein eigenes Fahrgefühl und kommt nie zweimal hintereinander.
+## straight Vollgas, sweep weite Bögen, esses schnelles Links-rechts, hairpin Kehren, corner scharfe Ecke, tighten wird immer enger,
+## crest Kuppen, narrow enges Stück, drift gemütliche Landstraße. Je weiter die Fahrt, desto enger und häufiger die schweren.
+func _plan(s: Dictionary, flat: bool) -> void:
+	var i: int = s.get("at", 0)
+	var far := clampf(i / 2600.0, 0.0, 1.0)
+	var biome: int = s["biome"]
+	var loose := (1.3 if biome == Biome.SNOW else 1.0) * lerpf(1.25, 0.95, far)
+	var odds := {"straight": 1.0, "sweep": 1.0, "drift": 0.8, "esses": 1.0 + far * 0.5, "corner": 0.6 + far * 0.6, "tighten": 0.6 + far * 0.5, "hairpin": 0.5 + far * 0.7, "crest": 0.9, "narrow": 0.6}
+	match biome:
+		Biome.DESERT:
+			odds["straight"] = 1.8
+			odds["crest"] = 1.5
+			odds["hairpin"] *= 0.4
+		Biome.CANYON:
+			odds["hairpin"] *= 1.7
+			odds["tighten"] *= 1.5
+			odds["crest"] = 0.3
+		Biome.FOREST:
+			odds["esses"] *= 1.5
+			odds["narrow"] = 1.1
+		Biome.SAKURA:
+			odds["sweep"] = 1.6
+	var clear := mini(_next_station, _next_fork) - i
+	if flat:
+		for id: String in ["esses", "corner", "tighten", "hairpin", "crest", "narrow"]:
+			odds.erase(id)
+	if clear < 62 or s.get("rough", 0) > 0 or i < 120:
+		odds.erase("narrow")
+	# Dicht vor Rastplatz und Gabelung keine Kehre mehr anfangen, und die Fahrt beginnt sanft.
+	if mini(_next_station, _next_fork) - i < 45 or i < 90:
+		for id: String in ["hairpin", "corner", "tighten"]:
+			odds.erase(id)
+	for id: String in s.get("moods", []):
+		odds.erase(id)
+	var all := 0.0
+	for id: String in odds:
+		all += odds[id]
+	var pick := _rng.randf() * all
+	var mood := "drift"
+	for id: String in odds:
+		pick -= odds[id]
+		if pick <= 0.0:
+			mood = id
+			break
+	s["moods"] = (s.get("moods", []) + [mood]).slice(-3)
+	s["mood"] = mood
+	# Erste Richtung: lieber dorthin, wo die Straße wieder geradeaus führt.
+	var way := 1.0 if _rng.randf() < 0.5 else -1.0
+	if absf(s["head"]) > 0.35:
+		way = -signf(s["head"])
+	var plan: Array = []
+	match mood:
+		"straight":
+			plan = [{"to": clampf(s["head"] * 0.4, -0.5, 0.5), "r": 160.0}, {"k": way / _rng.randf_range(900.0, 2000.0), "n": _rng.randi_range(45, 85)}]
+		"sweep":
+			for n in _rng.randi_range(1, 3):
+				plan.append({"k": way / _rng.randf_range(130.0, 210.0), "n": _rng.randi_range(26, 44)})
+				way = -way
+		"esses":
+			for n in _rng.randi_range(4, 7):
+				plan.append({"k": way / (_rng.randf_range(58.0, 88.0) * loose), "n": _rng.randi_range(9, 14), "rate": 0.0036})
+				way = -way
+		"hairpin":
+			for n in _rng.randi_range(2, 4):
+				plan.append({"to": way * _rng.randf_range(0.95, 1.2), "r": _rng.randf_range(27.0, 36.0) * loose, "rate": 0.0062})
+				plan.append({"n": _rng.randi_range(7, 16), "rate": 0.005})
+				way = -way
+			plan.append({"to": way * _rng.randf_range(0.0, 0.3), "r": 60.0, "rate": 0.004})
+		"corner":
+			plan = [{"n": _rng.randi_range(12, 22)}, {"to": way * _rng.randf_range(0.9, 1.2), "r": _rng.randf_range(28.0, 38.0) * loose, "rate": 0.0062}, {"n": _rng.randi_range(12, 26)}]
+		"tighten":
+			for d: Array in [[190.0, 9], [105.0, 9], [56.0 * loose, 10]]:
+				plan.append({"k": way / d[0], "n": d[1], "rate": 0.002})
+			plan.append({"n": 8, "rate": 0.003})
+		"crest":
+			s["hump"] = _rng.randi_range(40, 72)
+			plan = [{"k": way / _rng.randf_range(350.0, 800.0), "n": s["hump"]}]
+		"narrow":
+			var n := _rng.randi_range(34, 48)
+			_slim_from = i
+			_slim_until = i + n
+			for key: String in ["_next_hazard", "_next_flock", "_next_fall", "_next_extra", "_next_bay", "_next_tunnel"]:
+				set(key, maxi(get(key), i + n + 6))
+			hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 4) * STEP)
+			_spill_end = mini(_spill_end, i)
+			for q in 3:
+				plan.append({"k": way / (_rng.randf_range(75.0, 130.0) * loose), "n": n / 3, "rate": 0.0025})
+				way = -way
+		_:
+			for n in 3:
+				plan.append({"k": (0.0 if _rng.randf() < 0.18 else way / _rng.randf_range(90.0, 300.0)), "n": _rng.randi_range(12, 30)})
+				way = 1.0 if _rng.randf() < 0.5 else -1.0
+	s["plan"] = plan
 
 
 func _push(p: Path, s: Dictionary) -> void:
@@ -508,7 +653,7 @@ func _push(p: Path, s: Dictionary) -> void:
 	s["rough"] = maxi(rough - 1, 0)
 	p.dirt.append(move_toward(p.dirt[n - 1] if n > 0 else 0.0, 1.0 if rough > 0 else 0.0, 0.125))
 	# Im Canyon fehlen ab und zu Stücke der Leitplanke am Abgrund.
-	p.gap.append(1 if b == Biome.CANYON and p.hills[n].y < -20.0 and posmod(n * 7 + _noise.seed, 61) < 5 else 0)
+	p.gap.append(1 if b == Biome.CANYON and p.hills[n].y < -20.0 and posmod(n * 7 + _noise.seed, 61) < 5 and absf(s["curve"]) < 0.012 else 0)
 
 
 func _other_biome(b: int) -> int:
@@ -516,19 +661,27 @@ func _other_biome(b: int) -> int:
 
 
 ## Charakter eines Astes hinter einer Weggabelung, so steht er auch auf dem Schild.
-const STYLES := {"tunnel": "TUNNEL", "curvy": "KURVEN", "lake": "SEE", "steep": "TALFAHRT", "plain": "LANDSTRASSE", "offroad": "NATURWEG"}
+const STYLES := {"tunnel": "TUNNEL", "curvy": "KURVEN", "lake": "SEE", "steep": "TALFAHRT", "plain": "LANDSTRASSE", "offroad": "NATURWEG", "rails": "GLEISE"}
 
 
 ## Vier Formen: symmetrisch, Abzweig nach einer Seite, weites Y, oder beide Äste schwenken zur selben Seite.
 func _start_fork(i: int) -> void:
 	fork_at = i
 	_fork_free = i + FORK_LEN + AHEAD + 5
+	main.rail = -1
 	alt = main.copy()
-	_alt_state = _state.duplicate()
+	_alt_state = _state.duplicate(true)
+	# Spätestens an jeder dritten Gabelung führt ein Ast auf die alten Gleise.
+	_forks += 1
+	var rails := 0.0
+	if _forks - _last_rail > 1 or _last_rail == 0:
+		if _rng.randf() < 0.5 or _forks - _last_rail >= 2:
+			_last_rail = _forks
+			rails = 1.0 if _rng.randf() < 0.5 else -1.0
 	var here: int = _state["biome"]
 	var wild := here in [Biome.SNOW, Biome.FOREST]
 	var same := _rng.randf() < 0.6
-	var off := same and wild and _rng.randf() < 0.5
+	var off := same and wild and _rng.randf() < 0.5 and rails == 0.0
 	var shape := 1 if off else _rng.randi_range(0, 3)
 	# 1 = nach links. Lieber dorthin abknicken, wo die Straße wieder geradeaus führt.
 	var turn := 1.0 if _rng.randf() < 0.5 else -1.0
@@ -552,6 +705,10 @@ func _start_fork(i: int) -> void:
 		s["lake"] = 0
 		s["wind"] = 0
 		s["rough"] = 0
+		s["plan"] = []
+		s["to"] = null
+		s["hump"] = 0
+		s["swell"] = 0.0
 		s["bleft"] = _rng.randi_range(260, 420)
 		var pool: Array = ["tunnel", "curvy", "lake", "steep", "plain"]
 		if s["biome"] == Biome.DESERT:
@@ -562,6 +719,9 @@ func _start_fork(i: int) -> void:
 		s["style"] = pool[_rng.randi() % pool.size()]
 		if off and s["side"] == -turn:
 			s["style"] = "offroad"
+		if rails == s["side"]:
+			s["style"] = "rails"
+			s["bleft"] = 400
 		used = s["style"]
 	# Gedachte Mittellinie: Sie trennt das Gelände der beiden Äste und darf selbst abbiegen.
 	_mid = PackedVector3Array([main.pos[i - 1]])
@@ -592,7 +752,12 @@ func _grow_fork(i: int) -> void:
 		s["pos"] += dir(s["head"]) * STEP + Vector3.UP * s["grade"] * STEP
 		if style == "offroad" and n == 14:
 			s["rough"] = _rng.randi_range(130, 175)
+		if style == "rails" and n == 22:
+			s["rough"] = RAIL_END - 10 - n
+			p.rail = fork_at
 		_push(p, s)
+		if style == "rails":
+			_lay_tracks(p, i, n)
 		p.gap[i] = 0
 		if style == "tunnel" and n >= 54 and n < 84:
 			p.roof[i] = 1
@@ -609,6 +774,53 @@ func _grow_fork(i: int) -> void:
 		_next_station = maxi(_next_station, i + 40)
 		_next_fork = i + _rng.randi_range(380, 620)
 		_next_hazard = i + 20
+
+
+## Breite und Art der Gleisstrecke an dieser Stelle.
+func _lay_tracks(p: Path, i: int, n: int) -> void:
+	if n >= 23:
+		p.slim[i] = lerpf(EDGE, RAIL_WIDE, smoothstep(23.0, 36.0, n)) if n < RAIL_OUT + 3 else lerpf(RAIL_WIDE, EDGE, smoothstep(RAIL_OUT + 3.0, RAIL_END, n))
+	p.hills[i] = p.hills[i].clampf(6.0, 24.0)
+	if n >= RAIL_ON and n < RAIL_END - 8:
+		p.mark[i] = 4
+	if n >= RAIL_TUNNEL and n < RAIL_HIGH or n >= RAIL_LOW and n < RAIL_OUT:
+		p.roof[i] = 1
+	if n >= RAIL_HIGH and n < RAIL_LOW:
+		p.cut[i] = 1.0
+		p.deep[i] = -DEPTH
+		p.mark[i] = 5
+		p.slim[i] = DECK
+		var d := mini(n - RAIL_REST, RAIL_REST + 10 - n)
+		if d >= 0:
+			p.slim[i] = lerpf(DECK, 5.4, smoothstep(0.0, 3.0, d))
+			p.mark[i] = 6
+
+
+## Die Gleisstrecke nach der Gabelung: Tunnel, Aquädukt, Tunnel und zurück auf die Straße.
+func _grow_tracks(i: int) -> void:
+	var s := _state
+	var n: int = i - s["rail"]
+	var bend := cos((n - RAIL_HIGH) * 0.055) / 420.0 if n >= RAIL_HIGH and n < RAIL_LOW else 0.0
+	s["curve"] = move_toward(s["curve"], bend, 0.0011)
+	s["grade"] = move_toward(s["grade"], 0.0, 0.01)
+	s["head"] += s["curve"] * STEP
+	s["pos"] += dir(s["head"]) * STEP + Vector3.UP * s["grade"] * STEP
+	_push(main, s)
+	main.gap[i] = 0
+	_lay_tracks(main, i, n)
+	if n >= RAIL_END:
+		s["rail"] = -1
+		s["left"] = 14
+		s["target"] = 0.0
+		s["gleft"] = 30
+		s["tgrade"] = 0.0
+		s["bleft"] = _rng.randi_range(200, 380)
+		_next_hazard = maxi(_next_hazard, i + 24)
+
+
+## Liegt zwischen diesen Streckenmetern die Gleisstrecke? Dort fährt außer den Spielern niemand.
+func on_rails(from: float, to: float) -> bool:
+	return main.rail >= 0 and to > (main.rail + 16) * STEP and from < (main.rail + RAIL_END + 2) * STEP
 
 
 ## So geht es nach der Gabelung weiter, damit die Wahl einen Unterschied macht.
@@ -631,6 +843,8 @@ func _set_off(s: Dictionary) -> void:
 		"steep":
 			s["gleft"] = 34
 			s["tgrade"] = -0.18
+		"rails":
+			s["rail"] = fork_at
 		"offroad":
 			s["wind"] = s["rough"]
 			s["left"] = 0
@@ -804,6 +1018,10 @@ func swap() -> void:
 	var st := _state
 	_state = _alt_state
 	_alt_state = st
+	if main.rail >= 0 and main.rail == fork_at:
+		# Was für den anderen Ast schon ausgestreut war, läge sonst auf den Gleisen.
+		hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < fork_at * STEP)
+		_spill_end = -1
 
 
 func shift(offset: Vector3) -> void:
@@ -817,6 +1035,8 @@ func shift(offset: Vector3) -> void:
 			n.position += offset
 	for i in _mid.size():
 		_mid[i] += offset
+	if vista:
+		vista.position += offset
 	for o in obstacles:
 		o["pos"] += offset
 	for st: Dictionary in [_state, _alt_state]:
@@ -832,6 +1052,7 @@ func update(s: float, all := false) -> void:
 		_grow()
 	var first := maxi(here - 25, 0) / ROWS
 	var last := (here + VIEW) / ROWS
+	first = _show_heights(here, first, all)
 	for key: int in _chunks.keys():
 		if key < first - 1:
 			_chunks[key].queue_free()
@@ -872,6 +1093,32 @@ func update(s: float, all := false) -> void:
 			_finish()
 
 
+## Auf dem Aquädukt sieht man weit: Das Tal wird im Tunnel davor gebaut, und der Berg dahinter bleibt stehen.
+func _show_heights(here: int, first: int, all: bool) -> int:
+	for d: Array in [[main, _chunks], [alt, _alt_chunks]]:
+		if d[0] and d[0].rail >= 0 and here < d[0].rail + RAIL_OUT:
+			# Von der Straße aus darf man noch nichts davon sehen, dort kann der andere Ast liegen.
+			var on: bool = d[0] == main and here >= main.rail + RAIL_TUNNEL + 18
+			for key: int in d[1]:
+				if key * ROWS >= d[0].rail + RAIL_HIGH - ROWS:
+					d[1][key].visible = on
+	var n := here - main.rail
+	if main.rail < 0 or n < RAIL_TUNNEL + 12 or n > RAIL_OUT - 4:
+		if vista:
+			vista.queue_free()
+			vista = null
+		return first
+	if vista == null and main.pos.size() > main.rail + RAIL_HIGH:
+		var i := main.rail + RAIL_HIGH
+		vista = Vista.new()
+		vista.transform = Transform3D(Basis(Vector3.UP, main.head[i]), main.pos[i])
+		add_child(vista)
+		vista.setup(self, main.biome[i], _noise, hash([_noise.seed, main.rail]))
+	if vista and all:
+		vista.finish()
+	return mini(first, (main.rail + RAIL_TUNNEL + 20) / ROWS)
+
+
 func _finish() -> void:
 	for job in _jobs:
 		if is_instance_valid(job[0]) and not job[0].is_queued_for_deletion():
@@ -901,7 +1148,9 @@ func _height(p: Path, i: int, sgn: float, dist: float) -> float:
 func _ground(p: Path, i: int, sgn: float, dist: float) -> float:
 	if p.roof[i]:
 		# Der Berg über dem Tunnel.
-		return ROOF + smoothstep(0.0, 60.0, dist) * 14.0 + (_noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) + 0.5) * 3.0 * smoothstep(0.0, 14.0, dist)
+		# Am Aquädukt läuft er zur Seite hin aus und geht in die Hänge des Tals über.
+		var fade := smoothstep(55.0, 140.0, dist + _noise.get_noise_2d(i * 9.0, sgn * 300.0) * 30.0) * 62.0 if p.mark[i] == 4 else 0.0
+		return ROOF - fade + smoothstep(0.0, 60.0, dist) * 14.0 + (_noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) + 0.5) * 3.0 * smoothstep(0.0, 14.0, dist)
 	var h := p.hills[i].x if sgn < 0.0 else p.hills[i].y
 	var n := _noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) * 0.5 + 0.5
 	if p.lake[i] * sgn > 0.0:
@@ -960,6 +1209,10 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 	if p.lake[i0] != 0.0 or p.lake[i0 + ROWS - 1] != 0.0:
 		steps.append(func() -> void: _add_reeds(p, i0, p.pos[i0], rng, lists))
 	steps.append(func() -> void: _build_wires(root, p, i0, p.pos[i0]))
+	steps.append(func() -> void: _build_warnings(root, p, i0, p.pos[i0]))
+	if range(i0, i0 + ROWS).any(func(k: int) -> bool: return p.mark[k] >= 4):
+		for from: int in [0, ROWS / 2]:
+			steps.append(func() -> void: Tracks.build(root, p, i0 + from, ROWS / 2, p.pos[i0]))
 	steps.append(func() -> void: _plant(root, lists))
 	for step in steps:
 		_jobs.append([root, step, i0])
@@ -1038,7 +1291,7 @@ func _build_rail(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool, 
 			continue
 		if p.dirt[i] > 0.4:
 			continue
-		if (sgn > 0.0 and p.gap[i]) or p.roof[i] or p.mark[i] in [1, 2]:
+		if (sgn > 0.0 and p.gap[i]) or p.roof[i] or p.mark[i] in [1, 2, 4, 5, 6]:
 			continue
 		var ra := a + right * (ea + sgn * 0.15)
 		var rb := c + right2 * (eb + sgn * 0.15)
@@ -1132,12 +1385,16 @@ func _build_terrain(root: Node3D, p: Path, first: int, origin: Vector3, sgn: flo
 			# Am Beginn einer Gabelung gehört diese Seite dem anderen Ast.
 			var here := mini(i0 + r - 1, p.pos.size() - 2)
 			var opens := signf(p.inner[here + 1]) == sgn and p.inner[here] == 0.0
-			if r <= count and c < n - 1 and not opens:
+			# Neben dem Aquädukt liegt nur die Steilwand an beiden Enden, das Tal baut Vista.
+			var high := p.mark[here] >= 5 and p.mark[here + 1] >= 5
+			if r <= count and c < n - 1 and not opens and not high:
 				var v := (r - 1) * n + c
 				var q := [v, v + n, v + 1, v + 1, v + n, v + n + 1]
 				if sgn < 0.0:
 					q = [v, v + 1, v + n, v + 1, v + n + 1, v + n]
 				indices.append_array(PackedInt32Array(q))
+	if indices.is_empty():
+		return
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -1181,6 +1438,11 @@ func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3, from: int, c
 		arch.append(Vector2(-cos(a) * (EDGE + 0.5), 3.4 + sin(a) * 4.0))
 	arch.push_front(Vector2(-EDGE - 0.5, -0.3))
 	arch.append(Vector2(EDGE + 0.5, -0.3))
+	# Der alte Bahntunnel ist nur halb so groß.
+	var slim := p.mark[i0 + from] >= 4 or p.mark[i0 + from + count - 1] >= 4
+	if slim:
+		for n in arch.size():
+			arch[n] = Vector2(arch[n].x / (EDGE + 0.5) * (RAIL_WIDE + 0.5), arch[n].y if arch[n].y < 0.0 else 2.2 + (arch[n].y - 3.4) * 0.75)
 	for r in range(from, from + count):
 		var i := i0 + r
 		if not p.roof[i]:
@@ -1206,12 +1468,12 @@ func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3, from: int, c
 		# Schmutziger Farbstreifen und Kabelrohr an der Wand
 		for sgn: float in [-1.0, 1.0]:
 			k.use(Kit.PAINT, 0.5, 0.0)
-			var x := (EDGE + 0.46) * sgn
+			var x := (arch[-1].x - 0.04) * sgn
 			k.quad(a + ra * x + Vector3.UP * 1.0, b + rb * x + Vector3.UP * 1.0, b + rb * x + Vector3.UP * 1.35, a + ra * x + Vector3.UP * 1.35, Color(0.62, 0.42, 0.10), a + ra * x * 2.0)
 			k.use(Kit.METAL, 0.5, 0.0).rod(a + ra * x * 0.99 + Vector3.UP * 3.2, b + rb * x * 0.99 + Vector3.UP * 3.2, 0.07, Color(0.30, 0.29, 0.27), 6)
 		if i % 4 == 0:
-			for sgn: float in [-1.0, 1.0]:
-				var foot := a + ra * 5.4 * sgn + Vector3.UP * 6.25
+			for sgn: float in ([0.0] if slim else [-1.0, 1.0]):
+				var foot := a + ra * 5.4 * sgn + Vector3.UP * (4.85 if slim else 6.25)
 				k.use(Kit.METAL, 0.4, 0.02).box(foot + Vector3.UP * 0.12, Vector3(0.5, 0.14, 1.5), Color(0.24, 0.23, 0.21), Vector3(0, p.head[i], 0))
 				lamp.box(foot, Vector3(0.34, 0.1, 1.3), Color(1.0, 0.74, 0.38), Vector3(0, p.head[i], 0))
 		if i % 5 == 0:
@@ -1393,7 +1655,7 @@ func _add_trees(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, l
 		# Kirschbäume säumen die Straße dicht wie eine Allee.
 		var d := 3.0 + pow(rng.randf(), 2.0 if p.biome[i0] == Biome.SAKURA else 1.35) * 75.0
 		var hill := p.hills[i].x if sgn < 0.0 else p.hills[i].y
-		if p.cut[i] > 0.0 or p.mark[i] or p.roof[i] or p.roof[i + 1] or p.lake[i] * sgn > 0.05 or hill < 0.0 or (signf(p.inner[i]) == sgn and d + start > absf(p.inner[i]) - 3.0):
+		if p.cut[i] > 0.0 or p.mark[i] not in [0, 4] or p.roof[i] or p.roof[i + 1] or p.lake[i] * sgn > 0.05 or hill < 0.0 or (signf(p.inner[i]) == sgn and d + start > absf(p.inner[i]) - 3.0):
 			continue
 		if p.curve[i] * -sgn > 0.0 and d + start > 0.8 / absf(p.curve[i]):
 			continue
@@ -1431,9 +1693,15 @@ func _add_thicket(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator,
 	var snowy: bool = p.biome[i0] == Biome.SNOW
 	var close: Array = ["sap_snow", "sap_snow", "rock", "sap_snow", "log"] if snowy else ["shrub", "sap", "shrub", "sap", "rock", "log", "leaf"]
 	var back: Array = ["fir_snow"] if snowy else ["fir", "fir", "fir2", "pine", "leaf", "gold"]
+	if p.biome[i0] in [Biome.DESERT, Biome.CANYON]:
+		close = ["scrub", "rock", "bush", "scrub"]
+		back = ["dead", "bush", "rock"]
+	elif p.biome[i0] == Biome.SAKURA:
+		close = ["sakura_bush", "shrub", "sakura_bush", "rock"]
+		back = ["sakura", "sakura_pale"]
 	for r in ROWS:
 		var i := i0 + r
-		if p.dirt[i] < 0.4 or p.roof[i]:
+		if p.dirt[i] < 0.4 or p.roof[i] or p.mark[i] >= 5 or (p.slim[i] > 0.0 and p.mark[i] != 4):
 			continue
 		for sgn: float in [-1.0, 1.0]:
 			var e := edges(p, i)
@@ -1505,7 +1773,7 @@ func _build_wires(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
 		var i: int = i0 + r
 		var ends := []
 		for q: int in [i, i + 10]:
-			if q >= p.pos.size() or p.cut[q] > 0.0 or p.roof[q] or p.roof[maxi(q - 5, 0)] or p.hills[q].x < 0.0 or p.inner[q] != 0.0 or p.biome[q] == Biome.CANYON or absf(p.curve[q]) > 0.02:
+			if q >= p.pos.size() or p.cut[q] > 0.0 or p.slim[q] > 0.0 or p.roof[q] or p.roof[maxi(q - 5, 0)] or p.hills[q].x < 0.0 or p.inner[q] != 0.0 or p.biome[q] == Biome.CANYON or absf(p.curve[q]) > 0.02:
 				ends = []
 				break
 			var lean := sin(q * 12.9) * 0.07
@@ -1526,6 +1794,27 @@ func _build_wires(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
 				var next := from.lerp(to, t) + Vector3.DOWN * sin(t * PI) * (1.3 + x * 0.25)
 				k.rod(last, next, 0.022, Color(0.05, 0.05, 0.06), 3)
 				last = next
+	if not k.verts.is_empty():
+		k.node(root)
+
+
+## Rot-weiße Pfeiltafeln außen an engen Kurven, damit man sie früh genug sieht.
+func _build_warnings(root: Node3D, p: Path, i0: int, origin: Vector3) -> void:
+	var k := Kit.new()
+	for i in range(i0, i0 + ROWS, 2):
+		var bend := p.curve[i]
+		if absf(bend) < 1.0 / 66.0 or p.roof[i] or p.dirt[i] > 0.3 or p.cut[i] > 0.0 or p.mark[i] or p.inner[i] != 0.0 or p.edge[i] > EDGE + 0.5:
+			continue
+		# Außen: in einer Linkskurve rechts.
+		var sgn := signf(bend)
+		var e := edges(p, i)
+		var at := p.pos[i] - origin + side(p.head[i]) * (absf(e.x if sgn < 0.0 else e.y) + 0.75) * sgn
+		var turn := Basis(Vector3.UP, p.head[i] - sgn * 0.35)
+		k.use(Kit.METAL, 0.4, 0.0).rod(at - Vector3.UP * 0.6, at + Vector3.UP * 1.6, 0.045, Color(0.42, 0.43, 0.43), 6)
+		k.use(Kit.PAINT, 0.35, 0.0).box(at + Vector3.UP * 1.65, Vector3(1.75, 0.92, 0.05), Color(0.80, 0.78, 0.72), Vector3(0, p.head[i] - sgn * 0.35, 0))
+		for c in 3:
+			for v: float in [-1.0, 1.0]:
+				k.box(at + turn * Vector3((c - 1) * 0.53, 1.65 + v * 0.20, 0.035), Vector3(0.52, 0.19, 0.02), Color(0.62, 0.07, 0.05), Vector3(0, p.head[i] - sgn * 0.35, v * sgn * 0.85))
 	if not k.verts.is_empty():
 		k.node(root)
 

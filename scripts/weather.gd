@@ -35,6 +35,12 @@ var _petals := CPUParticles3D.new()
 var _bolt_t := 9.0
 var _bolt_near := 0.0
 var _bolts: Array[MeshInstance3D] = []
+## Sternschnuppe: Alter, Startpunkt am Himmel, Flugrichtung und Zeit bis zur nächsten. In der Wüste kommen ganze Schauer.
+var _star := MeshInstance3D.new()
+var _star_t := 9.0
+var _star_from := Vector3.ZERO
+var _star_way := Vector3.RIGHT
+var _star_next := 6.0
 var _top := DAY[0][0]
 var _hor := DAY[0][1]
 var _sun := DAY[0][2]
@@ -89,6 +95,13 @@ func _ready() -> void:
 		b.visible = false
 		add_child(b)
 		_bolts.append(b)
+	var k := Kit.new()
+	k.rod(Vector3.ZERO, Vector3(0, 0, 30), 0.7, Color(0.95, 0.97, 1.0), 5)
+	k.rod(Vector3(0, 0, 30), Vector3(0, 0, 75), 0.3, Color(0.50, 0.58, 0.78), 5)
+	_star.mesh = k.mesh(_bolts[0].mesh.surface_get_material(0))
+	_star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_star.visible = false
+	add_child(_star)
 	for p: CPUParticles3D in [_rain, _snow, _dust, _petals]:
 		p.emitting = false
 		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -178,6 +191,26 @@ func strike(turn: float, near: float) -> void:
 	b.visible = true
 
 
+## Nur fürs Auge, jeder sieht seine eigenen.
+func _shoot(delta: float, biome: int, cloud: float) -> void:
+	_star_t += delta
+	_star.visible = _star_t < 0.7 and daylight < 0.3
+	if _star.visible:
+		_star.position = _star_from + _star_way * _star_t * 420.0
+		_star.scale = Vector3.ONE * sin(clampf(_star_t / 0.7, 0.0, 1.0) * PI)
+	if daylight > 0.25 or cloud > 0.4:
+		return
+	_star_next -= delta
+	if _star_next > 0.0:
+		return
+	_star_next = randf_range(0.8, 3.5) if biome == Track.Biome.DESERT else randf_range(6.0, 18.0)
+	_star_t = 0.0
+	var turn := randf() * TAU
+	_star_from = Vector3(sin(turn), randf_range(0.35, 0.75), cos(turn)).normalized() * 620.0
+	_star_way = (Vector3(cos(turn), 0, -sin(turn)) * (1.0 if randf() < 0.5 else -1.0) + Vector3.DOWN * randf_range(0.25, 0.7)).normalized()
+	_star.look_at_from_position(_star_from + position, _star_from + position + _star_way, Vector3.UP)
+
+
 func set_weather(k: String) -> void:
 	kind = k
 
@@ -195,8 +228,8 @@ func shelter(boxes: Array[Transform3D]) -> void:
 
 
 ## Gibt true zurück, wenn sich das Wetter gerade geändert hat.
-## bank: Nebelbank an dieser Stelle der Straße, 0 bis 1.
-func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: bool, follow := false, bank := 0.0) -> bool:
+## bank: Nebelbank an dieser Stelle der Straße, 0 bis 1. view: Aussicht, der Dunst lichtet sich.
+func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: bool, follow := false, bank := 0.0, view := 0.0) -> bool:
 	hour = fmod(hour + delta * 24.0 / 480.0, 24.0)
 	position = pos
 	_rain.position = Vector3(0, 11, 0) + vel * 0.6
@@ -274,6 +307,7 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	if bolt > 0.0:
 		top = top.lerp(Color(0.62, 0.70, 0.92), clampf(bolt * 0.55, 0.0, 0.8))
 		hor = hor.lerp(Color(0.72, 0.78, 0.95), clampf(bolt * 0.45, 0.0, 0.7))
+	_shoot(delta, biome, cloud)
 	sun.rotation = Vector3(-maxf(arc, 0.16) * 1.0 - 0.05, 0.7 + (hour - 12.0) * 0.1, 0)
 	_sky.set_shader_parameter("top", top)
 	_sky.set_shader_parameter("horizon", hor)
@@ -291,7 +325,7 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	if strong_lamps:
 		want *= 0.72
 	_fog = lerpf(_fog, want, 1.0 - exp(-0.22 * delta))
-	env.fog_density = _fog + bank * 0.06
+	env.fog_density = _fog * lerpf(1.0, 0.27, view) + bank * 0.06
 	env.ambient_light_color = Color(0.30, 0.38, 0.56).lerp(hor.lerp(Color(0.75, 0.85, 1.0), 0.5), daylight)
 	env.ambient_light_energy = lerpf(0.66, 0.55, daylight) + bolt * 1.1
 	sun.light_energy = lerpf(0.16, 0.85, daylight) * dull * (0.75 if kind == "storm" else 1.0) + bolt * 0.9
