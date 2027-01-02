@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high"]
 
 class Line extends Object:
 	var test: Object
@@ -97,6 +97,8 @@ var watch := false
 var take_alt := true
 ## So weit (m) schlingert der Fahrer beim Lenken hin und her.
 var slalom := 0.0
+## Wie heftig der Testfahrer lenkt.
+var eager := 3.0
 ## 1 = nur Fahren, 2 = nur Unfall, Laden, Tankstelle und Ereignisse, 0 = alles. Die Hälften dürfen gleichzeitig laufen.
 var part := 0
 var bumped := -9999.0
@@ -223,7 +225,7 @@ func _steer(g: Node, delta: float) -> void:
 	var h: float = t.heading(at, side)
 	var off: float = t.project(g.pos, g.s, side).y
 	var want := wrapf(g.head - h, -PI, PI) + clampf((4.0 + sin(Coop.fake_time * 0.0025) * slalom - off) * (0.06 if slalom == 0.0 else 0.2), -0.4, 0.4)
-	var goal := clampf(want * 3.0, -2.2, 2.2)
+	var goal := clampf(want * eager, -2.2, 2.2)
 	_given = clampf((goal - g.steer) * 6.0 * delta, -5.0 * delta, 5.0 * delta)
 	# Die Hand fasst das Lenkrad wirklich an und dreht es, wie ein Spieler mit der Maus.
 	g._last_angle = 0.0
@@ -472,6 +474,74 @@ func _play() -> void:
 		_perils()
 	if part in [0, 4]:
 		_rails()
+	if part in [0, 5]:
+		_upgrades()
+
+
+## Neue Teile: Driften, Windschatten, Sprungfedern, Fahrwerk, alles vom Gast aus bedient
+func _upgrades() -> void:
+	var a := games[0]
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	var still := func() -> void:
+		a.traffic.clear()
+		a.traffic._timer = 99.0
+		a.traffic._special = 99.0
+		a._item_timer = 99.0
+		a.weather._timer = 99.0
+	heal()
+	still.call()
+	as_player(0, func(g: Node) -> void:
+		jumps.straight(g, 4.0)
+		g.setup.merge({"drift": "drift2", "spoiler": "wing2", "springs": "spring1", "chassis": "lift"}, true))
+	a.handbrake_on = true
+	calm(1.5)
+	same("Neue Teile eingebaut")
+	# Der Gast lenkt Schlangenlinien mit starkem Einschlag: Das Auto stellt sich quer, bei allen gleich.
+	a.handbrake_on = false
+	slalom = 4.0
+	eager = 9.0
+	driver = 1
+	pedal = 0
+	run(3.0)
+	watch = true
+	var most := [0.0, 0.0, 0.0]
+	for n in 80:
+		still.call()
+		heal()
+		run(0.1)
+		for i in 3:
+			most[i] = maxf(most[i], absf(games[i]._slant()))
+	watch = false
+	check(most.min() > 0.12 and absf(most[1] - most[0]) < 0.2 and absf(most[2] - most[0]) < 0.2, "Driften sieht verschieden aus %s" % [most])
+	smooth("Driften")
+	slalom = 0.0
+	eager = 3.0
+	a.handbrake_on = false
+	calm()
+	same("Nach dem Driften")
+	# Springen und Umschalten durch einen Gast
+	heal()
+	as_player(0, func(g: Node) -> void: jumps.straight(g, 4.0))
+	run(0.6)
+	still.call()
+	var top := [0.0, 0.0, 0.0]
+	as_player(1, func(g: Node) -> void: g.act("ride"))
+	for n in 30:
+		as_player(0, func(g: Node) -> void:
+			g.head = g.track.heading(g.s)
+			g.vel = Track.dir(g.head) * 16.0)
+		if n == 8:
+			as_player(1, func(g: Node) -> void: g.act("hop"))
+		run(0.1)
+		for i in 3:
+			top[i] = maxf(top[i], games[i]._hop)
+	check(top.min() > 1.0, "Sprung fehlt bei jemandem %s" % [top])
+	a.handbrake_on = true
+	calm(1.5)
+	for g in games:
+		check(g.setup["ride"] == "high", "Fahrwerk steht nicht bei allen hoch")
+	same("Nach dem Springen")
+	a.handbrake_on = false
 
 
 ## Gleisstrecke: Tunnel, Balance auf dem Aquädukt, Belohnung, Absturz und Weiterfahren

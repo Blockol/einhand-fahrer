@@ -26,8 +26,13 @@ const CRACKS := 5
 const SHARE := 0.55
 const SHOVE := 3.0
 const REBOUND := 2.0
-const SAVE_PATH := "user://einhand.cfg"
-const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
+## So hoch muss das Auto springen, um über Felsen und Kühe oder über ein anderes Auto zu kommen.
+const OVER_LOW := 0.75
+const OVER_CAR := 1.25
+## Entwicklungsversion: eigener Spielstand. Beim ersten Start übernimmt sie eine Kopie des normalen, verändert ihn aber nie.
+const SAVE_PATH := "user://einhand_entwicklung.cfg"
+const SAVE_MAIN := "user://einhand.cfg"
+const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "hop": "Springen", "ride": "Fahrwerk umstellen", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
 
 var state := State.LOBBY
 var track: Track
@@ -143,6 +148,16 @@ var _scene_t := 0.0
 ## Strecke bis zum Ende des Aquädukts, für die Belohnung.
 var _crossed := -1
 var _rise := 0.0
+## Driftfahrwerk: Strecke des laufenden Drifts, noch nicht ausgezahlte Strecke, Zeit seit dem letzten Querstehen, Stärke des Leuchtens.
+var _drift := 0.0
+var _drift_bank := 0.0
+var _drift_t := 0.0
+var _glow := 0.0
+## Windschatten 0 bis 1. Rechnet der Host, damit alle gleich schnell sind.
+var draft := 0.0
+## Sprungfedern: Restzeit bis zum nächsten Sprung.
+var _spring := 0.0
+var _high := 0.0
 var _items: Array[Dictionary] = []
 var _item_timer := 7.0
 var _nitro := 3.0
@@ -474,7 +489,7 @@ func _make_tools() -> void:
 
 func _load() -> void:
 	var c := ConfigFile.new()
-	if c.load(SAVE_PATH) == OK:
+	if c.load(SAVE_PATH) == OK or c.load(SAVE_MAIN) == OK:
 		for key: String in save:
 			save[key] = c.get_value("save", key, save[key])
 		options["gearbox"] = c.get_value("options", "gearbox", 0)
@@ -565,6 +580,11 @@ func _new_run(fixed_seed := -1) -> void:
 	_truck_at = -1
 	_awarded = 0
 	_nitro = 3.0
+	_drift = 0.0
+	_drift_bank = 0.0
+	_drift_t = 0.0
+	draft = 0.0
+	_spring = 0.0
 	_fall = 0.0
 	_empty = 0.0
 	_item_timer = 7.0
@@ -725,6 +745,14 @@ func _on_action(id: String, value: Variant) -> void:
 			_show_garage()
 		"buy":
 			act("buy", [value])
+			if not Parts.shown(garage_pick, setup):
+				for next: String in Parts.ITEMS:
+					if Parts.ITEMS[next].get("after", "") == garage_pick:
+						garage_pick = next
+						break
+			_show_garage()
+		"glow":
+			act("glow", [value])
 			_show_garage()
 		"enter":
 			_enter_car()
@@ -1103,6 +1131,12 @@ func _press() -> void:
 		"key":
 			grabbed = "key"
 			_key_from = mouse.x
+		"hop":
+			hand.punch = 0.6
+			act("hop")
+		"ride":
+			hand.punch = 0.4
+			act("ride")
 		"radio":
 			act("radio", [0.0 if sfx.radio_on else 1.0])
 		"exit_l", "exit_r":
@@ -1279,10 +1313,33 @@ func apply(cmd: String, args: Array) -> void:
 					shout("Gewonnen", {"money": "Ein Geldschein", "two": "Zwei Geldscheine", "can": "Ein voller Kanister"}[bay["win"]] + ". Greif zu")
 		"buy":
 			var item: Dictionary = Parts.ITEMS[args[0]]
-			if money >= item["price"] and _in_garage():
+			if money >= item["price"] and _in_garage() and (not item.has("after") or setup[item["slot"]] == item["after"]):
 				money -= item["price"]
 				setup[item["slot"]] = args[0]
 				Sfx.play("coin")
+		"glow":
+			if setup["drift"] == "drift2" and _in_garage():
+				setup["glow"] = Parts.GLOWS.keys()[clampi(int(args[0]), 0, Parts.GLOWS.size() - 1)]
+				Sfx.play("click", 2.0)
+		"hop":
+			if setup["springs"] != "" and _spring <= 0.0 and _hop == 0.0 and _fall == 0.0 and state == State.DRIVE and not handbrake_on:
+				_spring = 9.0 if setup["springs"] == "spring1" else 6.0
+				var push := 5.3 if setup["springs"] == "spring1" else 6.6
+				bounce(push)
+				coop.share("hop", [push], true)
+				Sfx.play("bump", 2.0, 1.5)
+		"ride":
+			if setup["chassis"] != "":
+				setup["ride"] = "" if setup["ride"] == "high" else "high"
+				Sfx.play("click", 4.0)
+				shout("Fahrwerk hoch" if setup["ride"] == "high" else "Fahrwerk tief", "Fürs Gelände" if setup["ride"] == "high" else "Für die Straße")
+
+
+## Federn stoßen das Auto hoch.
+func bounce(push: float) -> void:
+	_hop_v = push
+	_hop_s = s
+	_hop = 0.001
 
 
 func is_out() -> bool:
@@ -1392,6 +1449,9 @@ func _simulate(delta: float) -> void:
 		track.shift(off)
 		pos += off
 	if running:
+		_wind(delta)
+		_count_drift(delta)
+		_spring = maxf(_spring - delta, 0.0)
 		_update_items(delta)
 		jobs.update(delta)
 		_update_station(delta)
@@ -1405,6 +1465,49 @@ func _simulate(delta: float) -> void:
 				_die("Dein Tank ist leer")
 		else:
 			_empty = 0.0
+
+
+## Windschatten: dicht hinter einem anderen Auto, das in dieselbe Richtung fährt.
+func _wind(delta: float) -> void:
+	var goal := 0.0
+	var v := vel.length()
+	if setup["spoiler"] != "" and v > 11.0:
+		var far := 24.0 if setup["spoiler"] == "wing1" else 36.0
+		for c in traffic.cars:
+			var gap: float = c["s"] - s - c["half"].y - _half().y
+			if c["dir"] > 0 and not c["alt"] and gap > 0.5 and gap < far and absf(c["lat"] - lat) < 1.5 and c["v"] > 6.0:
+				goal = maxf(goal, 1.0 - 0.5 * gap / far)
+	draft = move_toward(draft, goal, delta * (0.9 if goal > draft else (0.33 if setup["spoiler"] == "wing2" else 1.5)))
+
+
+## Winkel zwischen Nase und Fahrtrichtung.
+func _slant() -> float:
+	return atan2(vel.dot(Track.side(head)), maxf(absf(vel.dot(Track.dir(head))), 0.1))
+
+
+func _count_drift(delta: float) -> void:
+	if setup["drift"] == "":
+		return
+	if absf(_slant()) > 0.16 and vel.length() > 9.0 and _hop == 0.0:
+		_drift += vel.length() * delta
+		_drift_t = 0.0
+		return
+	_drift_t += delta
+	if _drift_t < 0.5 or _drift == 0.0:
+		return
+	var far := int(_drift)
+	_drift = 0.0
+	if far < 20:
+		return
+	tally("drift", far)
+	_drift_bank += far
+	var need := 100.0 if setup["drift"] == "drift1" else 70.0
+	var won := int(_drift_bank / need)
+	_drift_bank -= won * need
+	money += won
+	if won > 0:
+		Sfx.play("coin")
+	shout("%d m Drift" % far, "Das gibt $%d" % won if won > 0 else "")
 
 
 ## Wer heil über das Aquädukt kommt, findet drüben etwas Geld.
@@ -1435,6 +1538,13 @@ func _drive(delta: float, live := true) -> void:
 	var vr := vel.dot(r)
 	_find_surface()
 	var grip: float = Parts.GRIP["wet" if surface == "trail" else surface][setup["wheels"]]
+	var high: bool = setup["ride"] == "high"
+	var cling := 1.0
+	if setup["chassis"] != "":
+		if surface in ["mud", "gravel", "drift", "snow", "trail"] and high:
+			grip = minf(grip + 0.35, maxf(grip, 1.0))
+		elif surface in ["dry", "wet"]:
+			cling = 0.88 if high else 1.1
 	# Auf Geröll greift die Lenkung schlecht, und wer zu schnell hineinfährt, gerät ins Schleudern.
 	var hold := 1.0
 	# Gegenlenken: gegen das Schleudern oder dorthin, wohin das Auto rutscht. Fängt den Wagen verlässlich wieder ein.
@@ -1464,7 +1574,7 @@ func _drive(delta: float, live := true) -> void:
 		var bad := clampf(hurt[i] / float(HURT_MAX), 0.0, 1.0)
 		broken += bad
 		pull += 0.05 * pow(bad, 1.7) * (-1.0 if i % 2 == 0 else 1.0)
-	var top := TOP_SPEED * _part("engine", "top") * _part("wheels", "top") * (1.0 - broken * 0.18)
+	var top := TOP_SPEED * _part("engine", "top") * _part("wheels", "top") * (1.0 - broken * 0.18) * (1.0 + draft * (0.12 if setup["spoiler"] == "wing1" else 0.18)) * (1.04 if setup["chassis"] != "" and not high else 1.0)
 	var power := 5.4 * _part("engine", "acc") * _part("wheels", "acc")
 	var accel := 0.0
 	var ratio := 0.0
@@ -1486,6 +1596,8 @@ func _drive(delta: float, live := true) -> void:
 	var runs := engine_on and _crank <= 0.0
 	if fuel <= 0.0 or not runs:
 		accel = minf(accel, 0.0) if vf > 0.0 and accel < 0.0 else 0.0
+	if gas > 0.0 and gear > 0 and runs and fuel > 0.0:
+		accel += draft * 2.6
 	if _nitro_on:
 		accel += 11.0
 		top *= 1.35
@@ -1495,7 +1607,9 @@ func _drive(delta: float, live := true) -> void:
 	vf -= 9.8 * 0.55 * track.slope(s) * cos(head - track.heading(s)) * delta * (0.0 if handbrake_on and absf(vf) < 0.3 else 1.0)
 	var slow := 0.14 + absf(vf) * 0.012 + broken * 0.25
 	slow += brake * 10.5 * minf(grip, 1.0) + (7.0 * minf(grip, 1.0) if handbrake_on else 0.0)
-	if surface == "drift" and setup["plow"] != "plow":
+	if high and surface in ["drift", "mud"]:
+		slow += 0.4
+	elif surface == "drift" and setup["plow"] != "plow":
 		slow += 5.0 if absf(vf) > 5.0 else 0.5
 	elif surface == "mud" and setup["wheels"] != "offroad":
 		slow += 2.2 if absf(vf) > 6.0 else 0.0
@@ -1508,7 +1622,7 @@ func _drive(delta: float, live := true) -> void:
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
 	var angle := (steer / MAX_STEER) * 0.63 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
-	var corner := CORNER_LOOSE if surface in ["ice", "gravel"] else CORNER
+	var corner := (CORNER_LOOSE if surface in ["ice", "gravel"] else CORNER) * cling
 	var max_turn := grip * hold * corner / maxf(absf(vf), 1.0) * (1.0 + 1.8 * catch * float(surface == "gravel"))
 	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
 	_slide_t -= delta
@@ -1524,14 +1638,27 @@ func _drive(delta: float, live := true) -> void:
 		elif surface == "gravel" and (slips or brake > 0.0):
 			_slide_t = 1.4
 			Sfx.play("slide")
+	# Driftfahrwerk: Wer stark einlenkt, dem kommt das Heck herum. Je weiter es schon quer steht, desto weniger, sonst dreht es sich.
+	var slide := 0.0
+	var slant := atan2(vr, maxf(absf(vf), 0.1))
+	if setup["drift"] != "" and vf > 10.0 and surface in ["dry", "wet", "trail", "gravel"] and track.main.mark[track.index(s)] < 4:
+		slide = smoothstep(0.34, 0.55, absf(steer) / MAX_STEER) * smoothstep(10.0, 13.0, vf)
+		max_turn *= 1.0 + 0.85 * slide * clampf(1.0 - absf(slant) / (0.56 if setup["drift"] == "drift1" else 0.74), 0.0, 1.0)
+		if slide < 0.3 and absf(slant) > 0.04 and vf > 4.0:
+			# Losgelassen richtet sich der Wagen von selbst wieder aus.
+			head -= slant * 1.6 * delta
 	turn = clampf(turn, -max_turn, max_turn)
 	vel = f * vf + r * vr
 	head -= (turn * lerpf(1.0, 0.6, 1.0 - loose) + swing) * delta
 	f = Track.dir(head)
 	r = Track.side(head)
 	vf = vel.dot(f)
+	var before := Vector2(vf, vel.dot(r)).length()
 	vr = move_toward(vel.dot(r), 0.0, grip * loose * (corner + 0.5) * (1.0 + catch * float(surface == "gravel")) * delta)
 	vel = f * vf + r * vr
+	if slide > 0.0 or setup["drift"] != "" and absf(slant) > 0.1 and vf > 7.0:
+		# Quer verliert man sonst fast den ganzen Schwung.
+		vel *= 1.0 + (before / maxf(vel.length(), 0.1) - 1.0) * (0.80 if setup["drift"] == "drift1" else 0.90)
 	pos += vel * delta
 	# Böen drücken zur Seite. Sie hängen nur vom Ort ab, damit sie bei allen Spielern gleich sind.
 	if weather.kind in ["dust", "storm"] and not track.roofed(s):
@@ -1565,6 +1692,9 @@ func _find_surface() -> void:
 		# Die alten Bohlen rütteln das Auto durch.
 		_shake = maxf(_shake, minf(vel.length() * 0.016, 0.4))
 	for h in track.hazards:
+		if _hop > 0.3:
+			# Darüber hinweg gesprungen
+			break
 		if absf(h["s"] - s) < h["len"] * 0.5 + 1.0 and absf(h["lat"] - lat) < h["wid"] + 0.3:
 			surface = h["kind"]
 			_deep = maxf(_deep, h.get("deep", 0.0))
@@ -1655,10 +1785,12 @@ func _balance(delta: float) -> void:
 func _collide() -> void:
 	var here := Vector2(pos.x, pos.z)
 	for o in track.obstacles:
+		if _hop > OVER_LOW:
+			break
 		var push := Traffic.overlap(here, head, _half(), Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"])
 		if push != Vector2.ZERO:
 			_bounce(push, Vector3.ZERO, o["name"])
-	for o: Array in perils.solids():
+	for o: Array in (perils.solids() if _hop < OVER_LOW else []):
 		var push := Traffic.overlap(here, head, _half(), Vector2(o[0].x, o[0].z), o[1], o[2])
 		if push != Vector2.ZERO:
 			_bounce(push, Vector3.ZERO, o[3])
@@ -1671,7 +1803,7 @@ func _collide() -> void:
 			if push != Vector2.ZERO:
 				_bounce(push, Vector3.ZERO, "das Garagentor")
 	for c in traffic.cars:
-		if absf(c["s"] - s) > 12.0:
+		if absf(c["s"] - s) > 12.0 or _hop > OVER_CAR:
 			continue
 		var push := Traffic.overlap(here, head, _half(), Vector2(c["pos"].x, c["pos"].z), c["head"], c["half"])
 		if push == Vector2.ZERO:
@@ -2472,7 +2604,12 @@ func _present(delta: float) -> void:
 	if _fall > 0.0:
 		tilt = -minf(_fall * 0.5, 0.8)
 	_jump(delta)
-	body.position = pos + Vector3.UP * _hop
+	_high = move_toward(_high, (0.13 if setup["ride"] == "high" else -0.05) if setup["chassis"] != "" else 0.0, delta * 0.25)
+	outside.ride(_high)
+	body.position = pos + Vector3.UP * (_hop + _high)
+	_glow = lerpf(_glow, clampf((absf(_slant()) - 0.1) * 4.0, 0.0, 1.0) if setup["drift"] != "" and vel.length() > 6.0 and _fall == 0.0 else 0.0, 1.0 - exp(-7.0 * delta))
+	# In der Werkstatt leuchtet die gewählte Farbe zum Ansehen.
+	outside.glow(setup["glow"], 1.0 if state == State.GARAGE and setup["drift"] != "" else _glow)
 	body.rotation = Vector3(tilt + _hop_nose, head, 0)
 	if _fall > 0.0 and track.main.mark[track.index(s)] >= 4:
 		body.rotation.z = -signf(lat) * (0.42 + _fall * 0.9)
@@ -2526,7 +2663,7 @@ func _present(delta: float) -> void:
 	var nitro_text := ""
 	if setup["nitro"] != "":
 		nitro_text = "%d s" % ceili(-_nitro) if _nitro < 0.0 else "%d%%" % int(_nitro / 3.0 * 100.0)
-	cockpit.update(delta, {"steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": _pour, "gas": gas, "brake": brake, "mouth": _mouth_open or coop.mates.values().any(func(m: Dictionary) -> bool: return m["mouth"]),
+	cockpit.update(delta, {"has_hop": setup["springs"] != "", "hop_text": "%d s" % ceili(_spring) if _spring > 0.0 else "", "has_ride": setup["chassis"] != "", "high": setup["ride"] == "high", "glow": Color(Parts.GLOWS[setup["glow"]], _glow), "steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": _pour, "gas": gas, "brake": brake, "mouth": _mouth_open or coop.mates.values().any(func(m: Dictionary) -> bool: return m["mouth"]),
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
 		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, 1.0 - dark)})
@@ -3368,12 +3505,12 @@ func _touch(ago: float) -> void:
 	if state == State.GARAGE:
 		return
 	var here := Vector2(pos.x, pos.z)
-	for o in track.obstacles:
+	for o: Dictionary in (track.obstacles if _hop < OVER_LOW else []):
 		_push_off(Traffic.overlap(here, head, _half(), Vector2(o["pos"].x, o["pos"].z), o["head"], o["half"]), Vector3.ZERO)
-	for o: Array in perils.solids():
+	for o: Array in (perils.solids() if _hop < OVER_LOW else []):
 		_push_off(Traffic.overlap(here, head, _half(), Vector2(o[0].x, o[0].z), o[1], o[2]), Vector3.ZERO)
 	for c in traffic.cars:
-		if absf(c["s"] - s) < 12.0 and c["ghost"] <= 0.0:
+		if absf(c["s"] - s) < 12.0 and c["ghost"] <= 0.0 and _hop < OVER_CAR:
 			# Beim Nachrechnen zählt, wo das andere Auto damals war, nicht wo es jetzt ist.
 			var going: Vector3 = Track.dir(track.heading(c["s"], c["alt"])) * c["v"] * c["dir"]
 			var at: Vector3 = c["pos"] - going * ago
@@ -3417,6 +3554,8 @@ func _read_car(t: Dictionary) -> void:
 	if coop.settled("money", false):
 		credit = t["credit"]
 	_nitro = t["nitro"]
+	draft = t["draft"]
+	_spring = t["spring"]
 	_nitro_on = t["non"]
 
 

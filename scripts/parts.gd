@@ -18,7 +18,15 @@ const ITEMS := {
 	"spikes": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Stachelräder", "price": 5, "text": "Stahlspitzen, die sich ins Eis beißen. Rollen aber schwer.", "stats": [["Eis und Schnee", "viel Griff"], ["Verbrauch", "+35%"]], "acc": 1.0, "top": 1.0, "fuel": 1.35},
 	"slicks": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Renn-Slicks", "price": 6, "text": "Kleben auf trockener Straße. Bei Nässe oder Eis hoffnungslos.", "stats": [["Trockengriff", "+25%"], ["Beschleunigung", "+10%"], ["Regen, Eis, Schlamm", "schlecht"]], "acc": 1.1, "top": 1.0, "fuel": 1.0},
 	"nitro": {"slot": "nitro", "view": 2, "cat": "Heck", "name": "Nitro-Rakete", "price": 10, "unlock": 8, "text": "Eine Rakete am Heck. Roten Knopf unter der Frontscheibe halten.", "stats": [["Schub", "3 s"], ["Lädt in", "60 s"]]},
+	"drift1": {"slot": "drift", "view": 1, "cat": "Unterboden", "name": "Driftfahrwerk", "price": 7, "text": "Stark einlenken, und das Heck kommt herum. Lange Drifts bringen Geld. Unter dem Auto leuchtet es dabei blau.", "stats": [["Driftwinkel", "bis 30°"], ["Je 100 m Drift", "$1"]]},
+	"drift2": {"slot": "drift", "view": 1, "after": "drift1", "cat": "Unterboden", "name": "Driftfahrwerk II", "price": 10, "text": "Mehr Winkel, weniger Tempoverlust. Die Farbe der Unterbodenbeleuchtung suchst du dir aus.", "stats": [["Driftwinkel", "bis 40°"], ["Tempoverlust", "-50%"], ["Je 70 m Drift", "$1"]]},
+	"wing1": {"slot": "spoiler", "view": 2, "cat": "Heck", "name": "Mini-Spoiler", "price": 5, "text": "Dicht hinter einem anderen Auto zieht dich der Windschatten mit.", "stats": [["Im Windschatten", "+12% Tempo"]]},
+	"wing2": {"slot": "spoiler", "view": 2, "after": "wing1", "cat": "Heck", "name": "Mini-Spoiler II", "price": 8, "text": "Greift schon auf größeren Abstand. Der Schwung hält beim Überholen noch eine Weile an.", "stats": [["Im Windschatten", "+18% Tempo"], ["Reichweite", "+50%"], ["Schwung danach", "3 s"]]},
+	"spring1": {"slot": "springs", "view": 2, "cat": "Unterboden", "name": "Sprungfedern", "price": 8, "text": "Gelber Knopf unter der Frontscheibe: Das Auto hüpft über Felsen, Kühe und Schlamm.", "stats": [["Höhe", "1,4 m"], ["Lädt in", "9 s"]]},
+	"spring2": {"slot": "springs", "view": 2, "after": "spring1", "cat": "Unterboden", "name": "Sprungfedern II", "price": 11, "text": "Hoch genug für ein ganzes Auto.", "stats": [["Höhe", "2,2 m"], ["Lädt in", "6 s"]]},
+	"lift": {"slot": "chassis", "view": 1, "cat": "Fahrwerk", "name": "Verstellbares Fahrwerk", "price": 18, "text": "Der Kippschalter unter der Frontscheibe stellt um: tief für die Straße, hoch fürs Gelände.", "stats": [["Tief: Kurvenhalt", "+10%"], ["Tief: Tempo", "+4%"], ["Hoch: Schlamm, Kies, Schnee", "kein Problem"], ["Hoch: Kurvenhalt", "-12%"]]},
 }
+const GLOWS := {"blue": Color(0.12, 0.45, 1.0), "violet": Color(0.65, 0.15, 1.0), "green": Color(0.15, 1.0, 0.35), "red": Color(1.0, 0.12, 0.10), "gold": Color(1.0, 0.62, 0.10)}
 const TICKET_PRICE := 5
 
 ## Griff je Untergrund und Radsatz.
@@ -34,7 +42,19 @@ const GRIP := {
 
 
 static func default_setup() -> Dictionary:
-	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": ""}
+	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "glow": "blue", "ride": ""}
+
+
+## Je Ausbaureihe ist nur die nächste Stufe zu sehen, am Ende die letzte.
+static func shown(id: String, setup: Dictionary) -> bool:
+	var it: Dictionary = ITEMS[id]
+	var now: String = setup[it["slot"]]
+	if it.has("after") and not now in [id, it["after"]]:
+		return false
+	for other: String in ITEMS:
+		if ITEMS[other].get("after", "") == id:
+			return not now in [id, other]
+	return true
 
 
 ## Rad mit Achse entlang X.
@@ -171,6 +191,46 @@ static func _model(id: String) -> ArrayMesh:
 				k.box(Vector3(x, 0.075, 0.0), Vector3(0.035, 0.03, 0.55), Color(0.30, 0.30, 0.30), Vector3(0.38, 0, 0))
 			for x: float in [-0.48, 0.48]:
 				k.cyl(Vector3(x, 0.17, -0.33), 0.022, 0.022, 0.03, 8, bright, Vector3(PI / 2, 0, 0))
+		"drift1", "drift2":
+			# Rahmen mit Leuchtröhren
+			for x: float in [-0.5, 0.5]:
+				k.rod(Vector3(x, 0, -0.9), Vector3(x, 0, 0.9), 0.035, steel, 10)
+				k.use(Kit.PAINT, 0.0, 0.0).rod(Vector3(x * 1.12, -0.03, -0.75), Vector3(x * 1.12, -0.03, 0.75), 0.03, Color(0.25, 0.62, 1.0) if id == "drift1" else Color(0.72, 0.25, 1.0), 10)
+				k.use(Kit.METAL, 0.3, 0.012)
+			for z: float in [-0.7, 0.0, 0.7]:
+				k.box(Vector3(0, 0, z), Vector3(1.0, 0.05, 0.09), steel)
+		"wing1", "wing2":
+			var deep := 0.20 if id == "wing1" else 0.28
+			k.use(Kit.PAINT, 0.25, 0.01)
+			k.box(Vector3(0, 0.17, 0), Vector3(1.12, 0.03, deep), Color(0.14, 0.14, 0.15), Vector3(0.14, 0, 0))
+			if id == "wing2":
+				k.box(Vector3(0, 0.27, 0.07), Vector3(1.12, 0.022, 0.12), Color(0.62, 0.10, 0.07), Vector3(0.3, 0, 0))
+			for x: float in [-0.56, 0.56]:
+				k.box(Vector3(x, 0.19, 0.02), Vector3(0.02, 0.17 if id == "wing1" else 0.24, deep + 0.06), Color(0.62, 0.10, 0.07))
+			k.use(Kit.METAL, 0.4, 0.008)
+			for x: float in [-0.32, 0.32]:
+				k.box(Vector3(x, 0.08, 0), Vector3(0.03, 0.17, 0.09), steel)
+		"spring1", "spring2":
+			for x: float in [-0.42, 0.42]:
+				var line := PackedVector3Array()
+				var thick := PackedFloat32Array()
+				for n in 41:
+					var a := n / 40.0 * TAU * 4.0
+					line.append(Vector3(x + cos(a) * 0.085, -0.12 + n / 40.0 * 0.26, sin(a) * 0.085))
+					thick.append(0.014 if id == "spring1" else 0.019)
+				k.use(Kit.PAINT, 0.2, 0.0).tube(line, thick, Color(0.90, 0.62, 0.08) if id == "spring1" else Color(0.80, 0.14, 0.10), 8)
+				k.use(Kit.METAL, 0.4, 0.008)
+				for y: float in [-0.14, 0.16]:
+					k.cyl(Vector3(x, y, 0), 0.11, 0.11, 0.025, 14, steel)
+			k.rod(Vector3(-0.42, 0.17, 0), Vector3(0.42, 0.17, 0), 0.025, steel, 8)
+		"lift":
+			for x: float in [-0.3, 0.3]:
+				k.use(Kit.METAL, 0.3, 0.008).cyl(Vector3(x, -0.12, 0), 0.055, 0.055, 0.28, 14, Color(0.72, 0.50, 0.08))
+				k.use(Kit.CHROME, 0.1, 0.004).cyl(Vector3(x, 0.12, 0), 0.025, 0.025, 0.26, 12, bright)
+				k.use(Kit.METAL, 0.3, 0.008)
+				for y: float in [-0.28, 0.27]:
+					k.cyl(Vector3(x, y, 0), 0.045, 0.045, 0.05, 12, steel, Vector3(PI / 2, 0, 0))
+			k.box(Vector3(0, -0.28, 0), Vector3(0.7, 0.05, 0.07), steel)
 		"lamps":
 			for x: float in [-0.3, 0.3]:
 				k.cyl(Vector3(x, 0.16, 0), 0.14, 0.11, 0.16, 8, Cars.DARK, Vector3(PI / 2, 0, 0))

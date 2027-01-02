@@ -4,7 +4,7 @@ extends Node3D
 
 const WHEEL_POS := Vector3(-0.4, 0.9, -0.43)
 ## Aus den beiden Hüllen macht tools/bake.gd zusätzlich hull, trim, door_l und door_r.
-const PIECES := ["van_shell", "van_flap", "van_wheel", "shell", "flap", "wheel", "lever", "handbrake", "brake", "gas", "nitro", "key", "slider", "needle"]
+const PIECES := ["van_shell", "van_flap", "van_wheel", "shell", "flap", "wheel", "lever", "handbrake", "brake", "gas", "nitro", "hop", "ride", "key", "slider", "needle"]
 const EYE := Vector3(0, 1.3, 0.42)
 const MASK := Vector2i(120, 50)
 const WIPER_REST := 1.52
@@ -34,6 +34,8 @@ const STRIPE := Color(0.56, 0.055, 0.040)
 const VAN_GREY := Color(0.46, 0.485, 0.50)
 ## Nitro-Knopf oben auf dem Armaturenbrett, rechts neben dem Lenkrad unter der Frontscheibe. So verdeckt ihn nichts.
 const NITRO_POS := Vector3(-0.08, 1.022, -0.68)
+const HOP_POS := Vector3(0.055, 1.022, -0.68)
+const RIDE_POS := Vector3(0.30, 1.018, -0.68)
 const KEY_POS := Vector3(0.215, 0.655, -0.43)
 
 var wheel := Node3D.new()
@@ -45,6 +47,10 @@ var gas := Node3D.new()
 var brake := Node3D.new()
 var mouth_flap := Node3D.new()
 var nitro := Node3D.new()
+var hop := Node3D.new()
+var ride := Node3D.new()
+var _hop_label: Label3D
+var _ride_label: Label3D
 var radio_knob := Node3D.new()
 var radio_label: Label3D
 var gear_label: Label3D
@@ -189,6 +195,13 @@ func _ready() -> void:
 	nitro.rotation.x = -0.05
 	add_child(nitro)
 	_put("nitro", nitro)
+	for d: Array in [["hop", hop, HOP_POS], ["ride", ride, RIDE_POS]]:
+		d[1].position = d[2]
+		d[1].rotation.x = -0.05
+		add_child(d[1])
+		_put(d[0], d[1])
+	_hop_label = _label("", Vector3(0, 0.055, 0.01), 40, Color(1, 0.8, 0.3), hop)
+	_ride_label = _label("", Vector3(0, 0.055, 0.01), 40, Color(1, 0.8, 0.3), ride)
 	_nitro_label = _label("", Vector3(0, 0.055, 0.01), 40, Color(1, 0.8, 0.3), nitro)
 	key.position = KEY_POS
 	add_child(key)
@@ -267,6 +280,8 @@ func _ready() -> void:
 		"lever": AABB(Vector3(LEVER_POS.x - 0.055, 0.6, -0.4), Vector3(0.11, 0.18, 0.26)),
 		"key": AABB(KEY_POS - Vector3(0.055, 0.055, 0.03), Vector3(0.11, 0.1, 0.09)),
 		"nitro": AABB(NITRO_POS - Vector3(0.065, 0.05, 0.04), Vector3(0.13, 0.115, 0.08)),
+		"hop": AABB(HOP_POS - Vector3(0.06, 0.05, 0.04), Vector3(0.12, 0.115, 0.08)),
+		"ride": AABB(RIDE_POS - Vector3(0.05, 0.05, 0.04), Vector3(0.10, 0.115, 0.08)),
 		"exit_l": AABB(Vector3(-0.8, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 		"exit_r": AABB(Vector3(0.75, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 	}
@@ -389,6 +404,13 @@ static func piece(id: String) -> ArrayMesh:
 		"nitro":
 			k.use(Kit.CHROME).cyl(Vector3(0, 0, -0.008), 0.044, 0.042, 0.02, 20, chrome, front)
 			k.use(Kit.PAINT).cyl(Vector3.ZERO, 0.035, 0.03, 0.035, 20, Color(0.65, 0.07, 0.05), front)
+		"hop":
+			k.use(Kit.CHROME).cyl(Vector3(0, 0, -0.008), 0.044, 0.042, 0.02, 20, chrome, front)
+			k.use(Kit.PAINT).cyl(Vector3.ZERO, 0.035, 0.03, 0.035, 20, Color(0.85, 0.58, 0.05), front)
+		"ride":
+			k.use(Kit.METAL, 0.3, 0.004).box(Vector3(0, 0, -0.01), Vector3(0.062, 0.05, 0.012), Color(0.20, 0.20, 0.20))
+			k.use(Kit.CHROME).rod(Vector3(0, 0, -0.005), Vector3(0, 0.012, 0.045), 0.007, chrome, 10)
+			k.cyl(Vector3(0, 0.013, 0.05), 0.011, 0.009, 0.018, 12, chrome, front)
 		"key":
 			k.use(Kit.CHROME, 0.1, 0.003).box(Vector3(0, 0, 0.02), Vector3(0.006, 0.016, 0.03), Color(0.72, 0.66, 0.48))
 			k.use(Kit.LEATHER, 0.5, 0.01).box(Vector3(0, 0, 0.05), Vector3(0.012, 0.058, 0.034), Color(0.62, 0.13, 0.08))
@@ -1049,7 +1071,7 @@ static func glass_basis() -> Basis:
 
 func pick(from: Vector3, ray: Vector3) -> Dictionary:
 	for id: String in zones:
-		if id == "nitro" and not nitro.visible:
+		if id == "nitro" and not nitro.visible or id == "hop" and not hop.visible or id == "ride" and not ride.visible:
 			continue
 		var hit: Variant = zones[id].intersects_ray(from, ray)
 		if hit != null:
@@ -1134,6 +1156,11 @@ func update(delta: float, g: Dictionary) -> void:
 	gear_label.text = g["gear"]
 	nitro.visible = g["has_nitro"]
 	_nitro_label.text = g["nitro_text"]
+	hop.visible = g["has_hop"]
+	_hop_label.text = g["hop_text"]
+	ride.visible = g["has_ride"]
+	_ride_label.text = "HOCH" if g["high"] else "TIEF"
+	ride.rotation.x = lerpf(ride.rotation.x, -0.30 if g["high"] else 0.22, 1.0 - exp(-18.0 * delta))
 	radio_label.text = g["radio"]
 	radio_knob.position.y = lerpf(0.712, 0.778, g["volume"])
 	for i in 4:

@@ -662,7 +662,7 @@ func _glove_icon(i: int) -> Texture2D:
 
 func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 	open()
-	var v := _centered(1320)
+	var v := _centered(1320 if unlock_mode else 1480)
 	var head := HBoxContainer.new()
 	v.add_child(head)
 	var title := label("Teile freischalten" if unlock_mode else "Vor der Fahrt", 40)
@@ -670,22 +670,24 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 	head.add_child(title)
 	head.add_child(label("Tickets: %d" % save["tickets"], 30, Color(1, 0.82, 0.3)))
 	var grid := GridContainer.new()
-	grid.columns = 7
+	grid.columns = 7 if unlock_mode else 9
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
 	v.add_child(grid)
 	for id: String in Parts.ITEMS:
 		var it: Dictionary = Parts.ITEMS[id]
-		if it["price"] == 0 or (unlock_mode and not it.has("unlock")):
+		if it["price"] == 0 or it.has("after") or (unlock_mode and not it.has("unlock")):
 			continue
 		var card := VBoxContainer.new()
-		card.custom_minimum_size = Vector2(178, 0)
+		card.custom_minimum_size = Vector2(178 if unlock_mode else 152, 0)
 		grid.add_child(card)
-		card.add_child(_icon_rect(id, 128))
-		card.add_child(_middle(label(it["name"], 20)))
+		card.add_child(_icon_rect(id, 128 if unlock_mode else 96))
+		var title_of := _middle(label(it["name"], 20 if unlock_mode else 15))
+		title_of.clip_text = true
+		card.add_child(title_of)
 		var t := _middle(label(it["text"], 13, Color(0.9, 0.88, 0.8)))
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		t.custom_minimum_size.y = 76
+		t.custom_minimum_size.y = 76 if unlock_mode else 112
 		card.add_child(t)
 		var locked: bool = it.has("unlock") and not save["unlocked"].has(id)
 		var b: Button
@@ -750,25 +752,26 @@ func icon(id: String) -> Texture2D:
 func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected: String, right := false) -> void:
 	open()
 	var bar := HBoxContainer.new()
-	bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	# Viele Teile: schmalere Karten, links angeschlagen, damit rechts die Beschreibung Platz hat.
+	var ids := Parts.ITEMS.keys().filter(func(id: String) -> bool: return Parts.ITEMS[id]["view"] == view and Parts.shown(id, setup))
+	var wide := 130 if ids.size() < 7 else 118
+	bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	bar.offset_left = maxf(24.0, 600.0 - ids.size() * (wide + 10) * 0.5)
 	bar.offset_top = 80
 	bar.add_theme_constant_override("separation", 10)
 	_screen.add_child(bar)
-	for id: String in Parts.ITEMS:
+	for id: String in ids:
 		var it: Dictionary = Parts.ITEMS[id]
-		if it["view"] != view:
-			continue
 		var b := button("", "select", id, 20, Color(0.3, 0.3, 0.31, 0.62), id == selected)
-		b.custom_minimum_size = Vector2(130, 160)
+		b.custom_minimum_size = Vector2(wide, 160)
 		bar.add_child(b)
-		var r := _icon_rect(id, 110)
+		var r := _icon_rect(id, wide - 20)
 		r.position = Vector2(10, 8)
 		b.add_child(r)
 		var locked: bool = it.has("unlock") and not save["unlocked"].has(id)
 		var p := _middle(label("EINGEBAUT" if setup[it["slot"]] == id else ("GESPERRT" if locked else "$%d" % it["price"]), 16))
 		p.position = Vector2(0, 124)
-		p.size = Vector2(130, 30)
+		p.size = Vector2(wide, 30)
 		b.add_child(p)
 	var item: Dictionary = Parts.ITEMS[selected]
 	var panel := PanelContainer.new()
@@ -797,6 +800,15 @@ func garage(setup: Dictionary, save: Dictionary, money: int, view: int, selected
 	var locked: bool = item.has("unlock") and not save["unlocked"].has(selected)
 	var have: bool = setup[item["slot"]] == selected
 	var buy := button("Eingebaut" if have else ("In der Lobby freischalten" if locked else ("EINBAUEN" if item["price"] == 0 else "KAUFEN  $%d" % item["price"])), "buy", selected, 26, Color(0.98, 0.7, 0.16), false, Color(0.18, 0.1, 0))
+	if have and selected == "drift2":
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		_place(row, Control.PRESET_CENTER_BOTTOM, Vector2(-156, -180), Vector2(312, 44))
+		for n in Parts.GLOWS.size():
+			var key: String = Parts.GLOWS.keys()[n]
+			var c := button("", "glow", n, 16, Parts.GLOWS[key], setup["glow"] == key)
+			c.custom_minimum_size = Vector2(56, 44)
+			row.add_child(c)
 	buy.disabled = have or locked or money < item["price"]
 	_place(buy, Control.PRESET_CENTER_BOTTOM, Vector2(-170, -120), Vector2(340, 90))
 	_place(button("← Einsteigen", "enter", null, 22), Control.PRESET_BOTTOM_LEFT, Vector2(20, -80), Vector2(230, 56))

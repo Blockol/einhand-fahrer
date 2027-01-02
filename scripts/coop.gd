@@ -329,6 +329,8 @@ func _message(id: String, d: Dictionary) -> void:
 						mates[str(ev[1][0])]["hand"].punch = 1.0
 				"tally":
 					game.goals.count(str(ev[1][0]), int(ev[1][1]))
+				"hop":
+					game.bounce(float(ev[1][0]))
 				"near":
 					game.ui.near(int(ev[1][0]))
 				"keep":
@@ -420,7 +422,7 @@ func _read_input(id: String, d: Dictionary) -> void:
 
 ## Befehle kommen aus fremden Browsern: nur Bekanntes mit passenden Zahlen zulassen.
 func _guest_command(id: String, cmd: String, args: Array) -> void:
-	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "press": 0, "pull": 1, "keep": 0, "ring": 0, "accept": 0, "give": 1}
+	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "glow": 1, "hop": 0, "ride": 0, "press": 0, "pull": 1, "keep": 0, "ring": 0, "accept": 0, "give": 1}
 	if game.state in [0, 1, 5, 6] or counts.get(cmd, -1) != args.size():
 		return
 	for i in args.size():
@@ -461,7 +463,7 @@ func _car_state() -> Dictionary:
 		var q: Quaternion = m["rot"]
 		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["hand"].visible, m["mouth"], m["hand"].style, m["color"]]
 	return {"car": 1, "run": g.run_seed, "n": g.track.main.pos.size(), "swaps": g.track.swaps, "t": g.stamp, "ack": _acks(), "s": _r(g.s), "lat": _r(g.lat), "rh": snappedf(g.head - g.track.heading(g.s), 0.0001), "v": _r(g.vel.dot(Track.dir(g.head))), "vr": _r(g.vel.dot(Track.side(g.head))), "swing": snappedf(g.swing, 0.001), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y), "fall": _r(g._fall), "shk": _r(g._shake),
-		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
+		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "draft": _r(g.draft), "spring": _r(g._spring), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
 
 
 ## Verkehr
