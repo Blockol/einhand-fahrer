@@ -23,6 +23,9 @@ var _calm := 0.0
 var _told := -1
 var _snore := 0.0
 var _hurry := 0.0
+## Schnarchen: Zeit bis zum nächsten Mal und der Ton, der gerade läuft. Jeder Rechner für sich.
+var _doze := 4.0
+var _rasp: AudioStreamPlayer
 var _shown := ""
 ## Wer am Weg steht oder gerade einsteigt, und wer eben ausgestiegen ist. Das Gehen rechnet jeder für sich, es ist nur fürs Auge.
 var _walker := Walker.new()
@@ -226,6 +229,7 @@ func directions() -> String:
 func _show(delta: float) -> void:
 	door = 0.0
 	_step_off(delta)
+	_breathe(delta)
 	if now.is_empty():
 		_man.visible = false
 		_walker.visible = false
@@ -242,13 +246,13 @@ func _show(delta: float) -> void:
 	_was = st
 	_shown = now["kind"]
 	_walker.visible = st == 0 and absf(i * Track.STEP - game.s) < 300.0 and i < t.main.pos.size() - 4
-	var seat := Transform3D(Basis(Vector3.BACK, 0.22 if now["nap"] else 0.0), SEAT)
+	var seat := Transform3D(Basis(Vector3.BACK, -0.20 if now["nap"] else 0.0), SEAT)
 	_man.visible = aboard()
 	if aboard():
 		_sit(now["kind"])
 		if _board >= 0.0:
 			seat = _climb_in(delta, seat)
-		# Wer schläft, dem sinkt der Kopf zur Seite.
+		# Wer schläft, dem sinkt der Kopf zur Seite, zur Wagenmitte hin: Zur Tür hin ginge er durch die Scheibe.
 		_man.transform = seat
 	elif _walker.visible:
 		_walker.dress(now["kind"])
@@ -257,6 +261,22 @@ func _show(delta: float) -> void:
 		_walker.wave = 1.0
 		_walker.global_transform = Transform3D(Basis(Vector3.UP, t.heading(i * Track.STEP + 7.0) + 1.1), t.at(i * Track.STEP + 7.0, 12.7))
 	_read_map()
+
+
+## Wer schläft, schnarcht ab und zu leise. Beim Wecken ist sofort Ruhe.
+func _breathe(delta: float) -> void:
+	if not aboard() or not now["nap"]:
+		_doze = 4.0
+		if is_instance_valid(_rasp):
+			_rasp.queue_free()
+			_rasp = null
+		return
+	if _board >= 0.0 or not game.state in [2, 6]:
+		return
+	_doze -= delta
+	if _doze <= 0.0:
+		_doze = randf_range(20.0, 30.0)
+		_rasp = game.sfx.local("snore", 0.0 if game.state == 2 else -9.0, randf_range(0.96, 1.03))
 
 
 func _sit(kind: String) -> void:

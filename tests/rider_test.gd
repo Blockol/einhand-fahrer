@@ -106,6 +106,21 @@ func _run() -> void:
 		check(r._man.get_parent() == g.cargo and r._man.visible and not r._walker.visible and wide > 0.9 and r.door == 0.0, kind + ": sitzt im Auto, die Tür war offen und ist wieder zu (%s %s %.2f %.2f board %.2f v %.2f)" % [r._man.visible, r._walker.visible, wide, r.door, r._board, g.vel.length()])
 		r._told = -1
 		r.now["nap"] = kind == "sleepy"
+		if kind == "sleepy":
+			# Er schnarcht bald nach dem Einschlafen und dann nur ab und zu, beim Wecken ist Ruhe.
+			var times := 0
+			var before: AudioStreamPlayer = null
+			for n in 3600:
+				r.now["nap"] = true
+				r._breathe(DT)
+				if is_instance_valid(r._rasp) and r._rasp != before:
+					before = r._rasp
+					times += 1
+			check(times in [2, 3], "sleepy: schnarcht ab und zu (%d mal in einer Minute)" % times)
+			r.now["nap"] = false
+			r._breathe(DT)
+			check(r._rasp == null, "sleepy: wach schnarcht er nicht")
+			r.now["nap"] = true
 		g.ui.hush()
 		g.act("ask")
 		check(r.aboard() and not r.now["nap"] and ("LINKS" if r.now["way"][0] < 0 else "RECHTS") in _said(), kind + ": sagt auf Anklicken noch einmal den Weg")
