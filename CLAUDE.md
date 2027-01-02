@@ -3,7 +3,7 @@
 - **Mehrspieler bleibt synchron:** Der Host rechnet, Gäste sagen voraus. Jede neue Spielgröße in `scripts/coop.gd` übertragen, aus `run_seed` und Strecke ableiten oder mit gutem Grund in `tests/coop_test.gd` unter `LOCAL` eintragen. Zufall, der alle betrifft, nur beim Host oder mit `track._rng`.
 - **Neue Funktion, neuer Testabschnitt:** Was im Auto oder an der Straße passiert, in `tests/coop_test.gd` ergänzen (`_drive` oder `_things`).
 - `build.sh` lässt den Mehrspielertest vor jedem Export laufen und bricht bei Abweichungen ab. Nicht umgehen.
-- Vor größeren Veröffentlichungen auch andere Leitungen prüfen: `godot --headless --audio-driver Dummy --path . -s tests/coop_test.gd -- <seed> <ms> <schwankung> <verlust> <fps host> <fps gast> <teil 1|2|3|4|5|6>`, etwa `2 0 0 0 60 60`, `3 120 60 0.05 144 60`, `4 40 25 0.03 30 144`.
+- Vor größeren Veröffentlichungen auch andere Leitungen prüfen: `godot --headless --audio-driver Dummy --path . -s tests/coop_test.gd -- <seed> <ms> <schwankung> <verlust> <fps host> <fps gast> <teil 1|2|…|8>`, etwa `2 0 0 0 60 60`, `3 120 60 0.05 144 60`, `4 40 25 0.03 30 144`.
 - Ändert sich das Nachrichtenformat unverträglich, den Raum-Präfix in `web/net.js` erhöhen.
 - Nach Änderungen an Formen: `tools/bake.gd` ergänzen. Nach Änderungen an Shadern oder Materialien: `web/shader.json.gz` neu aufzeichnen (siehe README).
 - Lenkung, Kurvenhalt, Schäden und Sakura: `tests/steer_test.gd`. Nach Änderungen an `_drive`, `_crash` oder den Blüten laufen lassen.
@@ -17,6 +17,7 @@
 
 - Offene Gebiete mit Aufträgen (Kitze, Schafe, Knochen, Hirsch, Jagd), Gewehr und hinten Abgelegtes: `tests/wild_test.gd -- <seed>`. Anhalter: `tests/rider_test.gd -- <seed>`. Mehrspieler dazu: Teil 7. Neue Befehle von Gästen auch in `counts` in `_guest_command` (scripts/coop.gd) eintragen, sonst verwirft der Host sie.
 - Etappen, Wetten, Reifen, Lack und Deko: `tests/extras_test.gd -- <seed>`. Lackfarben stehen in `Parts.PAINTS`, Etappenziele plant `track.gd` über `_last_empty` ein.
+- Besondere Strecken (Pass, Staumauer, Eissee, Flussbett, Küstendamm, Bergwerk, Dorf, Hängebrücke): alles in `scripts/places.gd`, gesetzt von `track.gd` `_add_place`, Gabelungsschilder über `ROADS`. Test: `tests/places_test.gd -- <seed>`, Mehrspieler Teil 8. Neue Felder in `Track.Path` auch in `copy()` eintragen.
 
 ## Ruckler durch Shader
 - Jedes neue Material muss in `_warm_up()` (scripts/game.gd) wirklich im Bild sein: nah und fern von Lampen, Tag und Nacht, einzeln und mehrfach. Sonst übersetzt der Browser den Shader mitten im Spiel (0,1 bis 0,4 s Hänger).

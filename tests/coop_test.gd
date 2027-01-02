@@ -484,6 +484,67 @@ func _play() -> void:
 		_open_land()
 	if part in [0, 6]:
 		_flight()
+	if part in [0, 8]:
+		_places()
+
+
+## Besondere Strecken: Ein Gast lenkt, der andere gibt Gas. Gelände, Untergrund und Schwanken sind bei allen gleich.
+func _places() -> void:
+	var a := games[0]
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	var still := func() -> void:
+		a.traffic.clear()
+		a.traffic._timer = 99.0
+		a.traffic._special = 99.0
+		a._item_timer = 99.0
+		a.weather._timer = 99.0
+	var seen := {}
+	while seen.size() < 4 and a.s < 60000.0:
+		# Nur suchen, was die Strecke von selbst bringt: Ein Wunsch käme bei den Gästen nicht an.
+		var id := ""
+		while id == "" and a.s < 60000.0:
+			as_player(0, func(g: Node) -> void: jumps.to(g, g.s + 80.0, 2.4))
+			for f: Dictionary in a.track.perils:
+				if f["kind"] == "place" and not seen.has(f["task"]) and f["i"] * Track.STEP > a.s + 30.0 and f["i"] + f["len"] + 12 < a.track.main.pos.size():
+					id = f["task"]
+					as_player(0, func(g: Node) -> void: jumps.to(g, f["i"] * Track.STEP + 24.0, 2.4))
+					break
+		if id == "":
+			break
+		seen[id] = true
+		heal()
+		still.call()
+		a.handbrake_on = true
+		calm(1.5)
+		same("Strecke " + id)
+		var i: int = a.track.index(a.s)
+		for g in games:
+			check(g.track.place_id(i) == id, "%s ist nicht bei allen da" % id)
+			for k in range(i - 4, i + 30):
+				check(g.track.main.place[k] == a.track.main.place[k] and absf(g.track.main.blend[k] - a.track.main.blend[k]) < 0.01 and absf(g.track.main.slim[k] - a.track.main.slim[k]) < 0.01, "%s: Form ist verschieden" % id)
+		a.handbrake_on = false
+		lane = 2.4
+		driver = 1
+		pedal = 2
+		speed = 9.0 if id in ["pass", "ice"] else 13.0
+		run(2.0)
+		var from: float = a.s
+		watch = true
+		for n in 60:
+			still.call()
+			heal()
+			run(0.1)
+		watch = false
+		smooth("Strecke " + id)
+		check(a.s > from + 30.0, "%s: Auto kommt nicht voran (%.0f m)" % [id, a.s - from])
+		for g in games:
+			check(g.surface == a.surface, "%s: Untergrund %s statt %s" % [id, g.surface, a.surface])
+		a.handbrake_on = true
+		calm(1.5)
+		same("Nach der Strecke " + id)
+	speed = 20.0
+	lane = 4.0
+	check(seen.size() == 4, "nur %d besondere Strecken gefunden" % seen.size())
 
 
 ## Offenes Gelände: Ein Gast fährt querfeldein und hupt den Auftrag an, Schafe und Kitze sind bei allen gleich.

@@ -311,6 +311,9 @@ func _perils(c: Dictionary, goal: float, want: float, ps: float) -> Vector2:
 			"rail":
 				if p["t"] > 0.0 and p["t"] < Perils.TRAIN_GONE + 1.6 and to > 7.5 and to < 60.0:
 					want = minf(want, 0.0 if to < 22.0 else 7.0)
+			"place":
+				if s > at - 20.0 and s < end + 20.0:
+					want = minf(want, {"bed": 9.0, "ice": 10.0, "hang": 9.0, "town": 12.0, "pass": 12.0}.get(p["task"], 15.0))
 			"ford":
 				if absf(to) < 16.0:
 					want = minf(want, 8.0)

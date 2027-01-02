@@ -199,7 +199,7 @@ func _live() -> bool:
 func depth(s: float) -> float:
 	var p: Dictionary = game.track.peril("ford", s, 9.0, 9.0)
 	if p.is_empty():
-		return 0.0
+		return Places.depth(game.track, s)
 	return smoothstep(8.5, 5.5, absf(p["i"] * Track.STEP - s))
 
 
@@ -218,6 +218,9 @@ func sway(delta: float) -> void:
 		var push := sin(s * 0.043) * sin(s * 0.0171 + 1.0) * 0.50 * clampf(v / 6.0, 0.0, 1.0)
 		push += sin(s * 0.19) * clampf((v - 15.0) * 0.13, 0.0, 1.6)
 		game.pos += Track.side(t.heading(s)) * push * delta
+	var shove := Places.push(t, s, game.vel.length())
+	if shove != 0.0:
+		game.pos += Track.side(t.heading(s)) * shove * delta
 	w = t.peril("twist", s, 40.0, 40.0)
 	if not w.is_empty() and w["t"] > 0.0 and w["t"] < 15.0:
 		var c := eye(w)
@@ -286,6 +289,8 @@ func update(delta: float) -> void:
 				_mist(p)
 			"wave":
 				_surge(p, from)
+			"place":
+				_place(p, from, to)
 	for i: int in _built.keys():
 		if not alive.has(i):
 			_built[i].queue_free()
@@ -536,6 +541,22 @@ func _ford(p: Dictionary, at: float, delta: float) -> void:
 	_passed(p, at + 12.0, "ford")
 
 
+# --- Besondere Strecken ---
+
+func _place(p: Dictionary, from: float, to: float) -> void:
+	var s: float = game.s
+	var v: float = game.vel.length()
+	if from - s < 80.0 and s < from and v > 4.0:
+		_warn(p, Places.TELL[p["task"]][0], Places.TELL[p["task"]][1])
+	if p["task"] == "bed":
+		var deep := Places.depth(game.track, s)
+		_wet = maxf(_wet, deep * 1.3 * clampf(v / 13.0, 0.0, 1.2))
+	elif p["task"] == "hang" and s > from and s < to and absf(s - _clack) > 2.6 and v > 0.8:
+		_clack = s
+		game.sfx.local("plank", clampf(v * 0.45 - 10.0, -9.0, 0.0), randf_range(0.8, 1.05))
+	_passed(p, to, "place")
+
+
 # --- Holzbrücke ---
 
 func _bridge(p: Dictionary, from: float, to: float) -> void:
@@ -720,6 +741,9 @@ func _mist(p: Dictionary) -> void:
 
 ## Liegengebliebener Wagen in der Nebelbank: Strecke und Seite
 static func wreck(p: Dictionary) -> Vector2:
+	# Verhüllt der Nebel ein anderes Ereignis, steht dort kein Wagen: Er stünde sonst mitten darin.
+	if p.get("bare", false):
+		return Vector2(-99999.0, 6.0)
 	return Vector2((p["i"] + 19 + p["seed"] % 7) * Track.STEP, 6.0 if p["seed"] % 3 else 2.4)
 
 
@@ -929,6 +953,8 @@ func _build(p: Dictionary, from: float) -> Node3D:
 			river.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			home.add_child(river)
 			_sign(home, from, 60.0, "ALTE\nBRÜCKE")
+		"mist" when p.get("bare", false):
+			home.set_meta("lamps", [])
 		"mist":
 			var w := wreck(p)
 			var car := MeshInstance3D.new()

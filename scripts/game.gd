@@ -1972,6 +1972,9 @@ func _find_surface() -> void:
 		_shake = maxf(_shake, vel.length() * 0.0035)
 	if afield():
 		surface = "trail"
+	var lake := Places.surface(track, s, lat)
+	if lake != "":
+		surface = lake
 	_water = perils.depth(s)
 	if _water > 0.3:
 		surface = "wet"
@@ -2046,7 +2049,7 @@ func _rails(_delta: float) -> void:
 			if vel.length() > 2.0 and gear > 0 and forward > 0.0:
 				head = lerp_angle(head, h, clampf(hit * 0.06, 0.02, 0.5))
 			if not coop.guest:
-				_crash(hit * 1.35, "das Dickicht" if track.main.dirt[i] > 0.4 or track.main.wide[i] > 0.0 else "die Leitplanke", -out)
+				_crash(hit * 1.35, Places.RIM.get(track.place_id(i), "das Dickicht" if track.main.dirt[i] > 0.4 or track.main.wide[i] > 0.0 else "die Leitplanke"), -out)
 
 
 ## Vorderes oder hinteres Ende eines offenen Gebiets: Dort geht es nur auf der Straße weiter, sonst hält das Auto am Rand.
@@ -2071,7 +2074,7 @@ func _hem(i: int, _sgn: float) -> bool:
 
 ## Neben der Straße im offenen Gelände?
 func afield() -> bool:
-	return absf(lat) > Track.EDGE - 0.5 and track.main.wide[track.index(s)] > 0.0
+	return absf(lat) > Track.EDGE - 0.5 and track.main.wide[track.index(s)] > 0.0 and track.main.place[track.index(s)] != Places.ICE
 
 
 ## Im Gelände zieht es das Auto bergab, und ohne Geländereifen rollt es schwerer. Hängt nur vom Ort ab.
@@ -2976,6 +2979,8 @@ func _present(delta: float) -> void:
 	else:
 		# Über der Kante neigt sich das Auto, und die losen Schienen schaukeln es ein wenig.
 		var sway := sin(s * 0.19) * 0.012 * clampf(vel.length() / 12.0, 0.0, 1.5) if track.main.mark[track.index(s)] >= 4 else 0.0
+		if track.main.place[track.index(s)] == Places.HANG:
+			sway = sin(s * 0.11) * 0.03 * clampf(vel.length() / 10.0, 0.2, 1.4)
 		body.rotation.z = -signf(lat) * _tip() * 0.42 + sway + lean.y
 	if airborne() and _fall == 0.0:
 		body.rotation.x = climb * 0.018

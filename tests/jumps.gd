@@ -46,7 +46,7 @@ static func feature(g: Node, key: String, ahead := 0) -> void:
 
 
 static func bay(g: Node, kind := "slots") -> void:
-	for n in 100:
+	for n in 300:
 		for b in g.track.bays:
 			if b["i"] * Track.STEP > g.s and b["kind"] == kind:
 				to(g, b["i"] * Track.STEP + 0.3, Track.BAY_CAR)
@@ -156,9 +156,9 @@ static func truck(g: Node) -> void:
 
 ## Zum nächsten Eintrag einer Streckenliste (works, cams, deer, falls), dist Meter davor. kind filtert Stürze.
 static func next(g: Node, key: String, dist: float, lat := 5.0, kind := "") -> void:
-	for n in 900:
+	for n in 2500:
 		for f in g.track.get(key):
-			if f["i"] * Track.STEP > g.s + dist and not g.track.on_rails(f["i"] * Track.STEP - dist, f["i"] * Track.STEP + 150.0) and (kind == "" or f.get("kind", "") == kind):
+			if f["i"] * Track.STEP > g.s + dist and not g.track.on_rails(f["i"] * Track.STEP - dist, f["i"] * Track.STEP + 150.0) and (kind == "" or f.get("kind", "") == kind) and not f.get("bare", false):
 				to(g, f["i"] * Track.STEP - dist, lat)
 				return
 		to(g, g.s + 100.0, lat)
@@ -218,3 +218,18 @@ static func wild(g: Node, task := "", ahead := 46.0, lat := 4.0) -> void:
 				return
 		to(g, g.s + 100.0, lat)
 	print("KEIN GEBIET ", task)
+
+
+## Zur nächsten besonderen Strecke dieser Art, ahead Meter hinter ihren Anfang. Notfalls wird sie herbeigewünscht.
+static func place(g: Node, task: String, ahead := 10.0, lat := 4.0) -> bool:
+	for n in 1500:
+		for f in g.track.perils:
+			if f["kind"] == "place" and f["task"] == task and f["i"] * Track.STEP > g.s + 30.0 and f["i"] + f["len"] + 12 < g.track.main.pos.size():
+				to(g, f["i"] * Track.STEP + ahead, lat)
+				return true
+		g.track._state["place"] = task
+		if g.track._alt_state:
+			g.track._alt_state["place"] = task
+		to(g, g.s + 60.0, lat)
+	print("KEINE STRECKE ", task)
+	return false

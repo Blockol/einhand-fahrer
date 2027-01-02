@@ -37,6 +37,8 @@ func _run() -> void:
 	while game.dist < 9000.0 and Time.get_ticks_msec() - t0 < 45000:
 		ticks += 1
 		game.fuel = 100.0
+		# Nach einem Bach springt der Motor wieder an, wie mit dem Zündschlüssel.
+		game.engine_on = true
 		if game.dist > mark + 5.0:
 			mark = game.dist
 			mark_tick = ticks
@@ -77,6 +79,9 @@ func _run() -> void:
 						cap = 0.0 if ahead < 16.0 else 8.0
 						if ahead < 40.0 and p["t"] <= 0.0:
 							game.act("horn")
+				"place":
+					if ahead < 30.0:
+						cap = {"ice": 9.0, "pass": 10.0, "hang": 10.0, "bed": 11.0}.get(p["task"], 14.0)
 				"ford":
 					cap = 11.0 if absf(ahead) < 30.0 else cap
 				"bridge":
