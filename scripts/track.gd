@@ -74,11 +74,14 @@ class Path:
 	var brink := PackedFloat32Array()     # Höhe der Gabelachse gegenüber der Straße
 	var rail := -1                        # Wegpunkt der Gabelung, hinter der dieser Ast auf alten Gleisen weiterführt
 
+	var sky := false                      # statt Gleisen bricht die Straße ab: Flugstrecke (mark 7)
+
 	func copy() -> Path:
 		var p := Path.new()
 		for key: String in ["pos", "head", "biome", "color", "zone", "hills", "edge", "gap", "inner", "curve", "roof", "lake", "level", "dirt", "brink", "cut", "deep", "mark", "slim"]:
 			p.set(key, get(key).duplicate())
 		p.rail = rail
+		p.sky = sky
 		return p
 
 var main := Path.new()
@@ -123,6 +126,11 @@ var _slim_from := -1
 var _slim_until := -1
 var _forks := 0
 var _last_rail := 0
+## Ab diesem Wegpunkt gibt es Abzweigungen zur Flugstrecke, -1 solange niemand Flügel hat.
+var sky_from := -1
+var _last_sky := 0
+var _sky_list: Array = []
+var _sky_rail := -1
 var vista: Vista
 var _was_shore := false
 var _next_extra := 80
@@ -555,7 +563,8 @@ func _plan(s: Dictionary, flat: bool) -> void:
 	if flat:
 		for id: String in ["esses", "corner", "tighten", "hairpin", "crest", "narrow"]:
 			odds.erase(id)
-	if clear < 62 or s.get("rough", 0) > 0 or i < 120:
+	# Auch nicht mitten auf einem Rastplatz, in einer Parkbucht oder an einer Brücke: Man käme nicht mehr hinein.
+	if clear < 62 or s.get("rough", 0) > 0 or i < 120 or i <= maxi(maxi(_lot_until, _tunnel_until), maxi(_bay_from + BAY, _quiet)) + 2:
 		odds.erase("narrow")
 	# Dicht vor Rastplatz und Gabelung keine Kehre mehr anfangen, und die Fahrt beginnt sanft.
 	if mini(_next_station, _next_fork) - i < 45 or i < 90:
@@ -661,7 +670,7 @@ func _other_biome(b: int) -> int:
 
 
 ## Charakter eines Astes hinter einer Weggabelung, so steht er auch auf dem Schild.
-const STYLES := {"tunnel": "TUNNEL", "curvy": "KURVEN", "lake": "SEE", "steep": "TALFAHRT", "plain": "LANDSTRASSE", "offroad": "NATURWEG", "rails": "GLEISE"}
+const STYLES := {"tunnel": "TUNNEL", "curvy": "KURVEN", "lake": "SEE", "steep": "TALFAHRT", "plain": "LANDSTRASSE", "offroad": "NATURWEG", "rails": "GLEISE", "sky": "FLUG"}
 
 
 ## Vier Formen: symmetrisch, Abzweig nach einer Seite, weites Y, oder beide Äste schwenken zur selben Seite.
@@ -669,6 +678,7 @@ func _start_fork(i: int) -> void:
 	fork_at = i
 	_fork_free = i + FORK_LEN + AHEAD + 5
 	main.rail = -1
+	main.sky = false
 	alt = main.copy()
 	_alt_state = _state.duplicate(true)
 	# Spätestens an jeder dritten Gabelung führt ein Ast auf die alten Gleise.
@@ -678,10 +688,18 @@ func _start_fork(i: int) -> void:
 		if _rng.randf() < 0.5 or _forks - _last_rail >= 2:
 			_last_rail = _forks
 			rails = 1.0 if _rng.randf() < 0.5 else -1.0
+	# Mit Flügeln führt gleich die nächste Gabelung zur Flugstrecke, danach jede zweite.
+	var sky := 0.0
+	if sky_from >= 0 and i >= sky_from and (_last_sky == 0 or _forks - _last_sky > 1):
+		if rails != 0.0:
+			_last_rail = _forks - 1
+			rails = 0.0
+		_last_sky = _forks
+		sky = 1.0 if _rng.randf() < 0.5 else -1.0
 	var here: int = _state["biome"]
 	var wild := here in [Biome.SNOW, Biome.FOREST]
 	var same := _rng.randf() < 0.6
-	var off := same and wild and _rng.randf() < 0.5 and rails == 0.0
+	var off := same and wild and _rng.randf() < 0.5 and rails == 0.0 and sky == 0.0
 	var shape := 1 if off else _rng.randi_range(0, 3)
 	# 1 = nach links. Lieber dorthin abknicken, wo die Straße wieder geradeaus führt.
 	var turn := 1.0 if _rng.randf() < 0.5 else -1.0
@@ -722,6 +740,9 @@ func _start_fork(i: int) -> void:
 		if rails == s["side"]:
 			s["style"] = "rails"
 			s["bleft"] = 400
+		if sky == s["side"]:
+			s["style"] = "sky"
+			s["bleft"] = 400
 		used = s["style"]
 	# Gedachte Mittellinie: Sie trennt das Gelände der beiden Äste und darf selbst abbiegen.
 	_mid = PackedVector3Array([main.pos[i - 1]])
@@ -755,8 +776,11 @@ func _grow_fork(i: int) -> void:
 		if style == "rails" and n == 22:
 			s["rough"] = RAIL_END - 10 - n
 			p.rail = fork_at
+		if style == "sky" and n == 22:
+			p.rail = fork_at
+			p.sky = true
 		_push(p, s)
-		if style == "rails":
+		if style in ["rails", "sky"]:
 			_lay_tracks(p, i, n)
 		p.gap[i] = 0
 		if style == "tunnel" and n >= 54 and n < 84:
@@ -778,6 +802,15 @@ func _grow_fork(i: int) -> void:
 
 ## Breite und Art der Gleisstrecke an dieser Stelle.
 func _lay_tracks(p: Path, i: int, n: int) -> void:
+	if p.sky:
+		p.hills[i] = p.hills[i].clampf(6.0, 24.0)
+		if n >= RAIL_TUNNEL and n < RAIL_HIGH:
+			p.roof[i] = 1
+		elif n >= RAIL_HIGH and n < RAIL_LOW:
+			p.cut[i] = 1.0
+			p.deep[i] = -DEPTH
+			p.mark[i] = 7
+		return
 	if n >= 23:
 		p.slim[i] = lerpf(EDGE, RAIL_WIDE, smoothstep(23.0, 36.0, n)) if n < RAIL_OUT + 3 else lerpf(RAIL_WIDE, EDGE, smoothstep(RAIL_OUT + 3.0, RAIL_END, n))
 	p.hills[i] = p.hills[i].clampf(6.0, 24.0)
@@ -823,6 +856,16 @@ func on_rails(from: float, to: float) -> bool:
 	return main.rail >= 0 and to > (main.rail + 16) * STEP and from < (main.rail + RAIL_END + 2) * STEP
 
 
+## Münzen und Hindernisse der Flugstrecke, auf der die Spieler gerade sind.
+func sky_items() -> Array:
+	if not main.sky or main.rail < 0:
+		return []
+	if _sky_rail != main.rail:
+		_sky_rail = main.rail
+		_sky_list = Soar.plan(hash([_noise.seed, main.rail, "himmel"]))
+	return _sky_list
+
+
 ## So geht es nach der Gabelung weiter, damit die Wahl einen Unterschied macht.
 func _set_off(s: Dictionary) -> void:
 	match s["style"]:
@@ -843,7 +886,7 @@ func _set_off(s: Dictionary) -> void:
 		"steep":
 			s["gleft"] = 34
 			s["tgrade"] = -0.18
-		"rails":
+		"rails", "sky":
 			s["rail"] = fork_at
 		"offroad":
 			s["wind"] = s["rough"]
@@ -1114,6 +1157,10 @@ func _show_heights(here: int, first: int, all: bool) -> int:
 		vista.transform = Transform3D(Basis(Vector3.UP, main.head[i]), main.pos[i])
 		add_child(vista)
 		vista.setup(self, main.biome[i], _noise, hash([_noise.seed, main.rail]))
+		if main.sky:
+			var sky := Soar.new()
+			vista.add_child(sky)
+			sky.setup(self, sky_items())
 	if vista and all:
 		vista.finish()
 	return mini(first, (main.rail + RAIL_TUNNEL + 20) / ROWS)
@@ -1149,7 +1196,7 @@ func _ground(p: Path, i: int, sgn: float, dist: float) -> float:
 	if p.roof[i]:
 		# Der Berg über dem Tunnel.
 		# Am Aquädukt läuft er zur Seite hin aus und geht in die Hänge des Tals über.
-		var fade := smoothstep(55.0, 140.0, dist + _noise.get_noise_2d(i * 9.0, sgn * 300.0) * 30.0) * 62.0 if p.mark[i] == 4 else 0.0
+		var fade := smoothstep(55.0, 140.0, dist + _noise.get_noise_2d(i * 9.0, sgn * 300.0) * 30.0) * 62.0 if p.mark[i] == 4 or p.sky and i > p.rail else 0.0
 		return ROOF - fade + smoothstep(0.0, 60.0, dist) * 14.0 + (_noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) + 0.5) * 3.0 * smoothstep(0.0, 14.0, dist)
 	var h := p.hills[i].x if sgn < 0.0 else p.hills[i].y
 	var n := _noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) * 0.5 + 0.5
@@ -1220,6 +1267,9 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 
 
 func _build_road(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool) -> void:
+	# Über dem Tal der Flugstrecke gibt es gar keine Straße. Ein Netz ohne Flächen zeichnete sonst dünne Striche.
+	if range(i0, i0 + ROWS).all(func(k: int) -> bool: return p.mark[k] in [2, 7]):
+		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var lines := Kit.new()
@@ -1240,7 +1290,7 @@ func _build_road(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool) 
 			st.add_vertex(p.pos[i] - origin + right * x + drop)
 		if r == ROWS:
 			break
-		if p.mark[i] == 2:
+		if p.mark[i] in [2, 7]:
 			continue
 		for q in 3:
 			var b := r * 4 + q
@@ -1291,7 +1341,7 @@ func _build_rail(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool, 
 			continue
 		if p.dirt[i] > 0.4:
 			continue
-		if (sgn > 0.0 and p.gap[i]) or p.roof[i] or p.mark[i] in [1, 2, 4, 5, 6]:
+		if (sgn > 0.0 and p.gap[i]) or p.roof[i] or p.mark[i] in [1, 2, 4, 5, 6, 7]:
 			continue
 		var ra := a + right * (ea + sgn * 0.15)
 		var rb := c + right2 * (eb + sgn * 0.15)
@@ -1439,7 +1489,7 @@ func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3, from: int, c
 	arch.push_front(Vector2(-EDGE - 0.5, -0.3))
 	arch.append(Vector2(EDGE + 0.5, -0.3))
 	# Der alte Bahntunnel ist nur halb so groß.
-	var slim := p.mark[i0 + from] >= 4 or p.mark[i0 + from + count - 1] >= 4
+	var slim := (p.mark[i0 + from] >= 4 or p.mark[i0 + from + count - 1] >= 4) and not p.sky
 	if slim:
 		for n in arch.size():
 			arch[n] = Vector2(arch[n].x / (EDGE + 0.5) * (RAIL_WIDE + 0.5), arch[n].y if arch[n].y < 0.0 else 2.2 + (arch[n].y - 3.4) * 0.75)

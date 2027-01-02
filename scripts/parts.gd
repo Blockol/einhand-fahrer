@@ -25,6 +25,7 @@ const ITEMS := {
 	"spring1": {"slot": "springs", "view": 2, "cat": "Unterboden", "name": "Sprungfedern", "price": 8, "text": "Gelber Knopf unter der Frontscheibe: Das Auto hüpft über Felsen, Kühe und Schlamm.", "stats": [["Höhe", "1,4 m"], ["Lädt in", "9 s"]]},
 	"spring2": {"slot": "springs", "view": 2, "after": "spring1", "cat": "Unterboden", "name": "Sprungfedern II", "price": 11, "text": "Hoch genug für ein ganzes Auto.", "stats": [["Höhe", "2,2 m"], ["Lädt in", "6 s"]]},
 	"lift": {"slot": "chassis", "view": 1, "cat": "Fahrwerk", "name": "Verstellbares Fahrwerk", "price": 18, "text": "Der Kippschalter unter der Frontscheibe stellt um: tief für die Straße, hoch fürs Gelände.", "stats": [["Tief: Kurvenhalt", "+10%"], ["Tief: Tempo", "+4%"], ["Hoch: Schlamm, Kies, Schnee", "kein Problem"], ["Hoch: Kurvenhalt", "-12%"]]},
+	"wings": {"slot": "wings", "view": 2, "cat": "Dach", "name": "Klappflügel", "price": 16, "text": "Abzweigungen zur Flugstrecke tauchen auf. Dort endet die Straße, und das Auto gleitet über das Tal.", "stats": [["Lenkrad", "Richtung"], ["Gas / Bremse", "steigen / sinken"], ["Je 3 Münzen", "$1"]]},
 }
 const GLOWS := {"blue": Color(0.12, 0.45, 1.0), "violet": Color(0.65, 0.15, 1.0), "green": Color(0.15, 1.0, 0.35), "red": Color(1.0, 0.12, 0.10), "gold": Color(1.0, 0.62, 0.10)}
 const TICKET_PRICE := 5
@@ -42,7 +43,7 @@ const GRIP := {
 
 
 static func default_setup() -> Dictionary:
-	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "glow": "blue", "ride": ""}
+	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "wings": "", "glow": "blue", "ride": ""}
 
 
 ## Je Ausbaureihe ist nur die nächste Stufe zu sehen, am Ende die letzte.
@@ -55,6 +56,18 @@ static func shown(id: String, setup: Dictionary) -> bool:
 		if ITEMS[other].get("after", "") == id:
 			return not now in [id, other]
 	return true
+
+
+## Ein Flügel aus Rippen, Holmen und Stoff, 2,7 m lang, mit einer roten Spitze. Ursprung am Scharnier.
+static func _wing(k: Kit, at: Transform3D, sgn: float) -> void:
+	var b := at.basis
+	var cloth := Color(0.72, 0.62, 0.44)
+	for n in 9:
+		var x := n * 0.3 + 0.15
+		var deep := 1.25 - n * 0.055
+		k.use(Kit.CLOTH, 0.35, 0.0).box(at * Vector3(sgn * x, 0.02, 0.06 + n * 0.02), Vector3(0.302, 0.05, deep), cloth if n < 7 else Color(0.60, 0.12, 0.08), b.get_euler())
+		k.use(Kit.WOOD, 0.4, 0.0).box(at * Vector3(sgn * (x - 0.15), 0.0, 0.06 + n * 0.02), Vector3(0.035, 0.11, deep + 0.03), Color(0.38, 0.26, 0.16), b.get_euler())
+	k.use(Kit.METAL, 0.4, 0.0).rod(at * Vector3(0, 0, -0.50), at * Vector3(sgn * 2.7, 0, -0.28), 0.035, Color(0.34, 0.35, 0.38), 8)
 
 
 ## Rad mit Achse entlang X.
@@ -223,6 +236,12 @@ static func _model(id: String) -> ArrayMesh:
 				for y: float in [-0.14, 0.16]:
 					k.cyl(Vector3(x, y, 0), 0.11, 0.11, 0.025, 14, steel)
 			k.rod(Vector3(-0.42, 0.17, 0), Vector3(0.42, 0.17, 0), 0.025, steel, 8)
+		"wings":
+			for sgn: float in [-1.0, 1.0]:
+				_wing(k, Transform3D(Basis(Vector3.BACK, sgn * 0.10), Vector3(sgn * 0.12, 0, 0)), sgn)
+			k.use(Kit.METAL, 0.4, 0.01).box(Vector3.ZERO, Vector3(0.34, 0.16, 0.9), steel)
+		"wing_l", "wing_r":
+			_wing(k, Transform3D.IDENTITY, -1.0 if id == "wing_l" else 1.0)
 		"lift":
 			for x: float in [-0.3, 0.3]:
 				k.use(Kit.METAL, 0.3, 0.008).cyl(Vector3(x, -0.12, 0), 0.055, 0.055, 0.28, 14, Color(0.72, 0.50, 0.08))

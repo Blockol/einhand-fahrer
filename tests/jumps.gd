@@ -149,7 +149,7 @@ static func event(g: Node, key: String, back: float) -> void:
 static func truck(g: Node) -> void:
 	var i: int = g.track.stations[-1]["i"]
 	g.job = ["parcel", 0, 0, i]
-	var p: Vector2 = g.track.project(g.track.place_frame(-i) * Vector3(-1.75, 0, 0.4), i * Track.STEP)
+	var p: Vector2 = g.track.project(g.track.place_frame(-i) * Vector3(-1.75, 0, 0.4), i * Track.STEP - Station.TRUCK.z)
 	to(g, p.x, p.y)
 	g.jobs.put("parcel", -i, Vector3(-0.10, 1.19, 0.4))
 
@@ -189,3 +189,21 @@ static func poke(g: Node, key: String, t := 0.001) -> void:
 		if f["i"] * Track.STEP > g.s:
 			f["t"] = t
 			return
+
+
+## Auf die nächste Flugstrecke, n Punkte hinter ihrer Gabelung. Baut dafür Flügel ein.
+static func sky(g: Node, n: int) -> void:
+	var t: Track = g.track
+	g.setup["wings"] = "wings"
+	g._open_sky()
+	for k in 600:
+		if t.main.sky and t.main.rail > t.index(g.s) - 300:
+			break
+		if t.alt and t.alt.sky:
+			t.swaps.append(t.main.pos.size())
+			t.swap()
+			break
+		to(g, g.s + 40.0, 6.2)
+	while t.main.pos.size() < t.main.rail + n + 60:
+		t._grow()
+	to(g, (t.main.rail + n) * Track.STEP, 0.0)

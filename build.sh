@@ -1,18 +1,18 @@
 #!/bin/sh
-# Baut die Browserversion nach build/web (Entwicklungsversion, nicht �ffentlich). GODOT zeigt auf die Godot-4.7-Programmdatei.
+# Baut die Browserversion nach build/web (Entwicklungsversion, nicht öffentlich). GODOT zeigt auf die Godot-4.7-Programmdatei.
 set -e
 cd "$(dirname "$0")"
 mkdir -p build/web && touch build/.gdignore
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . --import
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . -s tools/bake.gd
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . --import
-# Mehrspielerprüfung: Host und zwei Gäste über eine schlechte Leitung, fünf Teile gleichzeitig. Bei Abweichungen wird nicht gebaut.
+# Mehrspielerprüfung: Host und zwei Gäste über eine schlechte Leitung, sechs Teile gleichzeitig. Bei Abweichungen wird nicht gebaut.
 log=$(mktemp -d)
-for part in 1 2 3 4 5; do
+for part in 1 2 3 4 5 6; do
 	timeout 280 "${GODOT:-godot}" --headless --audio-driver Dummy --path . -s tests/coop_test.gd -- 1 40 25 0.03 72 60 $part > "$log/$part" 2>&1 &
 done
 wait || true
-for part in 1 2 3 4 5; do
+for part in 1 2 3 4 5 6; do
 	if ! grep -q "MEHRSPIELER OK" "$log/$part"; then
 		grep -E "MEHRSPIELER|^  - |ERROR" "$log/$part" || tail -5 "$log/$part"
 		echo "Abgebrochen: Die Spieler laufen nicht gleich."

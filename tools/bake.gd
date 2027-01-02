@@ -23,6 +23,10 @@ func _initialize() -> void:
 		if id == "stock" and ResourceLoader.exists("res://models/part_stock.res"):
 			continue
 		_save("part_" + id, Parts._model(id))
+	for id: String in ["wing_l", "wing_r"]:
+		_save("part_" + id, Parts._model(id))
+	for id: String in ["coin", "rock", "balloon"]:
+		_save("sky_" + id, Soar.make(id))
 	var t := Track.new()
 	for kind: String in Track.PROPS:
 		_save("prop_" + kind, t._make_prop(kind))

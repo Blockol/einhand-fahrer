@@ -13,6 +13,9 @@ static func build(root: Node3D, p: Track.Path, from: int, count: int, origin: Ve
 	for i in range(from, from + count):
 		if p.mark[i] < 4:
 			continue
+		if p.mark[i] == 7:
+			_cliff(root, p, i, origin)
+			continue
 		var a := p.pos[i] - origin
 		var b := p.pos[i + 1] - origin
 		var ra := Track.side(p.head[i])
@@ -41,6 +44,37 @@ static func build(root: Node3D, p: Track.Path, from: int, count: int, origin: Ve
 			k.use(Kit.PLASTER, 0.12, 0.0).box(a - Vector3.UP * (Track.DEPTH * 0.5 + 0.2), Vector3(7.0, Track.DEPTH, 7.0), DARK, Vector3(0, p.head[i], 0))
 	if not k.verts.is_empty():
 		k.node(root)
+
+
+## Flugstrecke: An beiden Steilwänden endet die Straße über einer Mauer, drüben leuchten Lampen zum Landen.
+static func _cliff(root: Node3D, p: Track.Path, i: int, origin: Vector3) -> void:
+	var n := i - p.rail
+	if not n in [Track.RAIL_HIGH, Track.RAIL_LOW - 1]:
+		return
+	var k := Kit.new()
+	var j := i if n == Track.RAIL_HIGH else i + 1
+	var at := p.pos[j] - origin
+	var out := 1.0 if n == Track.RAIL_HIGH else -1.0
+	var b := Basis(Vector3.UP, p.head[j])
+	var turn := Vector3(0, p.head[j], 0)
+	k.use(Kit.PLASTER, 0.3, 0.0).box(at + b * Vector3(0, -Track.DEPTH * 0.5 - 0.35, 1.0 * out), Vector3(Track.EDGE * 2.0 + 3.0, Track.DEPTH, 3.4), DARK, turn)
+	# Abgebrochener Asphalt mit Bewehrung
+	for q in 13:
+		var luck := absi(hash([i, q])) % 100
+		var x := -Track.EDGE + (q + 0.5) * Track.EDGE * 2.0 / 13.0
+		k.use(Kit.PLASTER, 0.4, 0.0).box(at + b * Vector3(x, -0.24, -(0.5 + luck * 0.012) * out), Vector3(1.38, 0.34, 1.0 + luck * 0.024), Color(0.20, 0.19, 0.18).lightened(luck * 0.0008), turn)
+		k.use(Kit.METAL, 0.8, 0.0).rod(at + b * Vector3(x, -0.25, -0.6 * out), at + b * Vector3(x + (luck % 7 - 3) * 0.05, -0.28 - (luck % 5) * 0.08, -(1.9 + luck * 0.02) * out), 0.025, Color(0.36, 0.22, 0.14), 5)
+	k.node(root)
+	if out < 0.0:
+		var glow := Kit.new()
+		for q in 8:
+			for x: float in [-Track.EDGE - 0.4, Track.EDGE + 0.4]:
+				glow.box(at + b * Vector3(x, 0.5, -q * 9.0), Vector3(0.45, 0.9, 0.45), Color(1.0, 0.72, 0.25), turn)
+		# Lichterbogen um das Landeloch, damit man es von weitem sieht.
+		for q in 15:
+			var a := PI * q / 14.0
+			glow.box(at + b * Vector3(-cos(a) * (Track.EDGE + 1.6), 2.6 + sin(a) * 6.2, 1.4), Vector3(1.3, 1.3, 0.6), Color(1.0, 0.72, 0.25) if q % 2 else Color(1.0, 0.32, 0.12), turn)
+		glow.node(root, Vector3.ZERO, Kit.glow())
 
 
 ## Niedriger Bordstein auf dem Aquädukt, auf der Plattform eine richtige Brüstung.

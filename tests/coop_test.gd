@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings"]
 
 class Line extends Object:
 	var test: Object
@@ -476,6 +476,70 @@ func _play() -> void:
 		_rails()
 	if part in [0, 5]:
 		_upgrades()
+	if part in [0, 6]:
+		_flight()
+
+
+## Flugstrecke: Der Host kauft Flügel, danach fliegen alle über dasselbe Tal und sehen dieselben Münzen.
+func _flight() -> void:
+	var a := games[0]
+	var jumps: GDScript = load("res://tests/jumps.gd")
+	heal()
+	a.handbrake_on = true
+	as_player(0, func(g: Node) -> void: jumps.sky(g, Track.RAIL_HIGH - 8))
+	a.traffic.clear()
+	a.traffic._timer = 99.0
+	a.traffic._special = 99.0
+	a._item_timer = 99.0
+	a.weather._timer = 99.0
+	calm(1.5)
+	same("Vor der Flugstrecke")
+	for g in games:
+		check(g.track.main.sky and g.track.sky_items().size() == a.track.sky_items().size() and g.track.sky_items()[9]["lat"] == a.track.sky_items()[9]["lat"], "Flugstrecke ist nicht bei allen gleich")
+	a.handbrake_on = false
+	var off := 0.0
+	var high := 0.0
+	var most := 0
+	for n in 300:
+		as_player(0, func(g: Node) -> void:
+			heal()
+			if not g.airborne():
+				g.head = g.track.heading(g.s)
+				g.vel = Track.dir(g.head) * 20.0
+			else:
+				# Den Münzen nach, die Werte setzt der Test direkt.
+				var at: float = g.s / Track.STEP - g.track.main.rail
+				for o: Dictionary in g.track.sky_items():
+					if o["kind"] == "coin" and o["n"] > at + 1.0:
+						g.steer = clampf((o["lat"] - g.lat) * 0.25, -2.5, 2.5)
+						g.climb = clampf(o["up"] - g.fly, -6.0, 6.0)
+						break
+				if at > Track.RAIL_LOW - 25 and at < Track.RAIL_LOW:
+					g.climb = clampf(1.5 - g.fly, -5.0, 5.0))
+		run(0.1)
+		most = maxi(most, a._coins)
+		for i in [1, 2]:
+			if a.airborne() and games[i].airborne():
+				off = maxf(off, absf(games[i].lat - a.lat))
+				high = maxf(high, absf(games[i].fly - a.fly))
+		if a.s > (a.track.main.rail + Track.RAIL_LOW + 6) * Track.STEP and a.fly == 0.0:
+			break
+	check(a.state == 2 and a._doom == "" and a.fly == 0.0 and most > 0, "Host kommt nicht über das Tal (%s, %d Münzen)" % [a._doom, most])
+	check(off < 2.0 and high < 2.5, "Gäste fliegen anders als der Host (seitlich %.2f m, hoch %.2f m)" % [off, high])
+	a.handbrake_on = true
+	calm(2.0)
+	same("Nach der Flugstrecke")
+	for g in games:
+		check(g.fly < 0.05 and not g.airborne(), "Nicht bei allen gelandet")
+		for i in a.track.sky_items().size():
+			check(g.track.sky_items()[i]["got"] == a.track.sky_items()[i]["got"] or a.track.sky_items()[i]["kind"] != "coin", "Münze %d ist nicht bei allen gleich" % i)
+	# Ein verbogener Flügel, ein Gast schlägt ihn gerade.
+	a.bent = 2
+	run(1.5)
+	for g in games:
+		check(g.bent == 2, "Verbogene Flügel fehlen bei jemandem")
+	a.bent = 0
+	heal()
 
 
 ## Neue Teile: Driften, Windschatten, Sprungfedern, Fahrwerk, alles vom Gast aus bedient
@@ -941,14 +1005,24 @@ func _things() -> void:
 			g.money = 5
 			# Ein Geldschein, der genau beim Vergleich davonfliegt, wäre kein Fehler.
 			g._item_timer = 99.0
-			jumps.next(g, what[0], 42.0, 5.0, what[1]))
+			jumps.next(g, what[0], 42.0, 5.0, what[1])
+			# Die Rampe auf einer Geraden, denn der Test lenkt am Lenkrad vorbei und das wissen die Gäste nicht.
+			for n in 12:
+				if what[0] != "ramps" or absf(g.track.main.curve[g.track.index(g.s + 20.0)]) + absf(g.track.main.curve[g.track.index(g.s)]) < 0.006:
+					break
+				jumps.to(g, g.s + 50.0, 5.0)
+				jumps.next(g, "ramps", 42.0, 5.0))
+		var lane := 5.3
+		for f: Dictionary in a.track.ramps:
+			if absf(f["i"] * Track.STEP - a.s) < 60.0:
+				lane = f["lat"]
 		run(0.6)
 		a.traffic.clear()
 		for n in 20:
 			as_player(0, func(g: Node) -> void:
 				g.gear = "D"
 				# In der Spur bleiben, sonst streift der eine die Rampe und der andere fährt vorbei.
-				g.head = g.track.heading(g.s) + (clampf((g.lat - 5.3) * 0.08, -0.15, 0.15) if what[0] == "ramps" else 0.0)
+				g.head = g.track.heading(g.s) + (clampf((g.lat - lane) * 0.08, -0.15, 0.15) if what[0] == "ramps" else 0.0)
 				g.vel = Track.dir(g.head) * (26.0 if what[0] in ["cams", "ramps"] else 15.0))
 			run(0.1)
 			for i in 3:

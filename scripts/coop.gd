@@ -193,7 +193,7 @@ func send_start() -> void:
 
 
 func _start_message() -> Dictionary:
-	return {"start": str(game.run_seed), "swaps": game.track.swaps, "s": game.s, "car": game.setup["car"]}
+	return {"start": str(game.run_seed), "swaps": game.track.swaps, "s": game.s, "car": game.setup["car"], "sky": game.track.sky_from}
 
 
 func _hand_data() -> Array:
@@ -305,7 +305,7 @@ func _message(id: String, d: Dictionary) -> void:
 	if d.has("start"):
 		target = {}
 		synced = false
-		game.follow_start(int(str(d["start"])), d.get("swaps", []), float(d.get("s", 120.0)), str(d.get("car", "")))
+		game.follow_start(int(str(d["start"])), d.get("swaps", []), float(d.get("s", 120.0)), str(d.get("car", "")), int(d.get("sky", -1)))
 	elif d.has("lobby"):
 		target = {}
 		synced = false
@@ -329,6 +329,13 @@ func _message(id: String, d: Dictionary) -> void:
 						mates[str(ev[1][0])]["hand"].punch = 1.0
 				"tally":
 					game.goals.count(str(ev[1][0]), int(ev[1][1]))
+				"sky":
+					var list: Array = game.track.sky_items()
+					if int(ev[1][0]) in range(list.size()):
+						list[int(ev[1][0])]["got"] = true
+				"unsky":
+					for o: Dictionary in game.track.sky_items():
+						o["got"] = false
 				"hop":
 					game.bounce(float(ev[1][0]))
 				"near":
@@ -463,7 +470,7 @@ func _car_state() -> Dictionary:
 		var q: Quaternion = m["rot"]
 		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["hand"].visible, m["mouth"], m["hand"].style, m["color"]]
 	return {"car": 1, "run": g.run_seed, "n": g.track.main.pos.size(), "swaps": g.track.swaps, "t": g.stamp, "ack": _acks(), "s": _r(g.s), "lat": _r(g.lat), "rh": snappedf(g.head - g.track.heading(g.s), 0.0001), "v": _r(g.vel.dot(Track.dir(g.head))), "vr": _r(g.vel.dot(Track.side(g.head))), "swing": snappedf(g.swing, 0.001), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y), "fall": _r(g._fall), "shk": _r(g._shake),
-		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "draft": _r(g.draft), "spring": _r(g._spring), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
+		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "draft": _r(g.draft), "spring": _r(g._spring), "sky": g.track.sky_from, "fly": _r(g.fly), "climb": _r(g.climb), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
 
 
 ## Verkehr
@@ -483,7 +490,7 @@ func _world_state() -> Dictionary:
 		var p: Vector3 = it["node"].position
 		var e: Vector3 = it["node"].rotation
 		items.append([it["id"], it["kind"], _r(p.x), _r(p.y), _r(p.z), _r(e.x), _r(e.y), _r(e.z), it.get("by", ""), _r(it["feed"]), [it["bay"], _r(it["spot"].x), _r(it["spot"].y), _r(it["spot"].z), it.has("home")] if it.has("spot") else null])
-	return {"world": 1, "wt": g.stamp, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
+	return {"world": 1, "wt": g.stamp, "run": g.run_seed, "ack": _acks(), "st": g.state, "gb": g.options["gearbox"], "money": g.money, "dist": _r(g.dist), "hurt": g.hurt, "crack": g.cracks, "bent": g.bent, "setup": g.setup, "w": g.weather.kind, "hour": _r(g.weather.hour),
 		"tot": [_r(g.cockpit.totals.x), _r(g.cockpit.totals.y), _r(g.cockpit.totals.z), _r(g.cockpit.petals)], "wet": _r(g.weather.wet), "bays": g.track.bays.filter(func(b: Dictionary) -> bool: return b["st"] > 0).map(func(b: Dictionary) -> Array: return [b["i"], b["st"], b["win"], _r(b["t"]), b["pull"], b["offer"], b["say"]]), "job": g.job, "jobs": g.jobs_done, "falls": g.track.falls.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "deer": g.track.deer.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"])]), "keeps": g.keeps, "perils": g.track.perils.filter(func(f: Dictionary) -> bool: return f["t"] > 0.0 and f["t"] < 60.0).map(func(f: Dictionary) -> Array: return [f["i"], _r(f["t"]), _r(f["a"]), f["drops"].map(func(d: Array) -> Array: return d.map(func(x: float) -> float: return _r(x)))]), "items": items, "why": g.death_text, "radio": g.sfx.radio_state()}
 
 

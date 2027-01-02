@@ -76,7 +76,27 @@ func ride(kmh: float, aim: float, late: float, sloppy: float) -> Array:
 	return [g.state == 2, worst, time]
 
 
+## Auf Rastplätzen und in Parkbuchten ist die Straße nirgends eng.
+func lots() -> void:
+	var tight := 0
+	for luck in range(1, 13):
+		var t := Track.new()
+		t.setup(luck)
+		while t.main.pos.size() < 6000:
+			t._grow()
+			t._clear_alt(t.main.pos.size() - Track.AHEAD)
+		for st: Dictionary in t.stations:
+			for i in range(st["i"] - 12, mini(st["i"] + 12, t.main.pos.size())):
+				tight += 1 if t.main.slim[i] > 0.0 else 0
+		for b: Dictionary in t.bays:
+			for i in range(b["i"] - 6, mini(b["i"] + 7, t.main.pos.size())):
+				tight += 1 if t.main.slim[i] > 0.0 else 0
+		t.free()
+	check(tight == 0, "Rastplätze und Parkbuchten sind nirgends verengt (%d)" % tight)
+
+
 func _run() -> void:
+	lots()
 	var args := OS.get_cmdline_user_args()
 	var luck := int(args[0]) if args.size() else 1
 	seed(luck)
