@@ -969,7 +969,7 @@ func _build_stream() -> void:
 		var v := y / 14.0
 		var p := SPOUT.lerp(THROAT, v)
 		p.y = SPOUT.y + (THROAT.y - SPOUT.y) * v * v
-		var radius := lerpf(0.017, 0.011, v)
+		var radius := lerpf(0.020, 0.014, v)
 		for x in 9:
 			var a := TAU * x / 8.0
 			var n := Vector3(cos(a), sin(a) * 0.8, sin(a) * 0.6)

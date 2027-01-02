@@ -163,5 +163,18 @@ func _run() -> void:
 		check(g.cockpit._deco[part[2]].visible, part[1] + " ist zu sehen")
 	tick(60)
 	check(g.cockpit._deco["dice"].rotation.length() < 1.2, "Würfel schwingen ruhig")
+	# Vor der Fahrt mit Tickets gekaufte Deko hängt gleich im Auto.
+	g._on_action("start", null)
+	g.save["tickets"] = 50
+	for d: Array in [["dice", "dice"], ["dachs", "dachs_body"], ["chain", "chain"]]:
+		g._on_action("prebuy", d[0])
+		check(g.cockpit._deco[d[1]].visible, "%s ist nach dem Ticketkauf im Auto" % d[0])
+	g._on_action("drive", null)
+	check(g.cockpit._deco["dice"].visible and g.cockpit._deco["dachs_head"].visible and g.cockpit._deco["chain"].visible, "Die Deko bleibt beim Losfahren")
+	g.dist = 4300.0
+	g._awarded = 0
+	var had: int = g.save["tickets"]
+	g._die("Test")
+	check(g.save["tickets"] == had + 3, "4,3 km bringen drei Tickets")
 	print("EXTRATEST ", "OK" if bad == 0 else "FEHLER %d" % bad)
 	quit(bad)

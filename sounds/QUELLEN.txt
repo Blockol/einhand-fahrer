@@ -12,3 +12,4 @@ Donner 2689, 338088, 534023 | Steinschlag 162674, 655368 | Blitzer 232130 | Zugh
 Güterzug 455775, Zughorn 91558, Bahnglocke 240639 | Lawine 702903 | Windhose 361487 | Kühe 59245, 275154 | Bohlen 478238
 Welle 484197, 563021 | Wasser 563021 | Fässer 488589, 512215
 OpenGameArt: Regen https://opengameart.org/content/rain-on-window-loop
+Nitro (nitro, nitro_an): selbst berechnet

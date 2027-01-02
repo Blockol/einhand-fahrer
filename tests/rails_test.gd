@@ -111,12 +111,14 @@ func _run() -> void:
 	_roads()
 	g._new_run(luck)
 	g.state = 2
-	for d: Array in [[40.0, 0.10, 0.22, 0.12], [60.0, 0.09, 0.25, 0.12], [85.0, 0.07, 0.28, 0.15]]:
+	for d: Array in [[40.0, 0.10, 0.22, 0.12], [60.0, 0.09, 0.25, 0.12], [75.0, 0.07, 0.28, 0.15], [90.0, 0.07, 0.28, 0.15], [120.0, 0.07, 0.28, 0.15]]:
 		to_rails(Track.RAIL_HIGH - 4)
 		var got := ride(d[0], d[1], d[2], d[3])
 		print("      %d km/h: %s, höchstens %.2f m neben der Mitte, %.0f s" % [d[0], "drüben" if got[0] else "abgestürzt", got[1], got[2]])
 		if d[0] < 70.0:
 			check(got[0], "Mit %d km/h kommt man hinüber" % d[0])
+		elif d[0] > 80.0:
+			check(not got[0], "Mit %d km/h fliegt man hinunter" % d[0])
 		if g.state != 2:
 			g._on_action("revive", null)
 	to_rails(Track.RAIL_HIGH + 4)
@@ -133,7 +135,7 @@ func _run() -> void:
 	for n in 90:
 		g.vel = Track.dir(g.head) * 9.0
 		g._simulate(DT)
-	check(g.money == cash + 3, "Belohnung drüben")
+	check(g.money == cash, "drüben gibt es kein Geld")
 	# Aussicht auf der Plattform
 	to_rails(Track.RAIL_REST + 5)
 	g.handbrake_on = true

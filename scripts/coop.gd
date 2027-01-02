@@ -126,7 +126,8 @@ func _mate(id: String, color: int) -> Dictionary:
 		var h := Hand.new()
 		game.body.add_child(h)
 		h.visible = false
-		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "step": -1.0, "side": -1.0, "item": -1, "color": color, "mouth": false, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
+		h.reach = 1.0
+		mates[id] = {"hand": h, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "grab": "", "out": false, "shown": false, "step": -1.0, "side": -1.0, "item": -1, "color": color, "mouth": false, "gas": false, "brake": false, "steer": 0.0, "fuel": 0.0, "input": 0, "at": 0, "cmd": 0}
 	return mates[id]
 
 
@@ -207,7 +208,7 @@ func _hand_data() -> Array:
 			item = NOZZLE
 		"bill":
 			item = BILL
-	return [_r(h.position.x), _r(h.position.y), _r(h.position.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(h.target_curl), _r(h.target_flat), h.target_press, game.grabbed, game.is_out(), item, h.visible, game._mouth_open, h.style]
+	return [_r(h.position.x), _r(h.position.y), _r(h.position.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(h.target_curl), _r(h.target_flat), h.target_press, game.grabbed, game.is_out(), item, h.visible, game._mouth_open, h.style, h.emote]
 
 
 static func _r(v: float) -> float:
@@ -261,6 +262,49 @@ func process(delta: float) -> void:
 		h.position = h.position.lerp(m["pos"], k)
 		h.basis = Basis(h.basis.get_rotation_quaternion().slerp(m["rot"], k))
 		h.scale = Vector3.ONE * (2.3 if m["out"] else 1.55)
+		show_mate(m)
+
+
+## Zwei halbe Herzen, die man nah zusammenhält, legen sich zu einem ganzen aneinander. Nur Bild, jeder Rechner macht das für sich.
+func join_hearts() -> void:
+	var free: Array[Hand] = []
+	for h: Hand in [game.hand] + mates.values().map(func(m: Dictionary) -> Hand: return m["hand"]):
+		if h.visible and h.emote == Hand.HEART:
+			free.append(h)
+		else:
+			h.joined = false
+	while free.size() > 1:
+		var best := INF
+		var pair: Array[Hand] = []
+		for i in free.size():
+			for j in range(i + 1, free.size()):
+				var d := free[i].position.distance_to(free[j].position)
+				if d < best:
+					best = d
+					pair = [free[i], free[j]]
+		var was := pair[0].joined and pair[1].joined
+		if best > (0.60 if was else 0.45) * pair[0].scale.x / 1.55:
+			break
+		# In Blickrichtung dieses Spielers, damit er das Herz von vorn sieht.
+		var look: Basis = (game.body.global_basis.inverse() * game.cam.global_basis).orthonormalized()
+		if not was and (pair[1].position - pair[0].position).dot(look.x) < 0.0 or was and pair[0].mirror:
+			pair.reverse()
+		var size: float = pair[0].scale.x
+		var mid: Vector3 = (pair[0].position + pair[1].position) * 0.5 + look.z * 0.10
+		for n in 2:
+			pair[n].mirror = n == 1
+			pair[n].dock = Transform3D(look.scaled(Vector3.ONE * size), mid + look.x * Hand.HEART_WIDE * size * (-1.0 if n == 0 else 1.0))
+			pair[n].joined = true
+			free.erase(pair[n])
+		if not was:
+			game.sfx.local("tap", 0.0, 1.3)
+	for h in free:
+		h.joined = false
+
+
+## Von draußen ist der Innenraum nicht zu sehen, also auch keine Hand darin.
+func show_mate(m: Dictionary) -> void:
+	m["hand"].visible = m["shown"] and (m["out"] or game.cockpit.visible)
 
 
 func _event(e: Dictionary) -> void:
@@ -381,7 +425,7 @@ func _message(id: String, d: Dictionary) -> void:
 
 
 func _read_hand(m: Dictionary, h: Array) -> void:
-	if h.size() < 16:
+	if h.size() < 17:
 		return
 	for i in 10:
 		if not h[i] is float or not is_finite(h[i]):
@@ -400,8 +444,9 @@ func _read_hand(m: Dictionary, h: Array) -> void:
 		m["side"] = -1.0 if m["pos"].x < 0.0 else 1.0
 	m["out"] = h[11] == true
 	m["item"] = int(h[12]) if h[12] is float else -1
-	m["hand"].visible = h[13] == true
+	m["shown"] = h[13] == true
 	m["mouth"] = h[14] == true
+	m["hand"].emote = clampi(int(h[16]), 0, Hand.EMOTES.size() - 1) if h[16] is float else 0
 	if h[15] is float and int(h[15]) != m["hand"].style:
 		m["hand"].style = int(h[15])
 
@@ -429,7 +474,7 @@ func _read_input(id: String, d: Dictionary) -> void:
 
 ## Befehle kommen aus fremden Browsern: nur Bekanntes mit passenden Zahlen zulassen.
 func _guest_command(id: String, cmd: String, args: Array) -> void:
-	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "glow": 1, "hop": 0, "gun": 1, "shot": 1, "ride": 0, "press": 0, "pull": 1, "keep": 0, "ring": 0, "accept": 0, "give": 1}
+	var counts := {"noise": 3, "radio": 1, "handbrake": 1, "ignite": 0, "horn": 0, "gear": 2, "wipe": 2, "money": 1, "take": 1, "release": 1, "pay": 0, "feed": 1, "hit": 1, "buy": 1, "glow": 1, "hop": 0, "gun": 1, "shot": 1, "ride": 0, "press": 0, "pull": 1, "keep": 0, "ring": 0, "accept": 0, "give": 1, "ask": 0}
 	if game.state in [0, 1, 5, 6] or counts.get(cmd, -1) != args.size():
 		return
 	for i in args.size():
@@ -468,7 +513,7 @@ func _car_state() -> Dictionary:
 		var m: Dictionary = mates[id]
 		var p: Vector3 = m["pos"]
 		var q: Quaternion = m["rot"]
-		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["hand"].visible, m["mouth"], m["hand"].style, m["color"]]
+		hands[id.right(6)] = [_r(p.x), _r(p.y), _r(p.z), _r(q.x), _r(q.y), _r(q.z), _r(q.w), _r(m["hand"].target_curl), _r(m["hand"].target_flat), m["hand"].target_press, m["grab"], m["out"], m["item"], m["shown"], m["mouth"], m["hand"].style, m["hand"].emote, m["color"]]
 	return {"car": 1, "run": g.run_seed, "n": g.track.main.pos.size(), "swaps": g.track.swaps, "t": g.stamp, "ack": _acks(), "s": _r(g.s), "lat": _r(g.lat), "rh": snappedf(g.head - g.track.heading(g.s), 0.0001), "v": _r(g.vel.dot(Track.dir(g.head))), "vr": _r(g.vel.dot(Track.side(g.head))), "swing": snappedf(g.swing, 0.001), "fy": _r(g.pos.y - g.track.at(g.s, 0.0).y), "fall": _r(g._fall), "shk": _r(g._shake),
 		"steer": snappedf(g.steer, 0.0001), "gear": g.gear, "lev": _r(g._lever_pos), "hb": g.handbrake_on, "en": g.engine_on, "crank": _r(g._crank), "drink": g.drinking(), "hg": g.own_gas, "hbr": g.own_brake, "non": g._nitro_on, "nitro": _r(g._nitro), "draft": _r(g.draft), "spring": _r(g._spring), "sky": g.track.sky_from, "fly": _r(g.fly), "climb": _r(g.climb), "fuel": _r(g.fuel), "credit": _r(g.credit), "hands": hands}
 
@@ -501,7 +546,7 @@ func show_hands(own: String) -> void:
 		if id == own:
 			continue
 		var h: Array = hands[id]
-		_read_hand(_mate(id, int(h[16])), h)
+		_read_hand(_mate(id, int(h[17])), h)
 	for id: String in mates.keys():
 		if not hands.has(id):
 			mates[id]["hand"].queue_free()

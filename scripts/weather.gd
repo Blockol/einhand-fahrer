@@ -41,6 +41,7 @@ var _star_t := 9.0
 var _star_from := Vector3.ZERO
 var _star_way := Vector3.RIGHT
 var _star_next := 6.0
+var _clear := 0.0
 var _top := DAY[0][0]
 var _hor := DAY[0][1]
 var _sun := DAY[0][2]
@@ -204,6 +205,9 @@ func _shoot(delta: float, biome: int, cloud: float) -> void:
 	if _star_next > 0.0:
 		return
 	_star_next = randf_range(0.8, 3.5) if biome == Track.Biome.DESERT else randf_range(6.0, 18.0)
+	if _clear > 0.5:
+		# An einem Aussichtspunkt lohnt sich das Warten auf Sternschnuppen.
+		_star_next *= 0.3
 	_star_t = 0.0
 	var turn := randf() * TAU
 	_star_from = Vector3(sin(turn), randf_range(0.35, 0.75), cos(turn)).normalized() * 620.0
@@ -230,6 +234,7 @@ func shelter(boxes: Array[Transform3D]) -> void:
 ## Gibt true zurück, wenn sich das Wetter gerade geändert hat.
 ## bank: Nebelbank an dieser Stelle der Straße, 0 bis 1. view: Aussicht, der Dunst lichtet sich.
 func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: bool, follow := false, bank := 0.0, view := 0.0) -> bool:
+	_clear = view
 	hour = fmod(hour + delta * 24.0 / 480.0, 24.0)
 	position = pos
 	_rain.position = Vector3(0, 11, 0) + vel * 0.6

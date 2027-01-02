@@ -49,7 +49,7 @@ static func build(root: Node3D, p: Track.Path, from: int, count: int, origin: Ve
 ## Flugstrecke: An beiden Steilwänden endet die Straße über einer Mauer, drüben leuchten Lampen zum Landen.
 static func _cliff(root: Node3D, p: Track.Path, i: int, origin: Vector3) -> void:
 	var n := i - p.rail
-	if not n in [Track.RAIL_HIGH, Track.RAIL_LOW - 1]:
+	if not n in [Track.RAIL_HIGH, p.past(Track.RAIL_LOW) - 1]:
 		return
 	var k := Kit.new()
 	var j := i if n == Track.RAIL_HIGH else i + 1

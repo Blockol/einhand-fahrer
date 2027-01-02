@@ -98,7 +98,20 @@ func _run() -> void:
 			continue
 		g._horn()
 		tick(5)
-		check(r.aboard() and r._man.get_parent() == g.cargo and r._man.visible, kind + ": sitzt im Auto")
+		check(r.aboard() and r._walker.visible and not r._man.visible and r._walker.speed > 1.0, kind + ": geht zur Tür")
+		var wide := 0.0
+		for n in 500:
+			tick(1)
+			wide = maxf(wide, r.door)
+		check(r._man.get_parent() == g.cargo and r._man.visible and not r._walker.visible and wide > 0.9 and r.door == 0.0, kind + ": sitzt im Auto, die Tür war offen und ist wieder zu (%s %s %.2f %.2f board %.2f v %.2f)" % [r._man.visible, r._walker.visible, wide, r.door, r._board, g.vel.length()])
+		r._told = -1
+		r.now["nap"] = kind == "sleepy"
+		g.ui.hush()
+		g.act("ask")
+		check(r.aboard() and not r.now["nap"] and ("LINKS" if r.now["way"][0] < 0 else "RECHTS") in _said(), kind + ": sagt auf Anklicken noch einmal den Weg")
+		# Steht die Gabelung schon kurz bevor, schliefe er von selbst nicht mehr ein.
+		r.now["nap"] = kind == "sleepy"
+		r._told = -1
 		if kind == "map":
 			check(g.jobs.has("map") and "1. Gabelung" in r.directions(), "map: Karte liegt im Auto")
 		if kind == "timid":
@@ -117,7 +130,7 @@ func _run() -> void:
 		for n in 2:
 			fork(wish[n], func() -> void:
 				if kind == "sleepy":
-					check(r.now["nap"] and r._told != g.track.fork_at, "sleepy: schläft vor der Gabelung")
+					check(r.now["nap"] and r._told != g.track.fork_at, "sleepy: schläft vor der Gabelung (%s, told %d, Gabelung %d, s %.0f)" % [r.now, r._told, g.track.fork_at, g.s])
 					g._horn()
 				tick(3)
 				check(r._told == g.track.fork_at, kind + ": sagt an der Gabelung Bescheid"))
@@ -126,7 +139,52 @@ func _run() -> void:
 		g.handbrake_on = true
 		Jumps.straight(g)
 		tick(80)
-		check(not r.aboard() and g.money == cash + 6, "%s: steigt aus und zahlt (%d)" % [kind, g.money - cash])
+		check(not r.aboard() and g.money == cash + 6, "%s: steigt aus und zahlt (%d, Art %d, Gebiet %d, Tempo %.1f, Gleise %s, %s)" % [kind, g.money - cash, g.track.main.mark[g.track.index(g.s)], g.track.main.field[g.track.index(g.s)], g.vel.length(), g.track.on_rails(g.s, g.s), r.now])
 		check(not g.jobs.has("map"), kind + ": Karte ist weg")
+	_steered()
 	print("ANHALTER ", "OK" if bad == 0 else "FEHLER %d" % bad)
 	quit(bad)
+
+
+func _said() -> String:
+	return g.ui._toast_text.text
+
+
+## Wirklich gefahrene Gabelungen: Das Auto bleibt auf seiner Spur und biegt ab, das Urteil muss zu der Seite passen, auf der es landet.
+func _steered() -> void:
+	var t: Track = g.track
+	var wrong := 0
+	var all := 0
+	for n in 10:
+		for k in 500:
+			if t.alt and t.fork_at * Track.STEP - g.s < 330.0 and t.fork_at * Track.STEP - g.s > 60.0:
+				break
+			Jumps.to(g, g.s + 40.0, 4.0)
+		if not t.alt:
+			continue
+		var want: int = 1 if n % 2 else -1
+		var wish: int = 1 if n % 4 < 2 else -1
+		r.now = {"kind": "plain", "i": 0, "st": 1, "way": [wish, 1], "n": 0, "good": 0, "fork": -1, "nap": false, "fear": 0}
+		var f := t.fork_at
+		Jumps.to(g, f * Track.STEP - 40.0, 4.0)
+		r._host(DT)
+		var start_n: int = r.now["n"]
+		for k in 2000:
+			# In der Mitte des gewünschten Astes entlang, den Wechsel erledigt das Spiel selbst.
+			var s: float = g.s + 0.4
+			var p: Track.Path = t.main
+			if t.alt and s > f * Track.STEP and t.taken() != want:
+				p = t.alt
+			var i := int(s / Track.STEP)
+			g.pos = p.pos[i].lerp(p.pos[i + 1], s / Track.STEP - i)
+			t.choose(g.pos, s)
+			g.s = s
+			t.update(s)
+			r._host(DT)
+			if int(r.now["n"]) != start_n:
+				break
+		all += 1
+		if t.taken() != want or int(r.now["good"]) != int(want == wish):
+			wrong += 1
+			print("      gefahren ", want, " gelandet ", t.taken(), " gewollt ", wish, " ", r.now)
+	check(all >= 8 and wrong == 0, "gefahrene Gabelungen richtig erkannt (%d von %d)" % [all - wrong, all])

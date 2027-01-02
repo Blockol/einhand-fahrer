@@ -1,12 +1,10 @@
 class_name Deer
-extends Node3D
-## Ein Hirsch oder eine Hirschkuh, die über die Straße läuft. gait: 0 steht, 1 galoppiert.
+extends Beast
+## Ein Hirsch oder eine Hirschkuh. gait: 0 steht, 1 galoppiert, oder speed direkt setzen.
 
 var gait := 0.0
-var _t := randf() * TAU
-var _legs: Array[Node3D] = []
-var _shins: Array[Node3D] = []
-var _trunk := Node3D.new()
+## speed kommt von außen.
+var paced := false
 var _crown := MeshInstance3D.new()
 
 const FUR := Color(0.50, 0.385, 0.275)
@@ -38,7 +36,7 @@ func _ready() -> void:
 		knee.add_child(shin)
 		_legs.append(hip)
 		_shins.append(knee)
-	_pose()
+	_pose(0.0)
 
 
 func stag(yes: bool) -> void:
@@ -46,19 +44,11 @@ func stag(yes: bool) -> void:
 
 
 func _process(delta: float) -> void:
-	_t += delta * lerpf(1.2, 13.5, gait)
-	_pose()
-
-
-func _pose() -> void:
-	for i in 4:
-		# Galopp: Vorder- und Hinterbeine greifen gegeneinander, die Paare leicht versetzt.
-		var a := _t + (0.0 if i < 2 else 2.5) + (0.45 if i % 2 else 0.0)
-		_legs[i].rotation.x = sin(a) * 0.72 * gait + (0.05 if i < 2 else -0.05)
-		var lift := maxf(cos(a), 0.0)
-		_shins[i].rotation.x = (-1.0 if i < 2 else 1.0) * lift * 1.05 * gait - (0.0 if i < 2 else 0.12)
-	_trunk.position.y = sin(_t * 2.0) * 0.05 * gait + 0.02 * gait
-	_trunk.rotation.x = sin(_t + 0.6) * 0.10 * gait + sin(_t * 0.7) * 0.008 * (1.0 - gait)
+	if gait > 0.0:
+		speed = gait * 11.0
+	elif not paced:
+		speed = 0.0
+	_pose(delta)
 
 
 ## Rücken dunkler, Bauch, Kehle und Spiegel hell.

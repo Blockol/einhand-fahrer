@@ -181,5 +181,93 @@ func _run() -> void:
 	g.setup["ride"] = ""
 	g.act("ride")
 	check(g.setup["ride"] == "high", "Kippschalter stellt um")
+	g.setup["ride"] = ""
+	g.setup["chassis"] = ""
+	# Bremsen: jede Stufe steht früher, auf derselben Stelle gemessen.
+	check(Parts.shown("brake1", g.setup) and not Parts.shown("brake2", g.setup), "Erst nur die Sportbremsen")
+	var ways := []
+	for part: String in ["", "brake1", "brake2"]:
+		g.setup["brakes"] = part
+		fresh(24.0)
+		jumps.to(g, from, 4.0)
+		g.vel = Track.dir(g.head) * 24.0
+		g.grabbed = "brake"
+		var way := 0.0
+		for n in 400:
+			quiet()
+			g.head = g.track.heading(g.s)
+			g._simulate(DT)
+			way += g.vel.length() * DT
+			if g.vel.length() < 0.2:
+				break
+		ways.append(way)
+	check(ways[1] < ways[0] * 0.82 and ways[2] < ways[1] * 0.86 and ways[2] > 5.0, "Bremsweg aus 86 km/h wird kürzer (%.1f, %.1f, %.1f m)" % ways)
+	g.grabbed = ""
+	g.setup["brakes"] = ""
+	# Bremsdrift: Heck herumreißen, dann Bremse statt Lenkrad. Die Kurve wird enger, als wenn man nur loslässt oder weiterlenkt.
+	for kit: String in ["drift1", "drift2"]:
+		var bends := {}
+		for how: String in ["los", "lenken", "bremse"]:
+			g.setup["drift"] = kit
+			fresh(24.0)
+			jumps.to(g, from, 4.0)
+			g.vel = Track.dir(g.head) * 24.0
+			var was := 0.0
+			var turned_by := 0.0
+			var way := 0.0
+			var angle := 0.0
+			for n in 120:
+				quiet()
+				g.grabbed = "wheel" if n < 40 or how == "lenken" else ("brake" if how == "bremse" else "")
+				g.brake = 1.0 if g.grabbed == "brake" else 0.0
+				if g.grabbed == "wheel":
+					g.steer = -g.MAX_STEER * 0.8
+				was = atan2(-g.vel.x, -g.vel.z)
+				g._drive(DT)
+				if n >= 40:
+					turned_by += absf(wrapf(atan2(-g.vel.x, -g.vel.z) - was, -PI, PI))
+					way += g.vel.length() * DT
+					if g.vel.length() > 6.0:
+						angle = maxf(angle, absf(atan2(g.vel.dot(Track.side(g.head)), g.vel.dot(Track.dir(g.head)))))
+			bends[how] = way / maxf(turned_by, 0.001)
+			if how == "bremse":
+				check(angle > 0.5 and angle < 1.15 and g.vel.length() > 4.2, "%s: im Bremsdrift steht das Heck weit draußen (%.0f°, noch %.0f km/h)" % [kit, rad_to_deg(angle), g.vel.length() * 3.6])
+		check(bends["bremse"] < bends["lenken"] * 0.85 and bends["bremse"] < bends["los"] * 0.85, "%s: Bremsen zieht den Drift enger (Halbmesser %.0f m, nur lenken %.0f m, loslassen %.0f m)" % [kit, bends["bremse"], bends["lenken"], bends["los"]])
+	g.brake = 0.0
+	g.setup["drift"] = ""
+	# Handling: dieselbe Kurve wird mit jeder Stufe enger, und ein Schleudern klingt schneller ab.
+	check(Parts.shown("sway1", g.setup) and not Parts.shown("sway2", g.setup), "Erst nur die Stabilisatoren")
+	var turned := []
+	var spun := []
+	for part: String in ["", "sway1", "sway2"]:
+		g.setup["sway"] = part
+		fresh(24.0)
+		jumps.to(g, from, 4.0)
+		g.vel = Track.dir(g.head) * 24.0
+		var start: float = g.head
+		for n in 45:
+			quiet()
+			g.grabbed = "wheel"
+			g.steer = g.MAX_STEER * 0.6
+			g._drive(DT)
+		turned.append(absf(wrapf(g.head - start, -PI, PI)))
+		fresh(24.0)
+		jumps.to(g, from, 4.0)
+		g.vel = Track.dir(g.head) * 24.0
+		g.swing = 0.8
+		for n in 24:
+			quiet()
+			g._drive(DT)
+		spun.append(absf(g.swing))
+	check(turned[1] > turned[0] * 1.07 and turned[2] > turned[1] * 1.06, "Kurven werden mit jeder Stufe enger (%.2f, %.2f, %.2f)" % turned)
+	check(spun[1] < spun[0] * 0.85 and spun[2] < spun[1] * 0.85, "Schleudern klingt schneller ab (%.2f, %.2f, %.2f)" % spun)
+	g.setup["sway"] = ""
+	g.grabbed = ""
+	# Benzinstrahl: beim Zapfhahn zu sehen, solange es läuft, danach nicht mehr.
+	g.held = {"kind": "nozzle"}
+	g._drink_t = 0.25
+	check(g._fuelling(), "Aus dem Zapfhahn läuft Benzin")
+	g.held = {}
+	check(not g._fuelling(), "Losgelassen läuft nichts mehr")
 	print("TEILETEST OK" if bad == 0 else "TEILETEST: %d FEHLER" % bad)
 	quit(0 if bad == 0 else 1)

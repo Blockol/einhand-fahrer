@@ -144,6 +144,8 @@ static func build(root: Node3D, t: Track, f: Dictionary, i0: int, origin: Vector
 	var p := t.main
 	var k := Kit.new()
 	var glow := Kit.new()
+	# Im Dorf und im Bergwerk wirft eine etwas kleinere Hülle den Schatten. Große glatte Wände bekämen sonst bei flachem Licht helle Streifen von ihrem eigenen.
+	var shade := Kit.new()
 	var from := maxi(i0, f["i"] - 1)
 	var to := mini(i0 + Track.ROWS, f["i"] + f["len"] + 1)
 	for i in range(from, to):
@@ -164,9 +166,9 @@ static func build(root: Node3D, t: Track, f: Dictionary, i0: int, origin: Vector
 				_coast(k, glow, p, f, i, d, a, b, ra, rb)
 			"mine":
 				if d >= 0 and d < f["len"]:
-					_mine(k, glow, p, f, i, d, a, b, ra, rb)
+					_mine(k, glow, shade, p, f, i, d, a, b, ra, rb)
 			"town":
-				_town(root, k, glow, p, f, i, d, a, b, ra, rb)
+				_town(root, k, glow, shade, p, f, i, d, a, b, ra, rb)
 			"hang":
 				if d >= 0 and d < f["len"]:
 					_hang(k, glow, p, f, i, d, a, b, ra, rb)
@@ -175,7 +177,10 @@ static func build(root: Node3D, t: Track, f: Dictionary, i0: int, origin: Vector
 	if f["task"] == "bed":
 		_stream(root, p, maxi(i0, f["i"] - 4), mini(i0 + Track.ROWS, f["i"] + f["len"] + 3), origin)
 	if not k.verts.is_empty():
-		k.node(root)
+		var made := k.node(root)
+		if not shade.verts.is_empty():
+			made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			shade.node(root).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	if not glow.verts.is_empty():
 		glow.node(root, Vector3.ZERO, Kit.glow())
 
@@ -350,7 +355,7 @@ static func _coast(k: Kit, glow: Kit, p: Track.Path, f: Dictionary, i: int, d: i
 
 
 ## Bergwerk: Stützbalken, Hängelampen, Loren auf einem Gleis und Kristalle in den Wänden.
-static func _mine(k: Kit, glow: Kit, p: Track.Path, f: Dictionary, i: int, d: int, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3) -> void:
+static func _mine(k: Kit, glow: Kit, shade: Kit, p: Track.Path, f: Dictionary, i: int, d: int, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3) -> void:
 	var turn := Vector3(0, p.head[i], 0)
 	var basis := Basis(Vector3.UP, p.head[i])
 	var e := p.slim[i] + 0.35
@@ -360,10 +365,12 @@ static func _mine(k: Kit, glow: Kit, p: Track.Path, f: Dictionary, i: int, d: in
 	for sgn: float in [-1.0, 1.0]:
 		k.quad(a + ra * sgn * e + Vector3.DOWN * 0.03, b + rb * sgn * e2 + Vector3.DOWN * 0.03, b + rb * sgn * 9.3 + Vector3.UP * 0.12, a + ra * sgn * 9.3 + Vector3.UP * 0.12, Color(0.20, 0.16, 0.13), a - Vector3.UP * 6.0)
 	if d % 3 == 0:
-		k.use(Kit.WOOD, 0.7, 0.03)
+		k.use(Kit.WOOD, 0.22, 0.03)
+		shade.box(a + Vector3.UP * 5.5, Vector3(16.0, 0.2, 0.2), WOOD, turn)
 		var wood := WOOD.lightened((_luck(f, i) % 10) * 0.01)
 		for sgn: float in [-1.0, 1.0]:
 			k.box(a + ra * sgn * 7.55 + Vector3.UP * 2.6, Vector3(0.42, 5.6, 0.42), wood, turn + Vector3(0, 0, 0.03 * sgn))
+			shade.box(a + ra * sgn * 7.55 + Vector3.UP * 2.6, Vector3(0.18, 5.6, 0.18), WOOD, turn + Vector3(0, 0, 0.03 * sgn))
 			k.box(a + ra * sgn * 6.75 + Vector3.UP * 4.75, Vector3(0.28, 2.1, 0.28), wood.darkened(0.1), turn + Vector3(0, 0, 0.85 * sgn))
 		k.box(a + Vector3.UP * 5.5, Vector3(16.0, 0.46, 0.46), wood.darkened(0.05), turn)
 		if d % 6 == 0:
@@ -377,6 +384,7 @@ static func _mine(k: Kit, glow: Kit, p: Track.Path, f: Dictionary, i: int, d: in
 	if d % 9 == 4:
 		var c := at + Vector3.UP * 0.15
 		var rust := Color(0.34, 0.19, 0.12)
+		shade.box(c + Vector3.UP * 0.7, Vector3(0.7, 0.8, 1.6), rust, turn)
 		k.use(Kit.RUST, 0.7, 0.04).box(c + Vector3.UP * 0.85, Vector3(0.95, 0.85, 1.9), rust, turn)
 		k.box(c + Vector3.UP * 1.3, Vector3(1.08, 0.10, 2.05), rust.lightened(0.07), turn)
 		for z: float in [-0.6, 0.6]:
@@ -394,7 +402,7 @@ static func _mine(k: Kit, glow: Kit, p: Track.Path, f: Dictionary, i: int, d: in
 
 
 ## Dorf: Gehwege, Gartenmauern, Häuser, Laternen und ein Ortsschild.
-static func _town(root: Node3D, k: Kit, glow: Kit, p: Track.Path, f: Dictionary, i: int, d: int, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3) -> void:
+static func _town(root: Node3D, k: Kit, glow: Kit, shade: Kit, p: Track.Path, f: Dictionary, i: int, d: int, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3) -> void:
 	var n: int = f["len"]
 	if d < 0 or d >= n:
 		return
@@ -413,24 +421,37 @@ static func _town(root: Node3D, k: Kit, glow: Kit, p: Track.Path, f: Dictionary,
 		var gate := d % 6 in [2, 3]
 		if not gate:
 			k.box((q + w) * 0.5 + ra * sgn * 2.8 + Vector3.UP * 0.42, Vector3(0.34, 1.0, 4.02), [Color(0.62, 0.48, 0.33), STONE, Color(0.55, 0.57, 0.58), STONE, Color(0.60, 0.50, 0.46)][biome], turn)
+			shade.box((q + w) * 0.5 + ra * sgn * 2.8 + Vector3.UP * 0.32, Vector3(0.10, 0.95, 4.02), STONE, turn)
 		if d % 8 == (2 if sgn > 0.0 else 6):
 			var foot := q + ra * sgn * 0.5
 			k.use(Kit.METAL, 0.3, 0.0).rod(foot, foot + Vector3.UP * 4.3, 0.06, Color(0.09, 0.11, 0.10), 8)
+			shade.rod(foot, foot + Vector3.UP * 4.3, 0.025, STONE, 6)
+			shade.cyl(foot + Vector3.UP * 4.72, 0.28, 0.05, 0.12, 8, STONE)
 			k.cyl(foot + Vector3.UP * 4.75, 0.34, 0.05, 0.2, 8, Color(0.09, 0.11, 0.10))
 			glow.cyl(foot + Vector3.UP * 4.5, 0.17, 0.24, 0.36, 8, Color(1.0, 0.82, 0.48))
 		if d % 6 == 2 and d < n - 3:
 			var luck := _luck(f, i, int(sgn) + 5)
 			var at := a.lerp(b, 0.5) + ra * sgn * (Track.EDGE + 9.0 + luck % 3)
 			if d == 2 + 6 * ((n / 12)) and sgn == f["side"]:
-				_church(k, glow, at + ra * sgn * 3.0, head, biome)
+				_church(k, glow, shade, at + ra * sgn * 3.0, head, biome)
 			else:
-				_house(k, glow, at, head - PI / 2 * sgn, biome, luck)
+				_house(k, glow, shade, at, head - PI / 2 * sgn, biome, luck)
 			# Weg zur Tür
 			k.use(Kit.PLASTER, 0.2, 0.0).box(q + ra * sgn * 4.0 + Vector3.UP * 0.02, Vector3(5.0, 0.2, 1.6), Color(0.50, 0.46, 0.40), turn)
 
 
+## Fünfeckige Wand: unten gerade, oben spitz. out zeigt von der Hausmitte zur Wand, wing zur Hausecke.
+static func _gable(k: Kit, at: Vector3, out: Vector3, wing: Vector3, tall: float, high: float, col: Color) -> void:
+	var foot := at + out + Vector3.DOWN * 0.4
+	var top := at + out + Vector3.UP * tall
+	var mid := at + Vector3.UP * tall * 0.5
+	k.use(Kit.PLASTER, 0.0, 0.0)
+	k.quad(foot - wing, foot + wing, top + wing, top - wing, col, mid)
+	k.tri(top - wing, top + wing, top + Vector3.UP * high, col, at + Vector3.UP * tall)
+
+
 ## Haus mit Satteldach. Die Vorderseite zeigt zur Straße (+Z), jedes Gebiet hat seine eigenen Farben und Dächer.
-static func _house(k: Kit, glow: Kit, at: Vector3, head: float, biome: int, luck: int) -> void:
+static func _house(k: Kit, glow: Kit, shade: Kit, at: Vector3, head: float, biome: int, luck: int) -> void:
 	var b := Basis(Vector3.UP, head)
 	var turn := Vector3(0, head, 0)
 	var wide := 8.0 + luck % 3
@@ -440,11 +461,13 @@ static func _house(k: Kit, glow: Kit, at: Vector3, head: float, biome: int, luck
 	var wall: Color = walls[luck % walls.size()]
 	var beam := WOOD.darkened(0.15)
 	wall = wall.lerp(Color(0.70, 0.66, 0.59), 0.38)
-	k.use(Kit.RUBBER, 0.0, 0.04).box(at + Vector3.UP * (tall * 0.5 - 0.2), Vector3(wide, tall + 0.4, deep), wall, turn)
+	k.use(Kit.PLASTER, 0.0, 0.02).box(at + Vector3.UP * (tall * 0.5 - 0.2), Vector3(wide, tall + 0.4, deep), wall, turn)
+	shade.box(at + Vector3.UP * (tall * 0.5 - 0.2), Vector3(wide - 0.7, tall + 0.2, deep - 0.7), wall, turn)
 	k.box(at + Vector3.UP * 0.15, Vector3(wide + 0.3, 0.7, deep + 0.3), STONE, turn)
 	if biome == 0:
 		# Flachdach mit Brüstung und Balkenköpfen
-		k.use(Kit.RUBBER, 0.0, 0.04).box(at + Vector3.UP * (tall + 0.15), Vector3(wide + 0.4, 0.5, deep + 0.4), wall.darkened(0.08), turn)
+		shade.box(at + Vector3.UP * tall, Vector3(wide - 0.1, 0.2, deep - 0.1), wall, turn)
+		k.use(Kit.PLASTER, 0.0, 0.04).box(at + Vector3.UP * (tall + 0.15), Vector3(wide + 0.4, 0.5, deep + 0.4), wall.darkened(0.08), turn)
 		for q in 6:
 			k.use(Kit.WOOD, 0.6, 0.0).box(at + b * Vector3((q - 2.5) * wide / 6.2, tall - 0.35, deep * 0.5 + 0.25), Vector3(0.2, 0.2, 0.7), beam, turn)
 	else:
@@ -452,11 +475,12 @@ static func _house(k: Kit, glow: Kit, at: Vector3, head: float, biome: int, luck
 		var tile: Color = {1: Color(0.4, 0.2, 0.15), 2: Color(0.82, 0.87, 0.91), 3: Color(0.44, 0.17, 0.11), 4: Color(0.20, 0.25, 0.30)}[biome]
 		var half := deep * 0.5
 		var slope := atan2(high, half + 0.0)
+		shade.box(at + Vector3.UP * (tall + high * 0.30), Vector3(wide - 0.7, high * 0.6, deep * 0.38), wall, turn)
 		for v: float in [-1.0, 1.0]:
-			k.use(Kit.RUBBER if biome == 2 else Kit.WOOD, 0.0 if biome == 2 else 0.4, 0.05).box(at + b * Vector3(0, tall + high * 0.5 + 0.02, v * (half * 0.5 + 0.1)), Vector3(wide + 1.1, 0.24 if biome != 2 else 0.42, Vector2(half, high).length() + 0.9), tile, Vector3(0, head, 0) + Vector3(slope * v, 0, 0))
-			# Giebel
-			var x := wide * 0.5 * v * 0.995
-			k.use(Kit.RUBBER, 0.0, 0.0).tri(at + b * Vector3(x, tall - 0.05, -half), at + b * Vector3(x, tall - 0.05, half), at + b * Vector3(x, tall + high, 0), wall.darkened(0.05), at)
+			shade.box(at + b * Vector3(0, tall + high * 0.5 - 0.20, v * (half * 0.5 + 0.1)), Vector3(wide + 0.8, 0.08, Vector2(half, high).length() + 0.55), tile, Vector3(0, head, 0) + Vector3(slope * v, 0, 0))
+			k.use(Kit.CLOTH if biome == 2 else Kit.WOOD, 0.0 if biome == 2 else 0.4, 0.05).box(at + b * Vector3(0, tall + high * 0.5 + 0.02, v * (half * 0.5 + 0.1)), Vector3(wide + 1.1, 0.24 if biome != 2 else 0.42, Vector2(half, high).length() + 0.9), tile, Vector3(0, head, 0) + Vector3(slope * v, 0, 0))
+			# Giebelwand aus einem Stück bis unters Dach, ohne Naht
+			_gable(k, at, b * Vector3(v * (wide * 0.5 + 0.012), 0, 0), b.z * half, tall, high, wall)
 		k.use(Kit.PLASTER, 0.4, 0.03).box(at + b * Vector3(wide * 0.28, tall + high * 0.9, -0.9), Vector3(0.8, 2.0, 0.8), Color(0.40, 0.24, 0.19), turn)
 		if biome in [2, 3] and wall != walls[0] or biome == 4:
 			for q in 5:
@@ -479,17 +503,22 @@ static func _house(k: Kit, glow: Kit, at: Vector3, head: float, biome: int, luck
 
 
 ## Kleine Kirche mit Turm und Uhr.
-static func _church(k: Kit, glow: Kit, at: Vector3, head: float, biome: int) -> void:
+static func _church(k: Kit, glow: Kit, shade: Kit, at: Vector3, head: float, biome: int) -> void:
 	var b := Basis(Vector3.UP, head)
 	var turn := Vector3(0, head, 0)
 	var white := Color(0.80, 0.77, 0.70) if biome else Color(0.76, 0.62, 0.46)
 	var roof := Color(0.82, 0.87, 0.91) if biome == 2 else Color(0.28, 0.16, 0.13)
-	k.use(Kit.RUBBER, 0.0, 0.05).box(at + Vector3.UP * 2.8, Vector3(7.0, 6.4, 12.0), white, turn)
+	k.use(Kit.PLASTER, 0.0, 0.02).box(at + Vector3.UP * 2.8, Vector3(7.0, 6.4, 12.0), white, turn)
+	shade.box(at + Vector3.UP * 2.7, Vector3(6.3, 6.3, 11.3), white, turn)
+	shade.box(at + Vector3.UP * 6.8, Vector3(2.6, 2.4, 11.3), white, turn)
 	for v: float in [-1.0, 1.0]:
 		k.use(Kit.WOOD, 0.4, 0.05).box(at + b * Vector3(v * 1.95, 7.6, 0), Vector3(5.6, 0.3, 13.0), roof, Vector3(0, head, -0.78 * v))
-		k.use(Kit.RUBBER, 0.0, 0.0).tri(at + b * Vector3(-3.5, 5.9, 5.98 * v), at + b * Vector3(3.5, 5.9, 5.98 * v), at + b * Vector3(0, 9.4, 5.98 * v), white, at + Vector3.UP * 6.0)
+		shade.box(at + b * Vector3(v * 1.95, 7.38, 0), Vector3(5.3, 0.08, 12.7), roof, Vector3(0, head, -0.78 * v))
+		_gable(k, at, b * Vector3(0, 0, 6.012 * v), b.x * 3.5, 5.9, 3.5, white)
 	var tower := at + b * Vector3(0, 0, -7.4)
-	k.use(Kit.RUBBER, 0.0, 0.05).box(tower + Vector3.UP * 6.8, Vector3(3.8, 14.0, 3.8), white, turn)
+	k.use(Kit.PLASTER, 0.0, 0.03).box(tower + Vector3.UP * 6.8, Vector3(3.8, 14.0, 3.8), white, turn)
+	shade.box(tower + Vector3.UP * 6.8, Vector3(3.1, 13.8, 3.1), white, turn)
+	shade.cyl(tower + Vector3.UP * 16.7, 2.4, 0.03, 5.6, 4, roof, turn + Vector3(0, PI / 4, 0))
 	k.box(tower + Vector3.UP * 13.9, Vector3(4.3, 0.4, 4.3), STONE, turn)
 	k.use(Kit.WOOD, 0.4, 0.0).cyl(tower + Vector3.UP * 17.0, 2.7, 0.05, 6.0, 4, roof, turn + Vector3(0, PI / 4, 0))
 	for w: float in [0.0, PI / 2, PI, -PI / 2]:

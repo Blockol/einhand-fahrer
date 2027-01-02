@@ -31,8 +31,14 @@ func _initialize() -> void:
 		_save(id, Stages.PARTS[id].call())
 	for id: String in Rider.PARTS:
 		_save(id, Rider.PARTS[id].call())
+	for id: String in Lookout.PARTS:
+		_save(id, Lookout.PARTS[id].call())
+	for id: String in Walker.PARTS:
+		_save(id, Walker.PARTS[id].call())
 	for id: String in Wild.PARTS:
 		_save(id, Wild.PARTS[id].call())
+	for id: String in Beast.PARTS:
+		_save(id, Beast.PARTS[id].call())
 	for id: String in ["coin", "rock", "balloon"]:
 		_save("sky_" + id, Soar.make(id))
 	var t := Track.new()

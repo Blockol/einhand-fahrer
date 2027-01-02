@@ -331,7 +331,7 @@ func _small() -> void:
 			g._process(DT)
 			top = maxf(top, g._hop)
 		print("      Rampe bei Steigung %.3f: %.1f m" % [g.track.slope(g.s - 90.0), top])
-	check(a[2] == 1 and top > 1.6 and g._hop == 0.0 and g.money == 1, "Rampe: %.1f m hoch, $%d, s %.0f lat %.1f Steigung %.3f, Ziel %s" % [top, g.money, g.s, g.lat, g.track.slope(g.s) if g.track.has_method("slope") else 0.0, a])
+	check(a[2] == 1 and top > 1.6 and g._hop == 0.0 and g.money == 0, "Rampe: %.1f m hoch, $%d, s %.0f lat %.1f Steigung %.3f, Ziel %s" % [top, g.money, g.s, g.lat, g.track.slope(g.s) if g.track.has_method("slope") else 0.0, a])
 	# Teile
 	quiet()
 	var use := func() -> float:

@@ -36,6 +36,8 @@ static func font() -> FontVariation:
 
 
 var _toast_text: Label
+## Gestenrad an der mittleren Maustaste
+var wheel := EmoteWheel.new()
 
 
 func _ready() -> void:
@@ -67,6 +69,7 @@ func _ready() -> void:
 	_center_note.custom_minimum_size = Vector2(86, 0)
 	_center_note.add_theme_stylebox_override("normal", box(Color(0.08, 0.09, 0.11, 0.7), 8))
 	_center_note.visible = false
+	add_child(wheel)
 	_toast_box = PanelContainer.new()
 	_toast_box.add_theme_stylebox_override("panel", box(Color(0.1, 0.11, 0.14, 0.62), 10))
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -678,9 +681,10 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 	roll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(roll)
 	roll.add_child(grid)
+	# Frische Reifen hat man beim Start ohnehin, dafür soll niemand Tickets ausgeben.
 	for id: String in Parts.ITEMS:
 		var it: Dictionary = Parts.ITEMS[id]
-		if it["price"] == 0 or it.has("after") or (unlock_mode and not it.has("unlock")):
+		if it["price"] == 0 or id == "fresh" or it.has("after") or (unlock_mode and not it.has("unlock")):
 			continue
 		var card := VBoxContainer.new()
 		card.custom_minimum_size = Vector2(178 if unlock_mode else 152, 0)

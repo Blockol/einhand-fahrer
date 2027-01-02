@@ -35,7 +35,7 @@ static func fork(g: Node) -> void:
 
 ## Bis zur nächsten Stelle vorspulen, an der die Reihe des Wegs (roof, lake ...) nicht null ist.
 static func feature(g: Node, key: String, ahead := 0) -> void:
-	for n in 300:
+	for n in 1500:
 		var from: int = g.track.index(g.s) + 1
 		var list: Variant = g.track.main.get(key)
 		for i in range(from, from + 90):
@@ -209,11 +209,16 @@ static func sky(g: Node, n: int) -> void:
 	to(g, (t.main.rail + n) * Track.STEP, 0.0)
 
 
-## Zum nächsten offenen Gebiet mit dieser Aufgabe, neben die wartende Person.
-static func wild(g: Node, task := "", ahead := 46.0, lat := 4.0) -> void:
-	for n in 900:
+## Zum nächsten offenen Gebiet mit dieser Aufgabe, auf die Straße davor.
+## giver: gleich neben die Person, die Hilfe braucht
+static func wild(g: Node, task := "", ahead := 20.0, lat := 4.0, giver := false) -> void:
+	for n in 3000:
 		for f in g.track.perils:
 			if f["kind"] == "open" and f["i"] * Track.STEP > g.s + 40.0 and f["i"] < g.track.main.pos.size() and (task == "" or f["task"] == task):
+				if giver:
+					var who: Vector2 = Wild.plan(f, g.track.main.biome[f["i"]])["giver"]
+					to(g, f["i"] * Track.STEP + who.x, who.y - 7.0 * signf(who.y))
+					return
 				to(g, f["i"] * Track.STEP + ahead, lat)
 				return
 		to(g, g.s + 100.0, lat)
@@ -232,4 +237,16 @@ static func place(g: Node, task: String, ahead := 10.0, lat := 4.0) -> bool:
 			g.track._alt_state["place"] = task
 		to(g, g.s + 60.0, lat)
 	print("KEINE STRECKE ", task)
+	return false
+
+
+## Auf den Platz des nächsten Aussichtspunkts.
+static func view(g: Node, lat := 40.0) -> bool:
+	for n in 3000:
+		for f in g.track.perils:
+			if f["kind"] == "view" and f["i"] * Track.STEP > g.s + 40.0 and f["i"] + f["len"] + 4 < g.track.main.pos.size():
+				to(g, f["i"] * Track.STEP + Lookout.MID + 9.0, lat)
+				return true
+		to(g, g.s + 100.0, 4.0)
+	print("KEINE AUSSICHT")
 	return false

@@ -18,16 +18,18 @@ const TAKES := {
 	"thunder": [["donner_1", "donner_2", "donner_3"], -4.0],
 	"bell_rail": [["glocke"], -4.0], "trainhorn": [["zughorn"], -2.0], "train": [["zug"], 1.0], "avalanche": [["lawine"], -1.0], "twister": [["wirbel"], -2.0],
 	"moo": [["kuh_1", "kuh_2"], -4.0], "plank": [["bohle_1", "bohle_2", "bohle_3"], -3.0], "wave": [["welle"], 1.0], "plash": [["platsch"], 0.0], "barrel": [["fass_1", "fass_2"], -3.0],
+	"nitro_go": [["nitro_an"], 0.0],
 	"gate_up": [["tor_auf"], 0.0], "gate_down": [["tor_zu"], 0.0],
 	"caw": [["kraehe_1", "kraehe_2", "kraehe_3", "kraehe_4"], -5.0], "wings": [["fluegel_1", "fluegel_2", "fluegel_3"], -3.0],
 }
-const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht", "pour": "eingiessen"}
+const LOOPS := {"idle_in": "leerlauf_innen", "idle_out": "leerlauf_aussen", "drive": "motor_1", "push": "motor_2", "stones": "steine", "rain": "regen", "wind": "wind", "air": "fahrtwind", "night": "nacht", "pour": "eingiessen", "nitro": "nitro"}
 const SILENT := -60.0
 
 var _loops := {}
 var _last_take := {}
 var _forest_t := 60.0
 var _night_calls: Array = []
+var _boost := false
 var _cricket_t := 12.0
 var radio := AudioStreamPlayer.new()
 var tape := AudioStreamPlayer.new()
@@ -210,8 +212,8 @@ func gate(up: bool, db: float, from: float) -> void:
 
 
 ## Nur hier hörbar, wird nicht an Mitspieler geschickt.
-func local(sound: String, db := 0.0, pitch := 1.0) -> void:
-	_start(sound, db, pitch)
+func local(sound: String, db := 0.0, pitch := 1.0) -> AudioStreamPlayer:
+	return _start(sound, db, pitch)
 
 
 func _start(sound: String, db: float, pitch: float) -> AudioStreamPlayer:
@@ -265,8 +267,14 @@ func ambience(delta: float, here: bool, inside: bool, engine: bool, g: Dictionar
 	_loop("air", lerpf(-40.0, -20.0, clampf((v - 6.0) / 24.0, 0.0, 1.0)) if here and inside and v > 6.0 else SILENT, delta)
 	_loop("stones", lerpf(-22.0, -5.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["stones"] and v > 1.0 else (lerpf(-32.0, -17.0, clampf(v / 14.0, 0.0, 1.0)) if here and g["trail"] and v > 1.0 else SILENT), delta, 0.9 + minf(v, 25.0) * 0.012)
 	_loop("rain", (-19.0 if inside else -21.0) if here and g["rain"] else SILENT, delta, 1.0, 1.2)
-	_loop("wind", (-13.0 if inside else -9.0) if here and g["gale"] else (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0, 1.2)
+	_loop("wind", (-13.0 if inside else -9.0) + g.get("rush", 0.0) * 5.0 if here and g["gale"] else (-30.0 if inside else (-28.0 if g["night"] else -17.0)) if here else SILENT, delta, 1.0 + g.get("rush", 0.0) * 0.45, 1.2)
 	_loop("night", (-34.0 if inside else -25.0) if here and g["night"] else SILENT, delta, 1.0, 1.2)
+	# Nitro: Zünden, dann Brausen, solange es brennt.
+	var boost: bool = here and g["nitro"]
+	if boost and not _boost:
+		_start("nitro_go", 2.0, 1.0)
+	_boost = boost
+	_loop("nitro", (-10.0 if inside else -7.0) if boost else SILENT, delta, 0.94 + minf(v, 45.0) * 0.004, 9.0)
 	_watch_radio(delta)
 	_loop("pour", -8.4 if here and g["pour"] else SILENT, delta, 1.0, 9.0)
 	# Grillen und Tierrufe: leise, selten und mit zufälligen Pausen, aber nie ohne den ruhigen Nachtklang darunter.

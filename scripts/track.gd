@@ -75,13 +75,22 @@ class Path:
 	var place := PackedByteArray()        # besondere Strecke, siehe Places
 	var blend := PackedFloat32Array()     # wie stark deren Gelände hier gilt, Vorzeichen = Seite
 	var brink := PackedFloat32Array()     # Höhe der Gabelachse gegenüber der Straße
+	var field := PackedInt32Array()       # offenes Gebiet: laufender Wegpunkt darin ab 1, Vorzeichen = Seite
 	var rail := -1                        # Wegpunkt der Gabelung, hinter der dieser Ast auf alten Gleisen weiterführt
 
 	var sky := false                      # statt Gleisen bricht die Straße ab: Flugstrecke (mark 7)
 
+	## So weit darf man hier auf dieser Seite ins Gelände, 0 heißt: nur die Fahrbahn.
+	func roam(i: int, sgn: float) -> float:
+		return wide[i] if field[i] == 0 or signf(field[i]) == sgn else 0.0
+
+	## Gleis- und Flugstrecke sind bis zur Kante drüben verschieden lang.
+	func past(n: int) -> int:
+		return n + (SKY_MORE if sky else 0)
+
 	func copy() -> Path:
 		var p := Path.new()
-		for key: String in ["pos", "head", "biome", "color", "zone", "hills", "edge", "gap", "inner", "curve", "roof", "lake", "level", "dirt", "brink", "cut", "deep", "mark", "slim", "wide", "place", "blend"]:
+		for key: String in ["pos", "head", "biome", "color", "zone", "hills", "edge", "gap", "inner", "curve", "roof", "lake", "level", "dirt", "brink", "cut", "deep", "mark", "slim", "wide", "place", "blend", "field"]:
 			p.set(key, get(key).duplicate())
 		p.rail = rail
 		p.sky = sky
@@ -109,12 +118,12 @@ var ramps: Array[Dictionary] = []
 ## rail Bahnübergang, slide Lawine, twist Windhose, ford Bach, bridge Holzbrücke, cows Kühe, load Ladung, mist Nebelbank, wave Welle
 var perils: Array[Dictionary] = []
 ## Platz in Wegpunkten samt Anlauf und Anlauf, auf dem die Straße gerade und eben wird.
-const PERILS := {"rail": [28, 16], "ford": [27, 16], "bridge": [40, 16], "cows": [28, 14], "slide": [46, 0], "twist": [16, 0], "load": [44, 0], "mist": [42, 0], "open": [118, 24]}
+const PERILS := {"rail": [28, 16], "ford": [27, 16], "bridge": [40, 16], "cows": [28, 14], "slide": [46, 0], "twist": [16, 0], "load": [44, 0], "mist": [42, 0], "open": [150, 24]}
 ## Gabelungsschild -> besondere Strecke, die auf diesem Ast folgt
 const ROADS := {"r_pass": "pass", "r_dam": "dam", "r_ice": "ice", "r_bed": "bed", "r_coast": "coast", "r_mine": "mine", "r_town": "town", "r_hang": "hang"}
-## Offenes Gebiet: Länge in Wegpunkten und Breite zu jeder Seite in Metern.
+## Offenes Gebiet: Länge in Wegpunkten und wie weit es auf seiner Seite von der Straße wegreicht, in Metern. Die Form steht in land.gd.
 const OPEN_LEN := 80
-const OPEN_WIDE := 62.0
+const OPEN_WIDE := 140.0
 const BRIDGE := 12
 ## Gleisstrecke, gezählt ab der Gabelung: Tunnel, Aquädukt mit Plattform in der Mitte, zweiter Tunnel, wieder Straße.
 const RAIL_ON := 30
@@ -125,6 +134,11 @@ const RAIL_LOW := 214
 const RAIL_OUT := 232
 const RAIL_END := 250
 const RAIL_WIDE := 2.6
+## Die Flugstrecke ist um so viele Wegpunkte länger und fällt dabei stetig ab: Man landet tiefer, als man abspringt.
+const SKY_MORE := 40
+const SKY_FALL := -0.04
+## Krümmung im Tunnel vor der Flugstrecke. Das Ende sieht man erst, wenn das Tal dahinter fertig gebaut ist.
+const SKY_BEND := 1.0 / 130.0
 const DECK := 2.1
 const DEPTH := 58.0
 var _quiet := -1
@@ -147,6 +161,11 @@ var _met := {}
 var _want_until := 0
 var _next_flock := 260
 var _next_open := 300
+## Aussichtspunkte: wann der nächste kommt, und das Tal davor.
+var _next_view := 330
+var _view_due := -1
+var lookout: Lookout
+var _lookout_at := -1
 var _bay_due := -1
 var _last_shop := 0
 ## Besondere Strecken: wann die nächste kommt, welche zuletzt dran waren und bis wohin die jetzige reicht.
@@ -163,6 +182,9 @@ var cap := 1 << 30
 
 var _rng := RandomNumberGenerator.new()
 var _noise := FastNoiseLite.new()
+## Nur große, runde Wellen: das Gelände, durch das man fährt.
+## Landform der offenen Gebiete, nach erstem Wegpunkt.
+var _lands := {}
 var _chunks := {}
 var _alt_chunks := {}
 ## Offene Arbeitsschritte: [Knoten, Aufruf]. Je Bild einer, sonst stockt das Bild bei jedem neuen Streckenstück.
@@ -200,6 +222,7 @@ func setup(seed_value: int) -> void:
 	_noise.seed = seed_value
 	_noise.frequency = 0.012
 	_noise.fractal_octaves = 3
+	_lands.clear()
 	# Jede Fahrt beginnt woanders. Alles hängt am Startwert, damit es bei allen gleich ist.
 	var first: int = [Biome.DESERT, Biome.DESERT, Biome.CANYON, Biome.SNOW, Biome.FOREST, Biome.FOREST, Biome.SAKURA, Biome.SAKURA][_rng.randi() % 8]
 	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": first, "bleft": 230, "wind": 0, "turn": 1.0, "wait": -1, "lake": 0, "shore": 0.0, "lside": 1.0, "level": 0.0, "plan": [], "to": null, "rate": 0.0011, "moods": ["hairpin", "narrow"], "pos": Vector3.ZERO, "head": 0.0}
@@ -341,6 +364,8 @@ func _grow() -> void:
 			_next_fall = i + 6
 	if i >= _next_open and i > _fork_free and not lot and not bay and not quiet:
 		_add_open(i)
+	if i >= _next_view and i > _fork_free and i > _quiet and not lot and not bay:
+		_add_view(i)
 	if i >= _next_place and i > _fork_free and i > _quiet and not lot and not bay:
 		_add_place(i)
 	if i >= _next_extra and free and i > _place_until and i > _spill_end + 6:
@@ -465,8 +490,64 @@ func _form(i: int) -> void:
 				if d >= 0 and d < OPEN_LEN:
 					main.mark[i] = 1
 					main.wide[i] = OPEN_WIDE
+					main.field[i] = (d + 1) * int(p["side"])
+					_lands[i - d] = Land.of(p)
+			"view":
+				_form_view(p, i, d)
 			"place":
 				Places.form(main, p, i)
+
+
+## Aussichtspunkt rechts der Straße: Davor und danach fällt der Hang ab, und die Straße dreht sich später vom Tal weg.
+func _add_view(i: int) -> void:
+	# Wartet einer schon länger, rückt alles andere Große ein Stück nach hinten, sonst fände sich kaum Platz.
+	if _view_due < 0:
+		_view_due = i
+	if i - _view_due > 60:
+		for key: String in ["_next_station", "_next_fork", "_next_open", "_next_bay", "_next_extra", "_next_tunnel"]:
+			set(key, maxi(get(key), i + 26))
+	if main.lake[i] != 0.0 or _state["wait"] >= 0 or _state["lake"] > 0 or absf(main.curve[i]) > 0.016 or absf(_state["head"]) > 0.75 or main.dirt[i] > 0.0 or _state.get("rough", 0) > 0 or i <= maxi(maxi(_lot_until, _tunnel_until), maxi(_bay_from + BAY, _slim_until)) + 8 or i >= mini(_next_fork, _next_station) - 4 or perils.any(func(p: Dictionary) -> bool: return p["i"] + p["len"] > i - 4) or not _open_side(i, 1.0, 190):
+		_next_view = i + 3
+		return
+	var from := i + Lookout.RUN
+	var end := from + Lookout.LEN
+	perils.append({"i": from, "kind": "view", "t": 0.0, "a": 0.0, "len": Lookout.LEN, "side": 1.0, "seed": _rng.randi() % 1000, "drops": []})
+	_view_due = -1
+	_next_view = end + _rng.randi_range(460, 740)
+	_quiet = end + 3
+	_place_until = end + Lookout.RUN
+	_state["bleft"] = maxi(_state["bleft"], end - i + 40)
+	_next_fork = maxi(_next_fork, end + 110)
+	_next_station = maxi(_next_station, end + 80)
+	_next_place = maxi(_next_place, end + 40)
+	_next_open = maxi(_next_open, end + 90)
+	for key: String in ["_next_hazard", "_next_flock", "_next_fall", "_next_bay", "_next_tunnel", "_next_extra"]:
+		set(key, maxi(get(key), end + 24))
+	_next_tunnel = maxi(_next_tunnel, end + 70)
+	_spill_end = mini(_spill_end, i)
+	hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] < (i - 4) * STEP)
+
+
+func _form_view(f: Dictionary, i: int, d: int) -> void:
+	var n: int = f["len"]
+	if d < -Lookout.RUN or d > n + Lookout.RUN:
+		return
+	var steep := smoothstep(0.0, 24.0, minf(d + Lookout.RUN, n + Lookout.RUN - d))
+	main.hills[i] = Vector2(main.hills[i].x, lerpf(main.hills[i].y, -DEPTH + 6.0, steep))
+	main.gap[i] = 0
+	if d >= 0 and d < n:
+		main.wide[i] = Lookout.room(d)
+		main.mark[i] = 1 if main.wide[i] > 0.0 else 0
+		main.field[i] = d + 1
+		_lands[i - d] = Lookout.Shape.new() if d == 0 else _lands[i - d]
+	elif d == n + 3:
+		# Im weiten Bogen vom Tal weg, sonst führe man später mitten hindurch.
+		_state["plan"] = [{"to": _state["head"] + 0.5, "r": 90.0}, {"n": 56}]
+		_state["left"] = 0
+		_state["to"] = null
+		_state["wind"] = 0
+		_state["gleft"] = 66
+		_state["tgrade"] = 0.0
 
 
 ## Eine besondere Strecke. Steht sie auf dem Gabelungsschild, kommt genau die, sonst eine, die länger nicht dran war.
@@ -487,7 +568,7 @@ func _add_place(i: int) -> void:
 	_place_until = end + 9
 	# Nur die Passstraße darf sich winden, alles andere liegt gerade und eben.
 	_quiet = i + Places.LEAD - 2 if id == "pass" else end + 4
-	_next_place = end + _rng.randi_range(430, 640)
+	_next_place = end + _rng.randi_range(350, 540)
 	_state["bleft"] = maxi(_state["bleft"], end - i + 30)
 	_next_fork = maxi(_next_fork, end + 26)
 	_next_station = maxi(_next_station, end + 18)
@@ -523,16 +604,30 @@ func place_id(i: int) -> String:
 	return "" if code == 0 else Places.CODE.find_key(code)
 
 
+func _open_side(i: int, sgn: float, past := 60) -> bool:
+	var out := side(main.head[i]) * sgn
+	for j in range(maxi(i - past, 0), i - 4, 3):
+		if (main.pos[j] - main.pos[i]).dot(out) > 45.0:
+			return false
+	return true
+
+
 ## Offenes Gebiet: Dafür rücken Gabelung und Rastplatz ein Stück weiter weg, sonst fände sich nie genug Platz.
 func _add_open(i: int) -> void:
 	var room := _room("open")
 	if _state["biome"] == Biome.CANYON or main.lake[i] != 0.0 or _state["wait"] >= 0 or _state["lake"] > 0 or absf(main.curve[i]) > 0.016 or main.dirt[i] > 0.0 or _state.get("rough", 0) > 0 or i <= maxi(maxi(_lot_until, _tunnel_until), maxi(_bay_from + BAY, _slim_until)) + 8 or i >= mini(_next_fork, _next_station) - 4 or perils.any(func(p: Dictionary) -> bool: return p["i"] + p["len"] > i - 4):
 		_next_open = i + 2
 		return
+	# Auf der Seite des Gebiets darf die Straße vorher nicht herumgebogen sein.
+	var sgn := 1.0 if _rng.randf() < 0.5 else -1.0
+	var free := [sgn, -sgn].filter(func(q: float) -> bool: return _open_side(i, q))
+	if free.is_empty():
+		_next_open = i + 4
+		return
 	_next_open = i + _rng.randi_range(740, 1050)
 	var list: Array = {Biome.DESERT: ["digs", "photo"], Biome.SNOW: ["fawns", "photo", "hunt"], Biome.FOREST: ["fawns", "sheep", "photo", "hunt"], Biome.SAKURA: ["sheep", "fawns", "photo"]}[_state["biome"]].filter(func(k: String) -> bool: return k != _last_task)
 	_last_task = list[_rng.randi() % list.size()]
-	perils.append({"i": i + PERILS["open"][1], "kind": "open", "t": 0.0, "a": 0.0, "len": OPEN_LEN, "side": 1.0, "seed": _rng.randi() % 1000, "drops": [], "task": _last_task})
+	perils.append({"i": i + PERILS["open"][1], "kind": "open", "t": 0.0, "a": 0.0, "len": OPEN_LEN, "side": free[0], "seed": _rng.randi() % 1000, "drops": [], "task": _last_task})
 	_quiet = i + room
 	_state["bleft"] = maxi(_state["bleft"], room + 30)
 	_next_fork = maxi(_next_fork, i + room + 20)
@@ -549,7 +644,8 @@ func _add_wave(i: int) -> void:
 	if there and not _was_shore:
 		_next_wave = i + _rng.randi_range(8, 26) if _rng.randf() < 0.8 else -1
 	_was_shore = there
-	if there and i == _next_wave:
+	# Nur wo das Wasser wirklich neben der Straße liegt: nicht tief darunter, nicht im Tunnel, nicht auf Gleis- und Flugstrecke.
+	if there and i == _next_wave and absf(main.pos[i].y - main.level[i]) < 4.0 and main.mark[i] < 4 and main.cut[i] == 0.0 and main.roof[i] == 0 and not on_rails(i * STEP, i * STEP):
 		perils.append({"i": i, "kind": "wave", "t": 0.0, "a": 0.0, "len": 0, "side": signf(main.lake[i]), "seed": _rng.randi() % 1000, "drops": []})
 
 
@@ -785,6 +881,7 @@ func _push(p: Path, s: Dictionary) -> void:
 	p.mark.append(0)
 	p.slim.append(0.0)
 	p.wide.append(0.0)
+	p.field.append(0)
 	p.brink.append(0.0)
 	p.place.append(0)
 	p.blend.append(0.0)
@@ -898,6 +995,8 @@ func _grow_fork(i: int) -> void:
 		var climb := 0.0
 		if n >= 22 and style in ["curvy", "offroad"]:
 			apart = cos((n - 22) * 0.17) / (72.0 if style == "curvy" else 88.0) * clampf((n - 21) / 6.0, 0.0, 1.0)
+		if style == "sky" and n >= 56:
+			apart = SKY_BEND * smoothstep(55.0, 63.0, n)
 		if n >= 32:
 			climb = {"tunnel": 0.07, "steep": -0.10, "offroad": 0.05 * sin(n * 0.21)}.get(style, 0.0)
 		s["curve"] = (_fork_turn if n < 18 else 0.0) - apart * s["side"]
@@ -939,9 +1038,10 @@ func _lay_tracks(p: Path, i: int, n: int) -> void:
 		p.hills[i] = p.hills[i].clampf(6.0, 24.0)
 		if n >= RAIL_TUNNEL and n < RAIL_HIGH:
 			p.roof[i] = 1
-		elif n >= RAIL_HIGH and n < RAIL_LOW:
+		elif n >= RAIL_HIGH and n < p.past(RAIL_LOW):
 			p.cut[i] = 1.0
-			p.deep[i] = -DEPTH
+			# Der Talboden bleibt auf gleicher Höhe, auch wenn die gedachte Straße fällt.
+			p.deep[i] = -DEPTH + p.pos[p.rail + RAIL_HIGH].y - p.pos[i].y
 			p.mark[i] = 7
 		return
 	if n >= 23:
@@ -966,15 +1066,15 @@ func _lay_tracks(p: Path, i: int, n: int) -> void:
 func _grow_tracks(i: int) -> void:
 	var s := _state
 	var n: int = i - s["rail"]
-	var bend := cos((n - RAIL_HIGH) * 0.055) / 420.0 if n >= RAIL_HIGH and n < RAIL_LOW else 0.0
+	var bend := cos((n - RAIL_HIGH) * 0.055) / 420.0 if n >= RAIL_HIGH and n < main.past(RAIL_LOW) else 0.0
 	s["curve"] = move_toward(s["curve"], bend, 0.0011)
-	s["grade"] = move_toward(s["grade"], 0.0, 0.01)
+	s["grade"] = move_toward(s["grade"], SKY_FALL if main.sky and n >= RAIL_HIGH and n < main.past(RAIL_LOW) - 6 else 0.0, 0.01)
 	s["head"] += s["curve"] * STEP
 	s["pos"] += dir(s["head"]) * STEP + Vector3.UP * s["grade"] * STEP
 	_push(main, s)
 	main.gap[i] = 0
 	_lay_tracks(main, i, n)
-	if n >= RAIL_END:
+	if n >= main.past(RAIL_END):
 		s["rail"] = -1
 		s["left"] = 14
 		s["target"] = 0.0
@@ -986,7 +1086,7 @@ func _grow_tracks(i: int) -> void:
 
 ## Liegt zwischen diesen Streckenmetern die Gleisstrecke? Dort fährt außer den Spielern niemand.
 func on_rails(from: float, to: float) -> bool:
-	return main.rail >= 0 and to > (main.rail + 16) * STEP and from < (main.rail + RAIL_END + 2) * STEP
+	return main.rail >= 0 and to > (main.rail + 16) * STEP and from < (main.rail + main.past(RAIL_END) + 2) * STEP
 
 
 ## Münzen und Hindernisse der Flugstrecke, auf der die Spieler gerade sind.
@@ -1160,6 +1260,11 @@ func choose(pos: Vector3, s: float) -> bool:
 	return true
 
 
+## Auf welchem Ast der letzten Gabelung man ist: -1 links, 1 rechts.
+func taken() -> int:
+	return int(_state.get("side", 1.0))
+
+
 ## Gast oder später Dazugekommene: dieselbe Strecke bis s nachbauen.
 func replay(s: float, list: Array) -> bool:
 	var swapped := false
@@ -1219,6 +1324,8 @@ func shift(offset: Vector3) -> void:
 		_mid[i] += offset
 	if vista:
 		vista.position += offset
+	if lookout:
+		lookout.position += offset
 	for o in obstacles:
 		o["pos"] += offset
 	for st: Dictionary in [_state, _alt_state]:
@@ -1230,17 +1337,27 @@ func shift(offset: Vector3) -> void:
 
 func update(s: float, all := false) -> void:
 	var here := int(s / STEP)
-	while main.pos.size() < mini(here + AHEAD, cap):
+	# Vor und auf der Flugstrecke reicht der Bau bis zur anderen Talseite, sonst sähe man sie entstehen.
+	var soon := main.sky and main.rail >= 0 and here > main.rail + 24 and here < main.rail + main.past(RAIL_LOW)
+	_show_lookout(here, all)
+	while main.pos.size() < mini(here + AHEAD + (SKY_MORE if soon else 0), cap):
 		_grow()
-	var first := maxi(here - 25, 0) / ROWS
+	# In einem offenen Gebiet kann man kehrtmachen, dort bleibt alles bis zu seinem Anfang stehen.
+	var back := here
+	for f in perils:
+		if f["kind"] in ["open", "view"] and here >= f["i"] - 2 and here < f["i"] + f["len"] + 8:
+			back = f["i"] - 4
+	var first := maxi(mini(here - 25, back), 0) / ROWS
 	var last := (here + VIEW) / ROWS
+	if soon:
+		last = maxi(last, (main.rail + main.past(RAIL_OUT) + 10) / ROWS)
 	first = _show_heights(here, first, all)
 	for key: int in _chunks.keys():
 		if key < first - 1:
 			_chunks[key].queue_free()
 			_chunks.erase(key)
 	_clear_alt(here)
-	obstacles = obstacles.filter(func(o: Dictionary) -> bool: return o["i"] > here - 40)
+	obstacles = obstacles.filter(func(o: Dictionary) -> bool: return o["i"] > mini(here - 40, back))
 	bays = bays.filter(func(b: Dictionary) -> bool: return b["i"] > here - 60)
 	flocks = flocks.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
 	falls = falls.filter(func(f: Dictionary) -> bool: return f["i"] > here - 40)
@@ -1252,7 +1369,7 @@ func update(s: float, all := false) -> void:
 	hazards = hazards.filter(func(h: Dictionary) -> bool: return h["s"] > s - 120.0)
 	# Weit voraus reicht jedes dritte Bild ein Schritt, sonst häuft sich die Arbeit nach einer Weggabelung.
 	_rest -= 1
-	if not all and _rest > 0 and not _jobs.is_empty() and _jobs[0][2] > here + 75:
+	if not all and not soon and _rest > 0 and not _jobs.is_empty() and _jobs[0][2] > here + 75:
 		return
 	_rest = 3
 	while not _jobs.is_empty():
@@ -1275,17 +1392,45 @@ func update(s: float, all := false) -> void:
 			_finish()
 
 
+## Das Tal vor dem nächsten Aussichtspunkt. Es entsteht, solange es noch weit hinter dem Dunst liegt.
+func _show_lookout(here: int, all: bool) -> void:
+	var f := {}
+	for q in perils:
+		if q["kind"] == "view" and here > q["i"] - VIEW - 20 and here < q["i"] + q["len"] + 90 and main.pos.size() > q["i"] + q["len"]:
+			f = q
+			break
+	# Wer auf den anderen Ast wechselt oder weit daran vorbei ist, braucht es nicht mehr.
+	if lookout and (f.is_empty() or f["i"] != _lookout_at):
+		lookout.queue_free()
+		lookout = null
+	if f.is_empty():
+		return
+	if lookout == null:
+		_lookout_at = f["i"]
+		var mid: int = f["i"] + Lookout.LEN / 2
+		lookout = Lookout.new()
+		lookout.transform = Transform3D(Basis(Vector3.UP, main.head[mid] - PI / 2), main.pos[mid])
+		add_child(lookout)
+		lookout.prepare(self, f)
+	if all:
+		lookout.finish()
+
+
 ## Auf dem Aquädukt sieht man weit: Das Tal wird im Tunnel davor gebaut, und der Berg dahinter bleibt stehen.
 func _show_heights(here: int, first: int, all: bool) -> int:
 	for d: Array in [[main, _chunks], [alt, _alt_chunks]]:
-		if d[0] and d[0].rail >= 0 and here < d[0].rail + RAIL_OUT:
+		if d[0] and d[0].rail >= 0 and here < d[0].rail + d[0].past(RAIL_OUT):
 			# Von der Straße aus darf man noch nichts davon sehen, dort kann der andere Ast liegen.
-			var on: bool = d[0] == main and here >= main.rail + RAIL_TUNNEL + 18
+			var on: bool = d[0] == main and here >= main.rail + RAIL_TUNNEL - 1
 			for key: int in d[1]:
 				if key * ROWS >= d[0].rail + RAIL_HIGH - ROWS:
 					d[1][key].visible = on
 	var n := here - main.rail
-	if main.rail < 0 or n < RAIL_TUNNEL + 12 or n > RAIL_OUT - 4:
+	# Im Tunnel sieht man vom anderen Ast nichts mehr, er stünde sonst im Tal herum.
+	if main.rail >= 0 and n >= RAIL_TUNNEL - 1 and main.rail == fork_at:
+		for key: int in _alt_chunks:
+			_alt_chunks[key].visible = false
+	if main.rail < 0 or n < RAIL_TUNNEL - 30 or n > main.past(RAIL_OUT) - 4:
 		if vista:
 			vista.queue_free()
 			vista = null
@@ -1295,13 +1440,18 @@ func _show_heights(here: int, first: int, all: bool) -> int:
 		vista = Vista.new()
 		vista.transform = Transform3D(Basis(Vector3.UP, main.head[i]), main.pos[i])
 		add_child(vista)
+		if main.sky:
+			vista.long += SKY_MORE * STEP
+			vista.drop = -SKY_FALL * vista.long
 		vista.setup(self, main.biome[i], _noise, hash([_noise.seed, main.rail]))
 		if main.sky:
 			var sky := Soar.new()
 			vista.add_child(sky)
 			sky.setup(self, sky_items())
-	if vista and all:
-		vista.finish()
+	if vista:
+		vista.visible = n >= RAIL_TUNNEL - 1
+		if all:
+			vista.finish()
 	return mini(first, (main.rail + RAIL_TUNNEL + 20) / ROWS)
 
 
@@ -1340,8 +1490,17 @@ func _ground(p: Path, i: int, sgn: float, dist: float) -> float:
 		# Am Aquädukt läuft er zur Seite hin aus und geht in die Hänge des Tals über.
 		var fade := smoothstep(55.0, 140.0, dist + _noise.get_noise_2d(i * 9.0, sgn * 300.0) * 30.0) * 62.0 if p.mark[i] == 4 or p.sky and i > p.rail else 0.0
 		return ROOF - fade + smoothstep(0.0, 60.0, dist) * 14.0 + (_noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) + 0.5) * 3.0 * smoothstep(0.0, 14.0, dist)
-	if p.wide[i] > 0.0:
-		return _meadow(p, i, sgn, dist)
+	if p.field[i] != 0 and signf(p.field[i]) == sgn:
+		var k := absi(p.field[i]) - 1
+		var land: RefCounted = _lands[i - k]
+		var own: float = land.height(k * STEP, dist + EDGE) - 0.12 * smoothstep(0.0, 1.5, dist)
+		if land is Lookout.Shape:
+			own = lerpf(_slope(p, i, sgn, dist), own, land.part(k * STEP))
+		return own
+	return _slope(p, i, sgn, dist)
+
+
+func _slope(p: Path, i: int, sgn: float, dist: float) -> float:
 	var h := p.hills[i].x if sgn < 0.0 else p.hills[i].y
 	var n := _noise.get_noise_2d(i * STEP, sgn * (dist + 40.0)) * 0.5 + 0.5
 	if p.lake[i] * sgn > 0.0:
@@ -1357,16 +1516,8 @@ func _ground(p: Path, i: int, sgn: float, dist: float) -> float:
 	return -0.12 + rise * h * (0.35 + n * 0.95)
 
 
-## Offenes Gelände: sanfte Hügel, an den Seiten schließt eine Böschung es ab.
-func _meadow(p: Path, i: int, sgn: float, dist: float) -> float:
-	var lat := sgn * (dist + EDGE)
-	var n := _noise.get_noise_2d(i * STEP * 1.1, lat * 1.1 + 2000.0)
-	var fine := _noise.get_noise_2d(i * STEP * 3.0 + 400.0, lat * 3.0)
-	return -0.12 * smoothstep(0.0, 1.5, dist) + smoothstep(2.0, 24.0, dist) * (n * 11.0 + fine * 1.3 + 0.8) + smoothstep(OPEN_WIDE - EDGE - 2.0, OPEN_WIDE - EDGE + 26.0, dist) * 20.0
-
-
 const COLS: Array[float] = [0.0, 1.5, 4.0, 8.0, 14.0, 24.0, 40.0, 65.0, 100.0, 150.0]
-const FINE: Array[float] = [0.0, 1.5, 4.0, 8.0, 14.0, 19.0, 24.0, 32.0, 40.0, 48.0, 56.0, 65.0, 80.0, 100.0, 150.0]
+const FINE: Array[float] = [0.0, 1.5, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 44.0, 48.0, 52.0, 56.0, 60.0, 64.0, 68.0, 72.0, 76.0, 80.0, 84.0, 88.0, 92.0, 96.0, 100.0, 104.0, 108.0, 112.0, 116.0, 120.0, 124.0, 128.0, 132.0, 137.0, 143.0, 152.0, 166.0, 190.0]
 
 
 ## Höhe des Bodens über der Straße, genau so, wie das Gelände gezeichnet ist. 0 auf der Fahrbahn und überall, wo man nicht hinunter darf.
@@ -1374,7 +1525,7 @@ func ground(s: float, lat: float) -> float:
 	var f := clampf(s / STEP, 0.0, main.pos.size() - 2.001)
 	var i := int(f)
 	var dist := absf(lat) - EDGE - 0.3
-	if dist <= 0.0 or main.wide[i] <= 0.0 and main.wide[i + 1] <= 0.0:
+	if dist <= 0.0 or main.roam(i, signf(lat)) <= 0.0 and main.roam(i + 1, signf(lat)) <= 0.0:
 		return 0.0
 	if main.place[i] == Places.ICE and absf(lat) < Places.ICE_WIDE:
 		return 0.0
@@ -1407,6 +1558,8 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 		for f in perils:
 			if f["kind"] == "open" and f["i"] < i0 + ROWS and f["i"] + f["len"] > i0:
 				_wild_solids(f, chunk)
+			if f["kind"] == "view" and f["i"] < i0 + ROWS and f["i"] + f["len"] > i0:
+				_view_solids(f, chunk)
 	if fork_at / ROWS == chunk and not is_alt and alt:
 		_build_fork_sign(root, origin)
 	# Der Ursprung wird erst beim Ausführen gelesen, denn die Welt kann sich dazwischen verschieben.
@@ -1436,6 +1589,8 @@ func _build(p: Path, chunk: int, is_alt: bool) -> Node3D:
 	if not is_alt:
 		steps.append(func() -> void: _add_wild(p, i0, p.pos[i0], lists))
 		for f in perils:
+			if f["kind"] == "view" and f["i"] < i0 + ROWS and f["i"] + f["len"] > i0:
+				steps.append(func() -> void: Lookout.furnish(root, self, f, i0, p.pos[i0]))
 			if f["kind"] == "place" and f["i"] - 5 < i0 + ROWS and f["i"] + f["len"] + 5 > i0:
 				steps.append(func() -> void: Places.build(root, self, f, i0, p.pos[i0]))
 				steps.append(func() -> void: Places.plant(self, f, i0, p.pos[i0], lists))
@@ -1530,7 +1685,7 @@ func _build_rail(root: Node3D, p: Path, i0: int, origin: Vector3, is_alt: bool, 
 			continue
 		if p.dirt[i] > 0.4:
 			continue
-		if (sgn > 0.0 and p.gap[i]) or p.roof[i] or p.mark[i] in [1, 2, 4, 5, 6, 7]:
+		if (sgn > 0.0 and p.gap[i]) or p.roof[i] or (p.mark[i] in [1, 2, 4, 5, 6, 7] and (p.field[i] == 0 or signf(p.field[i]) == sgn)):
 			continue
 		var ra := a + right * (ea + sgn * 0.15)
 		var rb := c + right2 * (eb + sgn * 0.15)
@@ -1578,7 +1733,7 @@ func _build_terrain(root: Node3D, p: Path, first: int, origin: Vector3, sgn: flo
 	var i0 := first + from
 	var base := p.pos[first] + _moved
 	base = Vector3(fposmod(base.x, 1000.0), 0, fposmod(base.z, 1000.0))
-	var fields := range(i0, i0 + count + 1).any(func(k: int) -> bool: return p.wide[k] > 0.0)
+	var fields := range(i0, i0 + count + 1).any(func(k: int) -> bool: return p.roam(k, sgn) > 0.0)
 	var cols := FINE if fields else COLS
 	var n := cols.size()
 	var grid := PackedVector3Array()
@@ -1619,7 +1774,12 @@ func _build_terrain(root: Node3D, p: Path, first: int, origin: Vector3, sgn: flo
 			normals.append(nor.normalized() if nor.length_squared() > 1e-6 and nor.y > 0.0 else Vector3.UP)
 			verts.append(grid[g])
 			uvs.append(Vector2(base.x + grid[g].x, base.z + grid[g].z))
-			extra.append(Vector2([1.0, 0.55, 0.12][c] if c < 3 else 0.0, grid[g].y))
+			var bare: float = [1.0, 0.55, 0.12][c] if c < 3 else 0.0
+			var row := clampi(i0 + r - 1, 0, p.pos.size() - 1)
+			if fields and p.field[row] != 0 and c < n - 4:
+				var k := absi(p.field[row]) - 1
+				bare = maxf(bare, _lands[row - k].worn(k * STEP, cols[c] + EDGE))
+			extra.append(Vector2(bare, grid[g].y))
 			var z := p.zone[clampi(i0 + r - 1, 0, p.pos.size() - 1)]
 			colors.append(z)
 			# Am Beginn einer Gabelung gehört diese Seite dem anderen Ast.
@@ -1719,7 +1879,8 @@ func _build_tunnel(root: Node3D, p: Path, i0: int, origin: Vector3, from: int, c
 				var foot := a + ra * 5.4 * sgn + Vector3.UP * (4.85 if slim else 6.25)
 				k.use(Kit.METAL, 0.4, 0.02).box(foot + Vector3.UP * 0.12, Vector3(0.5, 0.14, 1.5), Color(0.24, 0.23, 0.21), Vector3(0, p.head[i], 0))
 				lamp.box(foot, Vector3(0.34, 0.1, 1.3), Color(1.0, 0.74, 0.38), Vector3(0, p.head[i], 0))
-		if i % 5 == 0:
+		# Im Bergwerk stützen schon die Balken.
+		if i % 5 == 0 and p.place[i] != Places.MINE:
 			k.use(Kit.PLASTER, 0.0, 0.0)
 			for n in arch.size() - 1:
 				k.rod(a + ra * arch[n].x * 0.985 + Vector3.UP * arch[n].y, a + ra * arch[n + 1].x * 0.985 + Vector3.UP * arch[n + 1].y, 0.16, Color(0.27, 0.255, 0.23), 6)
@@ -1902,7 +2063,7 @@ func _add_trees(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, l
 		# Kirschbäume säumen die Straße dicht wie eine Allee.
 		var d := 3.0 + pow(rng.randf(), 2.0 if p.biome[i0] == Biome.SAKURA else 1.35) * 75.0
 		var hill := p.hills[i].x if sgn < 0.0 else p.hills[i].y
-		if p.cut[i] > 0.0 or p.mark[i] not in [0, 4] or p.roof[i] or p.roof[i + 1] or p.lake[i] * sgn > 0.05 or hill < 0.0 or (signf(p.inner[i]) == sgn and d + start > absf(p.inner[i]) - 3.0):
+		if p.cut[i] > 0.0 or (p.mark[i] not in [0, 4] and (p.field[i] == 0 or signf(p.field[i]) == sgn)) or p.roof[i] or p.roof[i + 1] or p.lake[i] * sgn > 0.05 or hill < 0.0 or (signf(p.inner[i]) == sgn and d + start > absf(p.inner[i]) - 3.0):
 			continue
 		if p.curve[i] * -sgn > 0.0 and d + start > 0.8 / absf(p.curve[i]):
 			continue
@@ -1982,6 +2143,18 @@ func _wild_solids(f: Dictionary, chunk: int) -> void:
 			obstacles.append({"pos": at(s, q["at"].y), "head": heading(s) + q["turn"], "half": box[0], "i": int(s / STEP), "name": box[1]})
 
 
+func _view_solids(f: Dictionary, chunk: int) -> void:
+	for q in Lookout.props(f, main.biome[f["i"]]):
+		var s: float = f["i"] * STEP + q["at"].x
+		if int(s / STEP) / ROWS == chunk:
+			var box := Wild.solid(q)
+			obstacles.append({"pos": at(s, q["at"].y), "head": heading(s) + q["turn"], "half": box[0], "i": int(s / STEP), "name": box[1]})
+	for q: Array in Lookout.solids():
+		var s: float = f["i"] * STEP + Lookout.MID + q[0].x
+		if int(s / STEP) / ROWS == chunk:
+			obstacles.append({"pos": at(s, q[0].y), "head": heading(s), "half": q[1], "i": int(s / STEP), "name": q[2]})
+
+
 ## Bäume und Felsen im offenen Gelände und die dichte Reihe ringsherum.
 func _add_wild(p: Path, i0: int, origin: Vector3, lists: Dictionary) -> void:
 	var put := func(kind: String, s: float, lat: float, size: float, turn: float) -> void:
@@ -1992,6 +2165,11 @@ func _add_wild(p: Path, i0: int, origin: Vector3, lists: Dictionary) -> void:
 			lists[kind] = []
 		lists[kind].append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), spot))
 	for f in perils:
+		if f["kind"] == "view" and f["i"] < i0 + ROWS and f["i"] + f["len"] > i0:
+			for q in Lookout.props(f, p.biome[f["i"]]):
+				var s: float = f["i"] * STEP + q["at"].x
+				if s >= i0 * STEP and s < (i0 + ROWS) * STEP:
+					put.call(q["kind"], s, q["at"].y, q["size"], p.head[i0] + q["turn"])
 		if f["kind"] != "open" or f["i"] >= i0 + ROWS or f["i"] + f["len"] <= i0:
 			continue
 		for q: Dictionary in Wild.plan(f, p.biome[f["i"]])["props"]:
@@ -2000,21 +2178,29 @@ func _add_wild(p: Path, i0: int, origin: Vector3, lists: Dictionary) -> void:
 				put.call(q["kind"], s, q["at"].y, q["size"], p.head[i0] + q["turn"])
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash([f["seed"], i0])
-		var kinds: Array = Wild.TREES[p.biome[f["i"]]]
-		var low: Array = [["straw", "straw", "scrub", "bush"], [], ["sap_snow"], ["grass", "grass", "fern", "shrub"], ["grass", "grass", "sakura_bush", "shrub"]][p.biome[f["i"]]]
+		var land := Land.of(f)
+		var side_on: float = f["side"]
+		var plan := Wild.plan(f, p.biome[f["i"]])
+		var kinds: Array = plan["kinds"]
+		var low: Array = plan["low"]
 		for i in range(maxi(i0, f["i"]), mini(i0 + ROWS, f["i"] + f["len"])):
-			for sgn: float in [-1.0, 1.0]:
-				for row in 2:
-					var kind: String = kinds[rng.randi() % kinds.size()]
-					put.call(kind, (i + rng.randf()) * STEP, sgn * (OPEN_WIDE + 2.0 + row * 7.0 + rng.randf() * 3.0), rng.randf_range(0.9, 1.4) * (2.2 if kind == "rock" else 1.0), rng.randf() * TAU)
+			for row in 2:
+				var kind: String = kinds[rng.randi() % kinds.size()]
+				put.call(kind, (i + rng.randf()) * STEP, side_on * (OPEN_WIDE + 2.0 + row * 7.0 + rng.randf() * 3.0), rng.randf_range(1.0, 1.6) * (2.2 if kind == "rock" else 1.0), rng.randf() * TAU)
 			# Quer vor beiden Enden
 			if i == f["i"] or i == f["i"] + f["len"] - 1:
-				for n in 30:
+				for n in 37:
 					var kind: String = kinds[rng.randi() % kinds.size()]
-					put.call(kind, (i + (0.1 if i == f["i"] else 0.9)) * STEP, (13.0 + (n / 2) * 3.4 + rng.randf()) * (1.0 if n % 2 else -1.0), rng.randf_range(0.8, 1.2) * (1.6 if kind == "rock" else 1.0), rng.randf() * TAU)
-			# Büsche und Gras verstreut im Gelände
-			for n in [3, 0, 0, 9, 7][p.biome[f["i"]]]:
-				put.call(low[rng.randi() % low.size()], (i + rng.randf()) * STEP, rng.randf_range(10.0, OPEN_WIDE) * (1.0 if rng.randf() < 0.5 else -1.0), rng.randf_range(0.8, 1.6), rng.randf() * TAU)
+					put.call(kind, (i + (0.1 if i == f["i"] else 0.9)) * STEP, (13.0 + n * 3.4 + rng.randf()) * side_on, rng.randf_range(0.9, 1.4) * (1.6 if kind == "rock" else 1.0), rng.randf() * TAU)
+			# Büsche und Gras verstreut im Gelände, die Pfade bleiben frei
+			for n in plan["brush"]:
+				var x: float = (i - f["i"] + rng.randf()) * STEP
+				var l := rng.randf_range(12.0, OPEN_WIDE)
+				var kind: String = low[rng.randi() % low.size()]
+				var size := rng.randf_range(0.8, 1.7)
+				var turn := rng.randf() * TAU
+				if land.near(x, l) > 3.2:
+					put.call(kind, f["i"] * STEP + x, l * side_on, size, turn)
 
 
 ## Hohes Gras am Straßenrand, in trockenen Gebieten strohig.

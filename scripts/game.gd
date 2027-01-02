@@ -14,6 +14,12 @@ const LINE := 300.0
 const MERCY := 3.0
 const TOP_SPEED := 30.0
 const REVIVE := 5
+## Meter je Ticket am Ende einer Fahrt.
+const TICKET_WAY := 1400.0
+## So lange bleibt eine Geste stehen, in Sekunden.
+const EMOTE_TIME := 3.5
+var _emote_t := 0.0
+var _wheel_from := Vector2.ZERO
 const CAN_FUEL := 30.0
 const PUMP_RATE := 11.0
 const HURT_MAX := 9
@@ -30,7 +36,7 @@ const REBOUND := 2.0
 const OVER_LOW := 0.75
 const OVER_CAR := 1.25
 const SAVE_PATH := "user://einhand.cfg"
-const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "hop": "Springen", "ride": "Fahrwerk umstellen", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
+const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "hop": "Springen", "ride": "Fahrwerk umstellen", "rider": "Nach dem Weg fragen", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
 
 var state := State.LOBBY
 var track: Track
@@ -61,6 +67,10 @@ var _recoil := 0.0
 var _leaned := 0.0
 ## Höhe über der Straße im offenen Gelände, nur fürs Bild.
 var _hill := 0.0
+## Federung im Gelände: Bewegung des Aufbaus, letzte Bodenhöhe, Neigung samt Bewegung.
+var _hill_v := 0.0
+var _floor := 0.0
+var _sag := Vector2.ZERO
 var goals := Goals.new(self)
 ## Fahrt auf der Strecke des Tages
 var daily := false
@@ -156,6 +166,8 @@ var _scene_turn := Vector2(0.5, 0.22)
 var _scene_goal := Vector2(0.5, 0.22)
 var _scene_drag: Variant = null
 var _scene_t := 0.0
+## Blickrichtung, zu der die Kamera zurückkehrt, INF: dreht sich immer weiter.
+var _scene_rest := INF
 ## Strecke bis zum Ende des Aquädukts, für die Belohnung.
 var _crossed := -1
 var _rise := 0.0
@@ -172,6 +184,8 @@ var _high := 0.0
 ## Fliegen: Höhe über der gedachten Straße, Steigtempo, verbogene Flügel (0 heil bis 9), Münzen dieses Flugs und wie weit die Flügel ausgeklappt sind.
 var fly := 0.0
 var climb := 0.0
+## Nase und Querlage in der Luft, nur zum Ansehen.
+var _bank := Vector2.ZERO
 var bent := 0
 var _coins := 0
 var _spread := 0.0
@@ -414,6 +428,19 @@ func _warm_up() -> void:
 		thing.position = Vector3(n * 0.7 - 5.0, 0, -8.0)
 		stage.add_child(thing)
 		n += 1
+	for id: String in Beast.PARTS:
+		var thing := MeshInstance3D.new()
+		thing.mesh = Kit.baked(id, Beast.PARTS[id])
+		thing.position = Vector3(n * 0.7 - 12.0, 0.6, -8.5)
+		stage.add_child(thing)
+		n += 1
+	for parts: Dictionary in [Walker.PARTS, Lookout.PARTS]:
+		for id: String in parts:
+			var thing := MeshInstance3D.new()
+			thing.mesh = Kit.baked(id, parts[id])
+			thing.position = Vector3(n * 0.5 - 16.0, 0.6, -10.0)
+			stage.add_child(thing)
+			n += 1
 	for kind: String in ["coin", "rock", "balloon"]:
 		var toy := MeshInstance3D.new()
 		toy.mesh = Soar.mesh(kind)
@@ -452,6 +479,7 @@ func _warm_up() -> void:
 	# Kaputte Räder leuchten draußen rot und gelb.
 	outside.show_damage([1, 2, 1, 2] as Array[int], [3, 9, 3, 9] as Array[int])
 	sfx.warm_up()
+	ui.wheel.prepare(hand.style)
 	_warming = true
 	for icon in cockpit.wheel_icons:
 		icon.visible = true
@@ -466,6 +494,9 @@ func _warm_up() -> void:
 			_step_from = Transform3D(Basis.IDENTITY, Cockpit.EYE)
 		# Draußen leuchtet keine Innenlampe, das ist wieder ein eigener Shader.
 		stage.visible = state != State.OUT
+		# Der Benzinstrahl samt Spritzern.
+		_pour = 1.0
+		cockpit._flow = 1.0
 		stage.global_transform = cam.global_transform * Transform3D(Basis.IDENTITY, Vector3(0, -1.0, -4))
 		if i == 2:
 			weather.set_weather("rain")
@@ -477,6 +508,7 @@ func _warm_up() -> void:
 			weather.strike(0.1, 0.5)
 		await get_tree().process_frame
 	_warming = false
+	_pour = 0.0
 	_step = -1.0
 	state = State.LOBBY
 	weather.hour = 10.0
@@ -673,7 +705,7 @@ func _show_wings(delta: float) -> void:
 			m.mesh = Parts.model(id)
 			body.add_child(m)
 			_wings.append(m)
-	var near: bool = track.main.sky and s > (track.main.rail + Track.RAIL_HIGH - 11) * Track.STEP and s < (track.main.rail + Track.RAIL_LOW) * Track.STEP + 20.0
+	var near: bool = track.main.sky and s > (track.main.rail + Track.RAIL_HIGH - 11) * Track.STEP and s < (track.main.rail + track.main.past(Track.RAIL_LOW)) * Track.STEP + 20.0
 	var have: bool = setup["wings"] != "" or state == State.GARAGE and garage_pick == "wings"
 	_spread = move_toward(_spread, 1.0 if near or airborne() or state == State.GARAGE and garage_pick == "wings" else 0.0, delta * 1.6)
 	var open := smoothstep(0.0, 1.0, _spread)
@@ -764,7 +796,8 @@ func _on_action(id: String, value: Variant) -> void:
 			save["tickets"] -= Parts.TICKET_PRICE
 			setup[Parts.ITEMS[value]["slot"]] = value
 			_open_sky()
-			outside.apply(setup)
+			# Auch der Innenraum: Würfel, Wackeldackel und Lichterkette hängen dort.
+			_dress()
 			_store()
 			ui.shop(save, setup, false)
 		"unlocks":
@@ -952,6 +985,8 @@ func _update_step(delta: float) -> void:
 			open[i] = maxf(open[i], door_open(m["step"]))
 			if m["step"] >= 1.0:
 				m["step"] = -1.0
+	# Ein Anhalter steigt auf der Beifahrerseite ein und aus.
+	open.y = maxf(open.y, rider.door)
 	cockpit.swing(open)
 	outside.swing(open)
 
@@ -1011,7 +1046,7 @@ func _die(reason: String) -> void:
 	_dead_t = 0.0
 	_drop()
 	cockpit.glass.set_shader_parameter("crack", float(CRACKS))
-	var won := maxi(int(dist / 1000.0) - _awarded, 0)
+	var won := maxi(int(dist / TICKET_WAY) - _awarded, 0)
 	_awarded += won
 	save["tickets"] += won
 	if not _assisted:
@@ -1090,22 +1125,29 @@ func _look_front() -> void:
 	_look_from = []
 
 
-## Gerade parkt das Auto an einem Ort mit Aussicht: Plattform auf dem Aquädukt oder eine Parkbucht.
+## Gerade parkt das Auto an einem Ort mit Aussicht: Plattform auf dem Aquädukt oder ein Aussichtspunkt.
 func _at_view() -> bool:
 	if state != State.DRIVE or not handbrake_on or vel.length() > 0.3 or stepping() or _fall > 0.0:
 		return false
 	var i := track.index(s)
 	if track.main.mark[i] in [5, 6]:
 		return true
-	return track.bays.any(func(b: Dictionary) -> bool: return b["kind"] == "empty" and absi(b["i"] - i) < 6) and lat > 6.0
+	return not _lookout().is_empty()
+
+
+## Der Aussichtspunkt, auf dessen Platz das Auto gerade steht.
+func _lookout() -> Dictionary:
+	return track.peril("view", s, 0.0, 0.0) if lat > 29.0 else {}
 
 
 ## Wie weit man hier schauen kann, 0 bis 1. Im Tunnel davor lichtet sich der Dunst schon.
 func _outlook() -> float:
+	if not track.peril("view", s, 0.0, 0.0).is_empty():
+		return smoothstep(13.0, 32.0, lat) * 1.18
 	if track.main.rail < 0:
 		return 0.0
 	var n := s / Track.STEP - track.main.rail
-	return smoothstep(Track.RAIL_TUNNEL + 16.0, Track.RAIL_HIGH - 4.0, n) * (1.0 - smoothstep(Track.RAIL_LOW + 2.0, Track.RAIL_OUT, n))
+	return smoothstep(Track.RAIL_TUNNEL + 16.0, Track.RAIL_HIGH - 4.0, n) * (1.0 - smoothstep(Track.RAIL_LOW + 2.0, Track.RAIL_OUT, n - track.main.past(0)))
 
 
 func _enter_scene() -> void:
@@ -1118,7 +1160,15 @@ func _enter_scene() -> void:
 	_scene_drag = null
 	_scene_turn = Vector2(0.5, 0.20)
 	_scene_goal = _scene_turn
+	_scene_rest = INF
 	ui.hush()
+	var f := _lookout()
+	if not f.is_empty():
+		# Der Blick geht über das Auto hinweg ins Tal, egal wie es steht.
+		_scene_rest = wrapf(track.heading(s) - PI / 2 + 0.16 - head, -PI, PI)
+		_scene_turn = Vector2(_scene_rest, 0.50)
+		_scene_goal = _scene_turn
+		shout(Lookout.TITLES[Lookout.which(f)])
 
 
 func _leave_scene() -> void:
@@ -1148,21 +1198,62 @@ func _scene_input(event: InputEvent) -> void:
 func _scene_camera(delta: float) -> void:
 	_scene_t += delta
 	if _scene_drag == null and _scene_t > 3.0:
-		_scene_goal.x += delta * 0.035
+		if is_finite(_scene_rest):
+			# Am Aussichtspunkt schweift der Blick nur ein wenig hin und her.
+			_scene_goal.x = lerpf(_scene_goal.x, _scene_rest + sin((_scene_t - 3.0) * 0.11) * 0.42, 1.0 - exp(-0.5 * delta))
+		else:
+			_scene_goal.x += delta * 0.035
 	_scene_turn = _scene_turn.lerp(_scene_goal, 1.0 - exp(-5.0 * delta))
-	var far := 5.6 + _half().y * 0.8
+	var out := is_finite(_scene_rest)
+	# Am Aussichtspunkt steht die Kamera höher und schaut über das Auto hinweg ins Tal.
+	var far := 10.0 if out else 5.6 + _half().y * 0.8
 	var b := Basis(Vector3.UP, head + _scene_turn.x) * Basis(Vector3.RIGHT, -_scene_turn.y)
 	var goal := body.position + Vector3.UP * 1.25
 	var at := goal + b.z * far
 	# Nicht in den Hang oder unter die Straße tauchen.
 	at.y = maxf(at.y, body.position.y + 0.55)
-	var tf := Transform3D(Basis.IDENTITY, at).looking_at(goal + Vector3.UP * 0.55)
+	var tf := Transform3D(Basis.IDENTITY, at).looking_at(goal + Vector3.UP * 0.55 - (Vector3(b.z.x, 0, b.z.z).normalized() * 10.0 if out else Vector3.ZERO))
 	cam.global_transform = cam.global_transform.interpolate_with(tf, 1.0 - exp(-(1.2 + _scene_t * 4.0) * delta))
 
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouse:
+		if ui.wheel.visible:
+			# Solange das Rad offen ist, bleibt die Hand stehen und die Maus wählt.
+			ui.wheel.point(_wheel_from, event.position)
+		else:
+			mouse = _aim(event.position)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		_gesture(event)
+
+
+## Darf die Hand gerade eine Geste zeigen? Sie muss frei und im Bild sein.
+func _idle_hand() -> bool:
+	return state in [State.DRIVE, State.OUT] and not stepping() and not scenic and not aiming and grabbed == "" and held.is_empty()
+
+
+func _gesture(event: InputEventMouseButton) -> void:
+	if event.pressed:
+		if _idle_hand():
+			_wheel_from = event.position
+			ui.wheel.open(event.position, hand.style)
+	elif ui.wheel.visible:
+		var n: int = ui.wheel.close()
+		if n > 0 and _idle_hand():
+			hand.emote = n
+			hand.punch = 0.6
+			_emote_t = Hand.EMOTES[n].get("time", EMOTE_TIME)
+			sfx.local("click")
 		mouse = _aim(event.position)
+
+
+## Nach ein paar Sekunden oder sobald die Hand etwas anderes tut, ist die Geste vorbei. Ein ganzes Herz bleibt, solange man es hält.
+func _hold_gesture(delta: float) -> void:
+	_emote_t = maxf(_emote_t - delta, 1.5 if hand.joined else 0.0)
+	if _emote_t <= 0.0 or not _idle_hand():
+		hand.emote = 0
+	if ui.wheel.visible and not _idle_hand():
+		ui.wheel.close()
 
 
 ## „Fahr wie ich“: Links und rechts, oben und unten sind vertauscht.
@@ -1207,6 +1298,10 @@ func _press() -> void:
 		if _near(it["node"], 95.0) and _reachable(it):
 			_grab_item(it)
 			return
+	if rider.aboard() and _spot_near(rider.face(), 120.0):
+		hand.punch = 0.5
+		act("ask")
+		return
 	if not station.is_empty() and _looking_at_pump():
 		if _near(_nozzle, 90.0):
 			if not coop.holder(Coop.NOZZLE).is_empty():
@@ -1324,6 +1419,8 @@ func apply(cmd: String, args: Array) -> void:
 		"radio":
 			if sfx.radio_on != (args[0] > 0.5):
 				sfx.toggle_radio()
+		"ask":
+			rider.again()
 		"horn":
 			_horn()
 		"gun":
@@ -1660,7 +1757,7 @@ func _count_drift(delta: float) -> void:
 	shout("%d m Drift" % far, "Das gibt $%d" % won if won > 0 else "")
 
 
-## Wer heil über das Aquädukt kommt, findet drüben etwas Geld.
+## Wer heil über das Aquädukt kommt, hört es. Geld gibt es dafür nicht.
 func _cross() -> void:
 	var i := track.index(s)
 	if track.main.rail < 0 or track.main.sky:
@@ -1670,9 +1767,7 @@ func _cross() -> void:
 		_crossed = track.main.rail
 	elif n >= Track.RAIL_LOW and _crossed == track.main.rail:
 		_crossed = -2 - track.main.rail
-		money += 3
-		Sfx.play("coin")
-		shout("Heil hinübergekommen!", "Das gibt $3")
+		shout("Heil hinübergekommen!")
 
 
 func _part(slot: String, key: String) -> float:
@@ -1700,6 +1795,13 @@ func _drive(delta: float, live := true) -> void:
 			grip = minf(grip + 0.35, maxf(grip, 1.0))
 		elif surface in ["dry", "wet"]:
 			cling = 0.88 if high else 1.1
+	# Stabilisatoren und Rennlenkung: mehr Halt in Kurven, und ein ausbrechendes Auto fängt sich schneller.
+	var sway: float = Parts.SWAY[setup["sway"]]
+	cling *= 1.0 + 0.12 * sway
+	swing *= exp(-0.9 * sway * delta)
+	# Bremsdrift: Steht das Heck schon quer und man tritt die Bremse, bleibt der Drift stehen und zieht sich enger. Gegenlenken beendet ihn.
+	var skew := atan2(vr, maxf(absf(vf), 0.1))
+	var pinch: bool = setup["drift"] != "" and brake > 0.2 and absf(skew) > 0.12 and vf > 5.0 and steer * skew < 0.8 and not handbrake_on and surface in ["dry", "wet", "trail", "gravel"] and track.main.mark[track.index(s)] < 4
 	# Auf Geröll greift die Lenkung schlecht, und wer zu schnell hineinfährt, gerät ins Schleudern.
 	var hold := 1.0
 	# Gegenlenken: gegen das Schleudern oder dorthin, wohin das Auto rutscht. Fängt den Wagen verlässlich wieder ein.
@@ -1761,7 +1863,7 @@ func _drive(delta: float, live := true) -> void:
 	vf += accel * delta
 	vf -= 9.8 * 0.55 * track.slope(s) * cos(head - track.heading(s)) * delta * (0.0 if handbrake_on and absf(vf) < 0.3 else 1.0)
 	var slow := 0.14 + absf(vf) * 0.012 + broken * 0.25
-	slow += brake * 10.5 * minf(grip, 1.0) + (7.0 * minf(grip, 1.0) if handbrake_on else 0.0)
+	slow += brake * 10.5 * Parts.BRAKES[setup["brakes"]] * minf(grip, 1.0) * (0.20 if pinch else 1.0) + (7.0 * minf(grip, 1.0) if handbrake_on else 0.0)
 	if high and surface in ["drift", "mud"]:
 		slow += 0.4
 	elif surface == "drift" and setup["plow"] != "plow":
@@ -1773,9 +1875,9 @@ func _drive(delta: float, live := true) -> void:
 	vf = move_toward(vf, 0.0, slow * delta)
 	fuel = maxf(fuel - (absf(vf) * 0.018 + gas * 0.07 + 0.006) * _part("engine", "fuel") * _part("wheels", "fuel") * (0.65 if setup["tank"] != "" else 1.0) * delta, 0.0)
 
-	if grabbed != "wheel" and not coop.grabbing("wheel"):
+	if grabbed != "wheel" and not coop.grabbing("wheel") and not pinch:
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
-	var angle := (steer / MAX_STEER) * 0.63 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
+	var angle := (steer / MAX_STEER) * 0.63 * hold * lerpf(1.0, 0.48 + 0.05 * sway, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
 	var corner := (CORNER_LOOSE if surface in ["ice", "gravel"] else CORNER) * cling
 	var max_turn := grip * hold * corner / maxf(absf(vf), 1.0) * (1.0 + 1.8 * catch * float(surface == "gravel"))
@@ -1802,6 +1904,14 @@ func _drive(delta: float, live := true) -> void:
 		if slide < 0.3 and absf(slant) > 0.04 and vf > 4.0:
 			# Losgelassen richtet sich der Wagen von selbst wieder aus.
 			head -= slant * 1.6 * delta
+	var bite := 1.0
+	if pinch:
+		# So schnell drehen, wie das Auto um die Kurve rutscht, und dabei auf den vollen Winkel gehen.
+		slide = 1.0
+		bite = 1.55
+		var wide := 0.70 if setup["drift"] == "drift1" else 0.88
+		turn = -signf(slant) * (grip * loose * (corner + 0.5) * bite * cos(slant) / maxf(vel.length(), 4.0) + (wide - absf(slant)) * 3.0)
+		max_turn = absf(turn)
 	turn = clampf(turn, -max_turn, max_turn)
 	vel = f * vf + r * vr
 	head -= (turn * lerpf(1.0, 0.6, 1.0 - loose) + swing) * delta
@@ -1809,11 +1919,11 @@ func _drive(delta: float, live := true) -> void:
 	r = Track.side(head)
 	vf = vel.dot(f)
 	var before := Vector2(vf, vel.dot(r)).length()
-	vr = move_toward(vel.dot(r), 0.0, grip * loose * (corner + 0.5) * (1.0 + catch * float(surface == "gravel")) * delta)
+	vr = move_toward(vel.dot(r), 0.0, grip * loose * (corner + 0.5) * bite * (1.0 + catch * float(surface == "gravel")) * delta)
 	vel = f * vf + r * vr
 	if slide > 0.0 or setup["drift"] != "" and absf(slant) > 0.1 and vf > 7.0:
 		# Quer verliert man sonst fast den ganzen Schwung.
-		vel *= 1.0 + (before / maxf(vel.length(), 0.1) - 1.0) * (0.80 if setup["drift"] == "drift1" else 0.90)
+		vel *= 1.0 + (before / maxf(vel.length(), 0.1) - 1.0) * (0.97 if pinch else 0.80 if setup["drift"] == "drift1" else 0.90)
 	pos += vel * delta
 	# Böen drücken zur Seite. Sie hängen nur vom Ort ab, damit sie bei allen Spielern gleich sind.
 	if weather.kind in ["dust", "storm"] and not track.roofed(s):
@@ -1846,26 +1956,40 @@ func _soar(delta: float) -> void:
 	var n := s / Track.STEP - track.main.rail
 	var f := Track.dir(h)
 	var r := Track.side(h)
-	var v := move_toward(vel.dot(f), 31.0 if _nitro_on else 22.0, 6.0 * delta)
+	var v := maxf(vel.dot(f), 1.0)
+	var grade := track.slope(s)
+	# Wie ein Segelflugzeug: Sinken macht schnell, Steigen kostet Schwung. climb zählt ab der fallenden Straßenhöhe, sink ab dem Horizont.
+	var sink := climb + grade * v
 	var across := vel.dot(r)
 	if grabbed != "wheel" and not coop.grabbing("wheel"):
 		steer = lerpf(steer, 0.0, 1.0 - exp(-0.45 * delta))
 	var want := steer / MAX_STEER * 21.0 * lift
 	var over := track.main.mark[track.index(s)] == 7
-	var rise := 6.5 * lift if gas > 0.0 else (-8.5 if brake > 0.0 else -1.4 - 3.0 * (1.0 - lift))
-	var close := smoothstep(Track.RAIL_LOW - 34.0, Track.RAIL_LOW - 14.0, n)
+	var gust := Soar.gust(track, s) if over else Vector2.ZERO
+	var rise := -2.7 - 3.0 * (1.0 - lift) - absf(steer) / MAX_STEER * 0.8
+	if gas > 0.0:
+		# Hochziehen: Mit Schwung steigt es kräftig, langsam trägt die Luft kaum noch.
+		rise = (4.6 * smoothstep(12.0, 20.0, v) + maxf(v - 22.0, 0.0) * 0.5) * lift
+	elif brake > 0.0:
+		rise = -10.0
+	rise -= maxf(16.0 - v, 0.0) * 0.5
+	v += (-9.0 * sink / maxf(v, 12.0) - 1.1 * v * v / 625.0 + (7.0 if _nitro_on else (2.6 if gas > 0.0 else 0.0)) + maxf(16.0 - v, 0.0) * 1.2) * delta
+	rise += gust.y - grade * v
+	var close := smoothstep(-34.0, -14.0, n - track.main.past(Track.RAIL_LOW))
 	if close > 0.0 and gas == 0.0 and brake == 0.0:
 		# Vor der Landung zieht es das Auto von selbst auf die Höhe der Straße und zur Mitte.
 		rise = lerpf(rise, clampf((1.5 - fly) * 0.8, -5.0, 1.5 * lift), close)
 	if close > 0.0 and absf(steer) < 0.25:
 		want = lerpf(want, clampf(-lat * 0.9, -7.0, 7.0), close)
-	across = lerpf(across, want, 1.0 - exp(-2.4 * delta))
+	# Erst legt es sich in die Kurve, dann zieht es herum.
+	across = lerpf(across, want + gust.x, 1.0 - exp(-1.7 * delta))
 	if not over:
 		# Über der Straße drüben setzt es auf.
 		rise = -5.0
 	elif fly > 24.0:
 		rise = minf(rise, -1.0)
-	climb = move_toward(climb, rise, 12.0 * delta) if gas > 0.0 or brake > 0.0 or close > 0.0 else lerpf(climb, rise, 1.0 - exp(-0.75 * delta))
+	# Die Nase folgt weich, vor der Landung etwas straffer. So schwingt es durch, statt wie ein Aufzug zu fahren.
+	climb = lerpf(climb, rise, 1.0 - exp(-(2.6 if close > 0.0 or not over else 1.5) * delta))
 	fly += climb * delta
 	vel = f * v + r * across
 	pos += vel * delta
@@ -1891,7 +2015,7 @@ func _soar(delta: float) -> void:
 	rpm = lerpf(rpm, 0.55 + gas * 0.35 if engine_on else 0.0, 1.0 - exp(-5.0 * delta))
 	if over and track.main.mark[track.index(s)] != 7:
 		_touchdown()
-	elif over and fly < -48.0 and not coop.guest:
+	elif over and fly < track.main.deep[track.index(s)] + 10.0 and not coop.guest:
 		_doom = "Du bist ins Tal gestürzt"
 		_fall = 0.9
 	if not over and fly <= 0.0:
@@ -1938,7 +2062,7 @@ func _touchdown() -> void:
 		return
 	fly = maxf(fly, 0.02)
 	lat = clampf(lat, -Track.EDGE + 1.0, Track.EDGE - 1.0)
-	var won := _coins / 3
+	var won := _coins / 2
 	money += won
 	if won > 0:
 		Sfx.play("coin")
@@ -1955,7 +2079,7 @@ func _gather() -> void:
 	var list := track.sky_items()
 	for i in list.size():
 		var o: Dictionary = list[i]
-		if o["kind"] == "coin" and not o["got"] and absf(n - o["n"]) * Track.STEP < 2.5 and Vector2(lat - o["lat"], fly + 0.8 - o["up"]).length() < o["r"] + 1.7:
+		if o["kind"] == "coin" and not o["got"] and absf(n - o["n"]) * Track.STEP < 2.5 and Vector2(lat - o["lat"], fly + 0.8 - o["up"]).length() < o["r"] + 2.2:
 			o["got"] = true
 			_coins += 1
 			Sfx.play("coin", -5.0, 1.0 + (_coins % 4) * 0.12)
@@ -2018,7 +2142,7 @@ func _rails(_delta: float) -> void:
 		if signf(inner) == sgn and absf(inner) < Track.EDGE + 0.5:
 			continue
 		var limit := absf(e.x if sgn < 0.0 else e.y) - 0.95
-		if track.main.wide[i] > 0.0:
+		if track.main.roam(i, sgn) > 0.0:
 			limit = track.main.wide[i] - 1.0
 		var over := lat * sgn - limit
 		if over <= 0.0:
@@ -2047,15 +2171,15 @@ func _rails(_delta: float) -> void:
 			if vel.length() > 2.0 and gear > 0 and forward > 0.0:
 				head = lerp_angle(head, h, clampf(hit * 0.06, 0.02, 0.5))
 			if not coop.guest:
-				_crash(hit * 1.35, Places.RIM.get(track.place_id(i), "das Dickicht" if track.main.dirt[i] > 0.4 or track.main.wide[i] > 0.0 else "die Leitplanke"), -out)
+				_crash(hit * 1.35, Places.RIM.get(track.place_id(i), "das Geländer" if track.main.roam(i, sgn) > 0.0 and not track.peril("view", s, 0.0, 0.0).is_empty() else "das Dickicht" if track.main.dirt[i] > 0.4 or track.main.roam(i, sgn) > 0.0 else "die Leitplanke"), -out)
 
 
 ## Vorderes oder hinteres Ende eines offenen Gebiets: Dort geht es nur auf der Straße weiter, sonst hält das Auto am Rand.
-func _hem(i: int, _sgn: float) -> bool:
+func _hem(i: int, sgn: float) -> bool:
 	for way: int in [-1, 1]:
 		for n in range(1, 4):
 			var q := clampi(i + way * n, 0, track.main.pos.size() - 1)
-			if track.main.wide[q] <= 0.0:
+			if track.main.roam(q, sgn) <= 0.0:
 				continue
 			var edge := (q + (1 if way < 0 else 0)) * Track.STEP + (-0.05 if way < 0 else 0.05)
 			var out := Track.dir(track.heading(s)) * -way
@@ -2072,7 +2196,7 @@ func _hem(i: int, _sgn: float) -> bool:
 
 ## Neben der Straße im offenen Gelände?
 func afield() -> bool:
-	return absf(lat) > Track.EDGE - 0.5 and track.main.wide[track.index(s)] > 0.0 and track.main.place[track.index(s)] != Places.ICE
+	return absf(lat) > Track.EDGE - 0.5 and track.main.roam(track.index(s), signf(lat)) > 0.0 and track.main.place[track.index(s)] != Places.ICE
 
 
 ## Im Gelände zieht es das Auto bergab, und ohne Geländereifen rollt es schwerer. Hängt nur vom Ort ab.
@@ -2086,7 +2210,27 @@ func _slope(delta: float) -> void:
 		vel -= (Track.dir(h) * along + Track.side(h) * across) * 9.8 * 0.30 * delta
 	if setup["wheels"] != "offroad" and setup["ride"] != "high":
 		vel = vel.move_toward(Vector3.ZERO, clampf(vel.length() - 9.0, 0.0, 6.0) * 0.22 * delta)
-	_shake = maxf(_shake, vel.length() * 0.004)
+	_shake = maxf(_shake, vel.length() * (0.0012 if setup["ride"] == "high" else 0.0028))
+
+
+## Der Aufbau folgt dem Boden über Federn. Das verstellbare Fahrwerk schluckt in der hohen Stellung viel mehr. Nur fürs Auge, die Fahrt rechnet ohne.
+func _suspend(floor_y: float, lean: Vector2, delta: float) -> Vector2:
+	var soft: bool = setup["ride"] == "high"
+	if absf(floor_y - _floor) > 1.2 or delta <= 0.0:
+		_hill = floor_y
+		_hill_v = 0.0
+		_floor = floor_y
+		_sag = lean
+		return lean
+	var w := 4.5 if soft else 9.0
+	var climbing := (floor_y - _floor) / delta
+	_floor = floor_y
+	_hill_v += (w * w * (floor_y - _hill) + 1.7 * w * (climbing - _hill_v)) * delta
+	_hill += _hill_v * delta
+	var room := 0.20 if soft else 0.11
+	_hill = clampf(_hill, floor_y - room, floor_y + room)
+	_sag = _sag.lerp(lean, 1.0 - exp(-(4.5 if soft else 9.0) * delta))
+	return _sag
 
 
 ## Wie weit das Auto über die Kante kippt: 0 steht fest, 1 stürzt ab. Hängt nur vom Ort ab, damit es bei allen gleich aussieht.
@@ -2425,6 +2569,18 @@ func drinking() -> bool:
 	return _drink_t > 0.0
 
 
+## Läuft gerade Benzin aus dem Zapfhahn ins Maul, egal wer ihn hält?
+func _fuelling() -> bool:
+	return drinking() and (held.get("kind", "") == "nozzle" or not coop.holder(Coop.NOZZLE).is_empty())
+
+
+## Zapfhahn schräg über dem Maul, die Tülle genau dort, wo der Strahl beginnt.
+func _nozzle_pose() -> Transform3D:
+	var b := Basis.from_euler(Vector3(-0.55, 0, 0))
+	var shake := sin(Time.get_ticks_msec() * 0.011) * 0.003 if drinking() else 0.0
+	return Transform3D(b, Cockpit.SPOUT - b * Vector3(0, 0.062, -0.155) + Vector3(0, shake, 0))
+
+
 func _burn_nitro(delta: float) -> void:
 	if _nitro > 0.0 and setup["nitro"] != "":
 		_nitro_on = true
@@ -2499,7 +2655,7 @@ func _update_items(delta: float) -> void:
 		if it["held"]:
 			for id: String in coop.mates:
 				if id.right(6) == it.get("by", ""):
-					n.position = coop.mates[id]["hand"].position + Vector3(0, 0, -0.05)
+					n.position = coop.mates[id]["hand"].position + _in_hand(it["kind"])
 			continue
 		if it["fly"]:
 			it["t"] += delta / it["time"]
@@ -2532,7 +2688,18 @@ func _update_items(delta: float) -> void:
 				Sfx.play("caw", -2.0, randf_range(0.93, 1.08))
 
 
+## Papier zum Lesen: So weit liegt seine Mitte seitlich und über der Hand, die es an der Ecke hält.
+const PAPER := {"note": Vector2(0.125, 0.165), "photo": Vector2(0.105, 0.195), "map": Vector2(0.20, 0.19)}
+var _paper := 1.0
+
+
 const REST_TURN := {"dog": Vector3(0, 2.6, 0), "radio": Vector3(0, 0.25, 0), "parcel": Vector3(0, 0.2, 0), "note": Vector3(-1.1, 0, 0.1), "ice": Vector3(0, 0.15, 0), "photo": Vector3(-1.1, 0, 0.1), "map": Vector3(-0.9, -0.25, 0)}
+
+
+## Wo etwas in der Hand eines Mitspielers liegt.
+static func _in_hand(kind: String) -> Vector3:
+	var p: Vector2 = PAPER.get(kind, Vector2.ZERO)
+	return Vector3(-p.x, p.y, -0.05)
 
 
 ## Liegt noch im Automaten, auf Tisch, Theke oder Ladefläche. Rechnet jeder für sich, damit in der Fahrt nichts zittert.
@@ -2689,7 +2856,7 @@ func _item_node(kind: String) -> Node3D:
 				l.text = "Okay, du hast mich\ngeschlagen. Ich geb\nmich geschlagen!\nFreddy"
 				l.font = UI.font()
 				l.font_size = 40
-				l.pixel_size = 0.00036
+				l.pixel_size = 0.00031
 				l.outline_size = 0
 				l.modulate = Color(0.22, 0.06, 0.14)
 				l.position.z = 0.0022 * z
@@ -2697,6 +2864,11 @@ func _item_node(kind: String) -> Node3D:
 				node.add_child(l)
 	if not k.verts.is_empty():
 		k.node(node)
+	if kind in ["note", "photo"]:
+		# Groß genug, um es in der Hand zu lesen
+		for c: Node3D in node.get_children():
+			c.scale *= 1.45
+			c.position *= 1.45
 	cargo.add_child(node)
 	return node
 
@@ -2915,7 +3087,7 @@ func _station_hints() -> void:
 
 func _update_glass(delta: float) -> void:
 	var moving := 0.4 + clampf(vel.length() / 20.0, 0.0, 1.0)
-	if track.roofed(s):
+	if track.roofed(s) or _in_garage(1.0):
 		return
 	if weather.kind == "dust":
 		cockpit.totals.y += delta / 45.0 * moving
@@ -2952,7 +3124,6 @@ func _present(delta: float) -> void:
 		tilt = -minf(_fall * 0.5, 0.8)
 	_jump(delta)
 	_high = move_toward(_high, (0.13 if setup["ride"] == "high" else -0.05) if setup["chassis"] != "" else 0.0, delta * 0.25)
-	outside.ride(_high)
 	# Alle vier Räder stehen auf dem Boden: Höhe und Neigung aus den Punkten unter dem Auto.
 	var lean := Vector2.ZERO
 	if track.main.wide[track.index(s)] > 0.0:
@@ -2963,9 +3134,14 @@ func _present(delta: float) -> void:
 		for q: Vector2 in [fore, -fore, wing, -wing]:
 			spots.append(track.ground(s + q.x, lat + q.y))
 		lean = Vector2(atan((spots[0] - spots[1]) / 2.6), atan((spots[2] - spots[3]) / 1.5))
-		_hill = (spots[0] + spots[1]) * 0.5
+		lean = _suspend((spots[0] + spots[1] + spots[2] + spots[3]) * 0.25, lean, delta)
 	else:
 		_hill = 0.0
+		_hill_v = 0.0
+		_floor = 0.0
+		_sag = Vector2.ZERO
+	# Die Räder bleiben am Boden, nur der Aufbau federt.
+	outside.ride(_high + _hill - _floor)
 	body.position = pos + Vector3.UP * (_hop + _high + _hill)
 	_glow = lerpf(_glow, clampf((absf(_slant()) - 0.1) * 4.0, 0.0, 1.0) if setup["drift"] != "" and vel.length() > 6.0 and _fall == 0.0 else 0.0, 1.0 - exp(-7.0 * delta))
 	# In der Werkstatt leuchtet die gewählte Farbe zum Ansehen.
@@ -2981,8 +3157,16 @@ func _present(delta: float) -> void:
 			sway = sin(s * 0.11) * 0.03 * clampf(vel.length() / 10.0, 0.2, 1.4)
 		body.rotation.z = -signf(lat) * _tip() * 0.42 + sway + lean.y
 	if airborne() and _fall == 0.0:
-		body.rotation.x = climb * 0.018
-		body.rotation.z = -vel.dot(Track.side(track.heading(s))) * 0.032 + sin(Time.get_ticks_msec() * 0.0013) * 0.012
+		# Nase und Querlage zeigen, wohin es gleitet. Die Schräglage kommt vor der Kurve, Böen rütteln daran.
+		var along := maxf(vel.dot(Track.dir(track.heading(s))), 8.0)
+		var gust := Soar.gust(track, s)
+		var to := Vector2((climb + track.slope(s) * along) / along * 1.25 + gust.y * 0.012, steer / MAX_STEER * 0.42 + vel.dot(Track.side(track.heading(s))) * 0.010 + gust.x * 0.022)
+		_bank = _bank.lerp(to, 1.0 - exp(-4.5 * delta))
+		body.rotation.x = _bank.x
+		body.rotation.z = -_bank.y
+		_shake = maxf(_shake, minf(absf(gust.y) * 0.035, 0.22))
+	else:
+		_bank = Vector2.ZERO
 	if coop.guest:
 		weather.hour = fposmod(weather.hour, 24.0)
 	if (state != State.PAUSE or coop.hosting or coop.guest) and weather.update(delta, track.biome_at(s), pos, vel, setup["lamps"] != "", coop.guest, track.mist(s), _outlook()):
@@ -3024,15 +3208,17 @@ func _present(delta: float) -> void:
 		rider.update(delta)
 		stages.update(delta)
 		goals.update()
+	_hold_gesture(get_process_delta_time())
 	_hand_and_cursor(inside)
+	coop.join_hearts()
 	_money_view(delta)
 	_pour = maxf(_pour - delta, 0.0)
 	sfx.ambience(delta, state in [State.DRIVE, State.OUT, State.GARAGE], inside, engine_on and _crank <= 0.0 and fuel > 0.0,
-		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "trail": track.main.dirt[track.index(s)] > 0.5 or afield(), "rain": weather.kind in ["rain", "storm"], "gale": airborne() or weather.kind == "dust" and not track.roofed(s), "night": weather.daylight < 0.25, "pour": _pour > 0.0 or (drinking() and (held.get("kind", "") == "nozzle" or not coop.holder(Coop.NOZZLE).is_empty()))})
+		{"speed": vel.length(), "gas": gas, "rpm": rpm, "stones": surface == "gravel", "trail": track.main.dirt[track.index(s)] > 0.5 or afield(), "rain": weather.kind in ["rain", "storm"], "rush": clampf((vel.length() - 14.0) / 16.0, 0.0, 1.3) if airborne() else 0.0, "gale": airborne() or weather.kind == "dust" and not track.roofed(s), "night": weather.daylight < 0.25, "pour": _pour > 0.0 or _fuelling(), "nitro": _nitro_on})
 	var nitro_text := ""
 	if setup["nitro"] != "":
 		nitro_text = "%d s" % ceili(-_nitro) if _nitro < 0.0 else "%d%%" % int(_nitro / 3.0 * 100.0)
-	cockpit.update(delta, {"has_hop": setup["springs"] != "", "hop_text": "%d s" % ceili(_spring) if _spring > 0.0 else "", "has_ride": setup["chassis"] != "", "high": setup["ride"] == "high", "glow": Color(Parts.GLOWS[setup["glow"]], _glow), "steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": _pour, "gas": gas, "brake": brake, "mouth": _mouth_open or coop.mates.values().any(func(m: Dictionary) -> bool: return m["mouth"]),
+	cockpit.update(delta, {"has_hop": setup["springs"] != "", "hop_text": "%d s" % ceili(_spring) if _spring > 0.0 else "", "has_ride": setup["chassis"] != "", "high": setup["ride"] == "high", "glow": Color(Parts.GLOWS[setup["glow"]], _glow), "steer": steer, "lever": _lever_pos, "handbrake": handbrake_on, "pull": _hb_pull, "key": _key_turn, "engine": engine_on, "drink": drinking(), "flow": 1.0 if _fuelling() else _pour, "gas": gas, "brake": brake, "mouth": _mouth_open or coop.mates.values().any(func(m: Dictionary) -> bool: return m["mouth"]),
 		"kmh": vel.length() * 3.6, "fuel": fuel, "gear": _gear_text(), "has_nitro": setup["nitro"] != "", "nitro_text": nitro_text,
 		"radio": sfx.station_name.left(18) if sfx.radio_on else "AUS", "volume": sfx.radio_volume, "damage": damage,
 		"exit_hint": 1.0 if _exit_flash > 0.0 else 0.35, "wipers": setup["wipers"] != "", "light": lerpf(0.3, 1.0, 1.0 - dark)})
@@ -3219,7 +3405,7 @@ func _tools() -> void:
 		var m := coop.holder(Coop.NOZZLE)
 		if not m.is_empty():
 			var h: Hand = m["hand"]
-			_nozzle.global_transform = body.global_transform * Transform3D(h.basis.orthonormalized(), h.position + Vector3(0, 0, -0.04))
+			_nozzle.global_transform = body.global_transform * (_nozzle_pose() if drinking() else Transform3D(h.basis.orthonormalized(), h.position + Vector3(0, 0, -0.04)))
 	var a := frame * Vector3(-0.36, 0.45, 0.45)
 	var b := _nozzle.global_position - _nozzle.global_basis.y.normalized() * 0.1
 	_lay_hose(a, b)
@@ -3366,6 +3552,9 @@ func _hand_and_cursor(inside: bool) -> void:
 				if held.is_empty() and it["kind"] in Jobs.REST and not bay.is_empty() and bay["kind"] == "shop":
 					hint = "Nimm es und leg es auf die Theke" if not it.has("spot") else "Mitnehmen"
 				target = it["node"].position - r[1] * 0.08
+		if rider.aboard() and held.is_empty() and grabbed == "" and hint == "" and _spot_near(rider.face(), 120.0):
+			hint = HINTS["rider"]
+			target = body.to_local(rider.face()) - r[1] * 0.2
 		if wild.hunting() and wild.now["gun"] == "" and held.is_empty() and grabbed == "" and _spot_near(wild.gun_at(), 90.0):
 			hint = "Gewehr nehmen und aus dem Fenster lehnen"
 			news = true
@@ -3408,6 +3597,13 @@ func _hand_and_cursor(inside: bool) -> void:
 			hint = "Schein nehmen" if money > 0 else "Noch kein Geld"
 			target = r[0] + r[1] * 0.62 - cam.global_basis.y * 0.12 + cam.global_basis.x * 0.05
 			hand.target_curl = 0.35
+		if held.is_empty() and grabbed == "" and _over_mouth(r):
+			# Die Hand hält den kippenden Kanister von rechts, sonst verdeckt sie den Strahl.
+			for it in _items:
+				if it["kind"] == "can" and (it.get("feed", 0.0) > 0.0 or it.get("pouring", 0.0) > 0.0):
+					hint = ""
+					hand.target_curl = 0.65
+					target = it["node"].position + Vector3(0.09, -0.06, 0.07)
 		if not held.is_empty():
 			hand.target_curl = 0.65
 			target = r[0] + r[1] * 0.75
@@ -3420,6 +3616,8 @@ func _hand_and_cursor(inside: bool) -> void:
 				hint = "Festhalten" if drinking() else ""
 				target = Cockpit.MOUTH + Vector3(0.0, -0.1, 0.24)
 				basis = Basis(Vector3.RIGHT, -0.5)
+				if held["kind"] == "nozzle":
+					target = _nozzle_pose().origin + Vector3(0, -0.045, 0.07)
 			var slotted: bool = held["kind"] == "bill" and _pump_zone(SLOT, 0.24)
 			if slotted:
 				target = body.to_local(_pump_frame() * (SLOT + Vector3(-0.16, 0.02, 0)))
@@ -3433,10 +3631,14 @@ func _hand_and_cursor(inside: bool) -> void:
 				"nozzle":
 					_nozzle.global_transform = tool_tf
 					if zone:
-						# Die Tülle steckt im Maul.
-						var shake := sin(Time.get_ticks_msec() * 0.011) * 0.006 if drinking() else 0.0
-						_nozzle.global_transform = body.global_transform * Transform3D(Basis(Vector3.RIGHT, -0.12), Cockpit.MOUTH + Vector3(0, -0.055 + shake, 0.17))
+						_nozzle.global_transform = body.global_transform * _nozzle_pose()
 				"item":
+					var paper: Variant = PAPER.get(held["item"]["kind"])
+					if paper != null:
+						# Zettel hält die Hand an der unteren Ecke, die zur Bildmitte abgewandt ist. So bleibt die Schrift frei.
+						var want := 1.0 if mouse.x > get_viewport().get_visible_rect().size.x * 0.5 else -1.0
+						_paper = lerpf(_paper, want, 1.0 - exp(-9.0 * get_process_delta_time()))
+						tool_tf = tool_tf.translated_local(Vector3(-_paper * paper.x, paper.y, 0.0))
 					held["item"]["node"].global_transform = tool_tf
 	else:
 		var hit := _pick_outside(r)
@@ -3655,10 +3857,7 @@ func _jump(delta: float) -> void:
 	jobs.bump(8.0 if far > 22.0 else 3.0)
 	if far > 8.0:
 		tally("jump")
-		if far > 20.0:
-			money += 1
-			Sfx.play("coin")
-		shout("Sprung: %d Meter!" % int(far), "Weiter als 20 Meter, das gibt $1" if far > 20.0 else "")
+		shout("Sprung: %d Meter!" % int(far))
 
 
 ## Mit hohem Tempo haarscharf an einem Auto vorbei: jedes dritte Mal in Folge gibt es Geld.
@@ -3837,7 +4036,7 @@ func _follow(delta: float) -> void:
 		if it.get("by", "") != "":
 			for id: String in coop.mates:
 				if id == it["by"]:
-					at = coop.mates[id]["hand"].position + Vector3(0, 0, -0.05)
+					at = coop.mates[id]["hand"].position + _in_hand(it["kind"])
 		n.position = n.position.lerp(at, k2)
 		n.basis = Basis(n.basis.get_rotation_quaternion().slerp(it["turn"], k2))
 

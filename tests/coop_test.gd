@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings", "_hill", "_wear_told", "aiming", "_bolt", "_recoil", "_leaned"]
+	"_last_uv", "_paper", "_emote_t", "_wheel_from", "_bank", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck", "_look_from", "_looking", "_look_to", "scenic", "_scene_turn", "_scene_goal", "_scene_drag", "_scene_t", "_scene_rest", "_crossed", "_rise", "_drift", "_drift_bank", "_drift_t", "_glow", "_spring", "_high", "fly", "climb", "_coins", "_spread", "_fly_seen", "_doom", "_wings", "_hill", "_wear_told", "aiming", "_bolt", "_recoil", "_leaned", "_hill_v", "_floor", "_sag"]
 
 class Line extends Object:
 	var test: Object
@@ -314,7 +314,7 @@ func _track(a: Track, b: Track, tag: String) -> void:
 	var worst := 0.0
 	for i in range(maxi(n - 200, 1), n):
 		worst = maxf(worst, ((a.main.pos[i] - a.main.pos[i - 1]) - (b.main.pos[i] - b.main.pos[i - 1])).length())
-		if a.main.biome[i] != b.main.biome[i] or a.main.gap[i] != b.main.gap[i] or a.main.roof[i] != b.main.roof[i] or a.main.wide[i] != b.main.wide[i] or absf(a.main.dirt[i] - b.main.dirt[i]) > 0.01 or absf(a.main.lake[i] - b.main.lake[i]) > 0.01:
+		if a.main.biome[i] != b.main.biome[i] or a.main.gap[i] != b.main.gap[i] or a.main.roof[i] != b.main.roof[i] or a.main.wide[i] != b.main.wide[i] or a.main.field[i] != b.main.field[i] or absf(a.main.dirt[i] - b.main.dirt[i]) > 0.01 or absf(a.main.lake[i] - b.main.lake[i]) > 0.01:
 			worst = 99.0
 	# Weit draußen rundet die Lage gröber: bei 200 km liegen zwischen zwei Werten schon 1,6 cm.
 	check(worst < maxf(0.01, n * Track.STEP * 1.5e-7) and absi(a.main.pos.size() - b.main.pos.size()) < 8, tag + "Straße verläuft anders (%.2f, %d statt %d)" % [worst, b.main.pos.size(), a.main.pos.size()])
@@ -469,6 +469,8 @@ func _play() -> void:
 	check(a.engine_on and not a.handbrake_on, "Host hat Schlüssel und Handbremse nicht bekommen")
 	same("Start", 2)
 	gloves(2)
+	_foreign_hands()
+	_gestures()
 	if part >= 2:
 		as_player(2, func(g: Node) -> void: g._on_action("join", "TEST"))
 		run(3.0)
@@ -564,15 +566,24 @@ func _open_land() -> void:
 		a.traffic._special = 99.0
 		a._item_timer = 99.0
 		a.weather._timer = 99.0
+	# Aussichtspunkt: dasselbe Tal bei allen
+	heal()
+	still.call()
+	a.handbrake_on = true
+	as_player(0, func(g: Node) -> void: jumps.view(g))
+	calm(1.5)
+	same("Aussichtspunkt")
+	for g in games:
+		check(g._at_view() and g.track.lookout != null and g.track.lookout.sight == a.track.lookout.sight and g.track._lookout_at == a.track._lookout_at, "Nicht alle sehen dasselbe Tal")
 	for task: String in ["sheep", "fawns", "hunt"]:
 		heal()
 		still.call()
 		a.handbrake_on = true
-		as_player(0, func(g: Node) -> void: jumps.wild(g, task, 46.0, 13.5))
+		as_player(0, func(g: Node) -> void: jumps.wild(g, task, 0.0, 0.0, true))
 		calm(1.5)
 		same("Offenes Gelände " + task)
 		as_player(1, func(g: Node) -> void: g.act("horn"))
-		run(0.8)
+		run(0.8 + delay * 0.01)
 		for g in games:
 			check(not g.wild.now.is_empty() and int(g.wild.now["st"]) == 1, "%s läuft nicht bei allen" % task)
 		if task == "hunt":
@@ -595,10 +606,18 @@ func _open_land() -> void:
 		a.handbrake_on = false
 		slalom = 1.0
 		# Eine Linie ohne Baum und Fels davor
-		for way: float in [16.0, 13.0, 19.0, 11.0, 22.0]:
-			lane = way
-			if a.wild._plan["props"].all(func(q: Dictionary) -> bool: return q["at"].x < 40.0 or q["at"].x > 190.0 or absf(q["at"].y - way) > 5.0):
-				break
+		var at0: Vector2 = a.wild.here()
+		var room := -1.0
+		for way in range(60, 132, 2):
+			var least := 99.0
+			for q: Dictionary in a.wild._plan["props"]:
+				if q["at"].x > at0.x - 6.0 and q["at"].x < at0.x + 90.0:
+					least = minf(least, absf(absf(q["at"].y) - way) - q["size"] * (0.55 if q["kind"] == "rock" else 0.0))
+			if least > room:
+				room = least
+				lane = way * signf(at0.y)
+		as_player(0, func(g: Node) -> void: jumps.to(g, int(g.wild.now["i"]) * Track.STEP + at0.x, lane))
+		calm(1.0)
 		driver = 1
 		pedal = 0
 		run(2.0)
@@ -649,7 +668,7 @@ func _open_land() -> void:
 		g.rider.reset()
 		a.handbrake_on = true)
 	calm(2.5)
-	check(games.all(func(g: Node) -> bool: return not g.rider.now.is_empty() and g.rider.now["kind"] == "map" and g.rider._man.visible), "Anhalterin steht nicht bei allen da")
+	check(games.all(func(g: Node) -> bool: return not g.rider.now.is_empty() and g.rider.now["kind"] == "map" and g.rider._walker.visible), "Anhalterin steht nicht bei allen da")
 	as_player(1, func(g: Node) -> void: g.act("horn"))
 	calm(1.5)
 	for g in games:
@@ -679,7 +698,7 @@ func _flight() -> void:
 	var off := 0.0
 	var high := 0.0
 	var most := 0
-	for n in 300:
+	for n in 420:
 		as_player(0, func(g: Node) -> void:
 			heal()
 			if not g.airborne():
@@ -693,7 +712,7 @@ func _flight() -> void:
 						g.steer = clampf((o["lat"] - g.lat) * 0.25, -2.5, 2.5)
 						g.climb = clampf(o["up"] - g.fly, -6.0, 6.0)
 						break
-				if at > Track.RAIL_LOW - 25 and at < Track.RAIL_LOW:
+				if at > g.track.main.past(Track.RAIL_LOW) - 25 and at < g.track.main.past(Track.RAIL_LOW):
 					g.climb = clampf(1.5 - g.fly, -5.0, 5.0))
 		run(0.1)
 		most = maxi(most, a._coins)
@@ -701,7 +720,7 @@ func _flight() -> void:
 			if a.airborne() and games[i].airborne():
 				off = maxf(off, absf(games[i].lat - a.lat))
 				high = maxf(high, absf(games[i].fly - a.fly))
-		if a.s > (a.track.main.rail + Track.RAIL_LOW + 6) * Track.STEP and a.fly == 0.0:
+		if a.s > (a.track.main.rail + a.track.main.past(Track.RAIL_LOW) + 6) * Track.STEP and a.fly == 0.0:
 			break
 	check(a.state == 2 and a._doom == "" and a.fly == 0.0 and most > 0, "Host kommt nicht über das Tal (%s, %d Münzen)" % [a._doom, most])
 	check(off < 2.0 and high < 2.5, "Gäste fliegen anders als der Host (seitlich %.2f m, hoch %.2f m)" % [off, high])
@@ -735,7 +754,7 @@ func _upgrades() -> void:
 	still.call()
 	as_player(0, func(g: Node) -> void:
 		jumps.straight(g, 4.0)
-		g.setup.merge({"drift": "drift2", "spoiler": "wing2", "springs": "spring1", "chassis": "lift"}, true))
+		g.setup.merge({"drift": "drift2", "spoiler": "wing2", "springs": "spring1", "chassis": "lift", "brakes": "brake2", "sway": "sway2"}, true))
 	a.handbrake_on = true
 	calm(1.5)
 	same("Neue Teile eingebaut")
@@ -785,6 +804,55 @@ func _upgrades() -> void:
 		check(g.setup["ride"] == "high", "Fahrwerk steht nicht bei allen hoch")
 	same("Nach dem Springen")
 	a.handbrake_on = false
+	# Der Gast bremst mit Rennbremsen: bei allen gleich stark
+	heal()
+	still.call()
+	driver = -1
+	pedal = -1
+	as_player(0, func(g: Node) -> void:
+		# Auf Eis, Schnee oder Matsch greifen auch Rennbremsen kaum.
+		for n in 40:
+			jumps.straight(g, 4.0)
+			g._find_surface()
+			var patch: bool = g.track.hazards.any(func(h: Dictionary) -> bool: return h["s"] > g.s - 20.0 and h["s"] < g.s + 60.0)
+			if g.surface in ["dry", "wet"] and not patch and Places.surface(g.track, g.s + 30.0, g.lat) == "":
+				break
+			jumps.to(g, g.s + 150.0, 4.0)
+		g.vel = Track.dir(g.head) * 20.0)
+	run(0.5)
+	b_brake(true)
+	run(1.0)
+	check(a.brake == 1.0 and a.vel.length() < 7.0, "Rennbremsen des Gastes greifen nicht (%.1f m/s, Untergrund %s, Bremse %.1f)" % [a.vel.length(), a.surface, a.brake])
+	b_brake(false)
+	a.handbrake_on = true
+	calm(1.5)
+	same("Nach dem Bremsen")
+	# Bremsdrift: Das Heck steht schon quer, dann tritt ein Gast die Bremse. Der Winkel bleibt bei allen stehen.
+	heal()
+	still.call()
+	a.handbrake_on = false
+	as_player(0, func(g: Node) -> void:
+		jumps.straight(g, 4.0)
+		for n in 40:
+			g._find_surface()
+			if g.surface in ["dry", "wet"] and not g.track.hazards.any(func(h: Dictionary) -> bool: return h["s"] > g.s - 20.0 and h["s"] < g.s + 60.0):
+				break
+			jumps.to(g, g.s + 150.0, 4.0)
+			jumps.straight(g, 4.0)
+		g.vel = Track.dir(g.head) * 17.0
+		g.head += 0.45)
+	b_brake(true)
+	run(0.5)
+	check(absf(a._slant()) > 0.35, "Die Bremse des Gastes hält den Drift nicht (%.2f)" % a._slant())
+	b_brake(false)
+	a.handbrake_on = true
+	calm(1.5)
+	same("Nach dem Bremsdrift")
+	a.handbrake_on = false
+
+
+func b_brake(on: bool) -> void:
+	games[1].grabbed = "brake" if on else ""
 
 
 ## Gleisstrecke: Tunnel, Balance auf dem Aquädukt, Belohnung, Absturz und Weiterfahren
@@ -828,7 +896,7 @@ func _rails() -> void:
 	check(wide < 0.5, "Gäste fahren auf dem Aquädukt neben der Spur des Hosts (%.2f m)" % wide)
 	a.handbrake_on = true
 	calm(1.5)
-	check(a.money == cash + 3, "Belohnung nach dem Aquädukt: %d statt %d" % [a.money, cash + 3])
+	check(a.money == cash, "Das Aquädukt gibt kein Geld mehr: %d statt %d" % [a.money, cash])
 	same("Nach dem Aquädukt")
 	# Absturz: Niemand lenkt gegen.
 	a.handbrake_on = false
@@ -1041,6 +1109,9 @@ func _things() -> void:
 	for k in 60:
 		as_player(1, func(g: Node) -> void: g.act("fuel", [0.5]))
 		run(0.05)
+		if k == 40:
+			for g in games:
+				check(g._fuelling() and g.cockpit._stream.visible, "Benzinstrahl fehlt bei Spieler %d" % (games.find(g) + 1))
 	b.held = {}
 	run(1.0)
 	check(absf(a.fuel - 50.0) < 1.5, "Getankt: %.1f statt 50" % a.fuel)
@@ -1384,7 +1455,7 @@ func _perils() -> void:
 		calm(1.2)
 		same("Ereignis " + what[0])
 		a.handbrake_on = false
-	check("bell_rail" in heard[1] and "avalanche" in heard[1] and "moo" in heard[1] and "wave" in heard[1], "Geräusche der großen Ereignisse fehlen beim Gast %s" % [heard[1]])
+	check(games.all(func(g: Node) -> bool: return g.perils.rang > 0) and "avalanche" in heard[1] and "moo" in heard[1] and "wave" in heard[1], "Geräusche der großen Ereignisse fehlen beim Gast %s" % [heard[1]])
 	# Andenken: Ein Gast nimmt es, alle bekommen es.
 	for g in games:
 		g.save["keeps"] = []
@@ -1405,3 +1476,70 @@ func _perils() -> void:
 		check(g.keeps.size() == 1 and g.save["keeps"].size() == 1 and g.cockpit._keeps.size() == 1 and not g.perils.has_gift(g.bay), "Andenken fehlt bei jemandem %s %s" % [g.keeps, g.save["keeps"]])
 	same("Andenken")
 	a.handbrake_on = false
+
+
+## Die Hand des anderen scheint nicht durch Wände und fehlt, wenn man das Auto von draußen sieht.
+func _foreign_hands() -> void:
+	as_player(0, func(g: Node) -> void:
+		var inside: bool = g.cockpit.visible
+		for m: Dictionary in g.coop.mates.values():
+			check(m["hand"].reach == 1.0 and g.hand.reach < 1.0, "Fremde Hand scheint durch Wände")
+			m["shown"] = true
+			for out: bool in [false, true]:
+				for cabin: bool in [false, true]:
+					m["out"] = out
+					g.cockpit.visible = cabin
+					g.coop.show_mate(m)
+					check(m["hand"].visible == (out or cabin), "Fremde Hand falsch zu sehen (draußen %s, Innenraum %s)" % [out, cabin])
+			m["out"] = false
+		g.cockpit.visible = inside)
+	run(0.3, 2)
+
+
+## Gestenrad: halten, zeigen, loslassen. Der andere sieht die Geste, und nach ein paar Sekunden ist sie vorbei.
+func _gestures() -> void:
+	var click := func(g: Node, at: Vector2, down: bool) -> void:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_MIDDLE
+		e.pressed = down
+		e.position = at
+		g._input(e)
+	var mid := Vector2(600, 400)
+	for n in range(1, Hand.EMOTES.size()):
+		as_player(1, func(g: Node) -> void:
+			g._drop()
+			click.call(g, mid, true)
+			check(g.ui.wheel.visible, "Gestenrad geht nicht auf")
+			var e := InputEventMouseMotion.new()
+			e.position = mid + EmoteWheel._way(n - 1) * 90.0
+			g._input(e)
+			click.call(g, e.position, false)
+			check(not g.ui.wheel.visible and g.hand.emote == n, "Geste %d nicht gewählt (%d)" % [n, g.hand.emote]))
+		run(0.4, 2)
+		var seen: Array = games[0].coop.mates.values().map(func(m: Dictionary) -> int: return m["hand"].emote)
+		check(seen == [n], "Host sieht Geste %s statt %d" % [seen, n])
+	as_player(1, func(g: Node) -> void:
+		g.hand.emote = 0
+		click.call(g, mid, true)
+		click.call(g, mid + Vector2(5, 5), false)
+		check(g.hand.emote == 0, "In der Mitte loslassen bricht nicht ab")
+		g.hand.emote = 1
+		g._emote_t = 0.1
+		for n in 20:
+			g._hold_gesture(1.0 / 60.0)
+		check(g.hand.emote == 0, "Die Geste endet nicht"))
+	# Zwei halbe Herzen nah beieinander werden überall ein ganzes, auseinander wieder zwei halbe.
+	for near: bool in [true, false]:
+		for g: Node in [games[0], games[1]]:
+			for m: Dictionary in g.coop.mates.values():
+				m["hand"].visible = true
+				m["hand"].emote = Hand.HEART
+				m["hand"].position = Vector3(0.2, 1.0, -0.4)
+			g.hand.visible = true
+			g.hand.emote = Hand.HEART
+			g.hand.position = Vector3(0.0 if near else -0.9, 1.0, -0.4)
+			g.coop.join_hearts()
+			for m: Dictionary in g.coop.mates.values():
+				check(g.hand.joined == near and m["hand"].joined == near and (not near or g.hand.mirror != m["hand"].mirror), "Ganzes Herz falsch (nah %s)" % near)
+			g.hand.emote = 0
+	run(0.5, 2)

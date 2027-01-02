@@ -95,6 +95,14 @@ func _run() -> void:
 				check(g.handbrake_on and gap > 0.6 and gap < 1.1 and g.vel.length() < 0.05 and g.damage.max() == 0 and g._in_garage(), tag + ": Abstand zur Bank %.2f, Handbremse %s" % [gap, g.handbrake_on])
 				if speed < 12.0:
 					check(hardest < 36.0, tag + ": bremst zu hart, %.0f" % hardest)
+				# Drinnen bleibt die Scheibe, wie sie war.
+				var sky: String = g.weather.kind
+				var glass: Vector3 = g.cockpit.totals
+				for kind: String in ["rain", "snow", "dust"]:
+					g.weather.kind = kind
+					g._update_glass(1.0)
+				check(g.cockpit.totals == glass, tag + ": Scheibe wird drinnen schmutzig")
+				g.weather.kind = sky
 				# Die Handbremse muss sich danach lösen lassen, und hinaus geht es ungehindert.
 				g.act("handbrake", [0.0])
 				run(0.4)

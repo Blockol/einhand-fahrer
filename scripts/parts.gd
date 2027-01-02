@@ -9,6 +9,8 @@ const ITEMS := {
 	"wipers": {"slot": "wipers", "view": 0, "cat": "Scheibe", "name": "Scheibenwischer", "price": 4, "text": "Wischen Regen, Schnee und Schlamm von allein weg.", "stats": [["Hand frei", "ja"]]},
 	"plow": {"slot": "plow", "view": 0, "cat": "Front", "name": "Schneeschaufel", "price": 6, "unlock": 6, "text": "Schiebt tiefen Schnee einfach von der Straße.", "stats": [["Tiefschnee", "kein Problem"]]},
 	"ram": {"slot": "plow", "view": 0, "cat": "Front", "name": "Kuhfänger", "price": 6, "text": "Dicke Stahlrohre vor dem Kühler. Von einem Aufprall kommt weniger an.", "stats": [["Aufprall von vorn", "-35%"]]},
+	"brake1": {"slot": "brakes", "view": 0, "cat": "Bremsen", "name": "Sportbremsen", "price": 5, "text": "Gelochte Scheiben und frische Beläge. Der Wagen steht deutlich früher.", "stats": [["Bremskraft", "+35%"]]},
+	"brake2": {"slot": "brakes", "view": 0, "after": "brake1", "cat": "Bremsen", "name": "Rennbremsen", "price": 8, "text": "Große Scheiben mit roten Zangen. Ein Tritt, und du stehst.", "stats": [["Bremskraft", "+70%"]]},
 	"airhorn": {"slot": "horn", "view": 1, "cat": "Dach", "name": "Zughupe", "price": 4, "text": "So laut, dass auch Betrunkene und Geisterfahrer wieder in ihre Spur finden.", "stats": [["Reichweite", "doppelt"], ["Gegenverkehr", "weicht aus"]]},
 	"tank": {"slot": "tank", "view": 2, "cat": "Heck", "name": "Zusatztank", "price": 7, "text": "Ein zweites Fass am Heck. Der Tank hält deutlich länger.", "stats": [["Verbrauch", "-35%"]]},
 	"skid": {"slot": "skid", "view": 1, "cat": "Unterboden", "name": "Unterfahrschutz", "price": 4, "text": "Eine Stahlplatte vor den Achsen. Kies kann den Rädern nichts mehr anhaben.", "stats": [["Radschäden durch Kies", "keine"]]},
@@ -18,13 +20,15 @@ const ITEMS := {
 	"spikes": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Stachelräder", "price": 5, "text": "Stahlspitzen, die sich ins Eis beißen. Rollen aber schwer.", "stats": [["Eis und Schnee", "viel Griff"], ["Verbrauch", "+35%"]], "acc": 1.0, "top": 1.0, "fuel": 1.35},
 	"slicks": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Renn-Slicks", "price": 6, "text": "Kleben auf trockener Straße. Bei Nässe oder Eis hoffnungslos.", "stats": [["Trockengriff", "+25%"], ["Beschleunigung", "+10%"], ["Regen, Eis, Schlamm", "schlecht"]], "acc": 1.1, "top": 1.0, "fuel": 1.0},
 	"nitro": {"slot": "nitro", "view": 2, "cat": "Heck", "name": "Nitro-Rakete", "price": 10, "unlock": 8, "text": "Eine Rakete am Heck. Roten Knopf unter der Frontscheibe halten.", "stats": [["Schub", "3 s"], ["Lädt in", "60 s"]]},
-	"drift1": {"slot": "drift", "view": 1, "cat": "Unterboden", "name": "Driftfahrwerk", "price": 7, "text": "Stark einlenken, und das Heck kommt herum. Lange Drifts bringen Geld. Unter dem Auto leuchtet es dabei blau.", "stats": [["Driftwinkel", "bis 30°"], ["Je 100 m Drift", "$1"]]},
+	"drift1": {"slot": "drift", "view": 1, "cat": "Unterboden", "name": "Driftfahrwerk", "price": 7, "text": "Stark einlenken, und das Heck kommt herum. Im Drift bremsen zieht die Kurve enger. Lange Drifts bringen Geld.", "stats": [["Driftwinkel", "bis 30°"], ["Je 100 m Drift", "$1"]]},
 	"drift2": {"slot": "drift", "view": 1, "after": "drift1", "cat": "Unterboden", "name": "Driftfahrwerk II", "price": 10, "text": "Mehr Winkel, weniger Tempoverlust. Die Farbe der Unterbodenbeleuchtung suchst du dir aus.", "stats": [["Driftwinkel", "bis 40°"], ["Tempoverlust", "-50%"], ["Je 70 m Drift", "$1"]]},
 	"wing1": {"slot": "spoiler", "view": 2, "cat": "Heck", "name": "Mini-Spoiler", "price": 5, "text": "Dicht hinter einem anderen Auto zieht dich der Windschatten mit.", "stats": [["Im Windschatten", "+12% Tempo"]]},
 	"wing2": {"slot": "spoiler", "view": 2, "after": "wing1", "cat": "Heck", "name": "Mini-Spoiler II", "price": 8, "text": "Greift schon auf größeren Abstand. Der Schwung hält beim Überholen noch eine Weile an.", "stats": [["Im Windschatten", "+18% Tempo"], ["Reichweite", "+50%"], ["Schwung danach", "3 s"]]},
 	"spring1": {"slot": "springs", "view": 2, "cat": "Unterboden", "name": "Sprungfedern", "price": 8, "text": "Gelber Knopf unter der Frontscheibe: Das Auto hüpft über Felsen, Kühe und Schlamm.", "stats": [["Höhe", "1,4 m"], ["Lädt in", "9 s"]]},
 	"spring2": {"slot": "springs", "view": 2, "after": "spring1", "cat": "Unterboden", "name": "Sprungfedern II", "price": 11, "text": "Hoch genug für ein ganzes Auto.", "stats": [["Höhe", "2,2 m"], ["Lädt in", "6 s"]]},
 	"lift": {"slot": "chassis", "view": 1, "cat": "Fahrwerk", "name": "Verstellbares Fahrwerk", "price": 18, "text": "Der Kippschalter unter der Frontscheibe stellt um: tief für die Straße, hoch fürs Gelände.", "stats": [["Tief: Kurvenhalt", "+10%"], ["Tief: Tempo", "+4%"], ["Hoch: Schlamm, Kies, Schnee", "kein Problem"], ["Hoch: Kurvenhalt", "-12%"]]},
+	"sway1": {"slot": "sway", "view": 2, "cat": "Handling", "name": "Stabilisatoren", "price": 7, "text": "Das Auto neigt sich weniger und bleibt in Kurven auf der Linie.", "stats": [["Kurvenhalt", "+12%"], ["Ausbrechen", "fängt sich schneller"]]},
+	"sway2": {"slot": "sway", "view": 2, "after": "sway1", "cat": "Handling", "name": "Rennlenkung", "price": 12, "text": "Dicke Stabilisatoren und eine direkte Lenkung. Auch bei vollem Tempo macht der Wagen, was du willst.", "stats": [["Kurvenhalt", "+24%"], ["Lenkung bei Tempo", "direkter"], ["Ausbrechen", "fast nie"]]},
 	"wings": {"slot": "wings", "view": 2, "cat": "Dach", "name": "Klappflügel", "price": 16, "text": "Abzweigungen zur Flugstrecke tauchen auf. Dort endet die Straße, und das Auto gleitet über das Tal.", "stats": [["Lenkrad", "Richtung"], ["Gas / Bremse", "steigen / sinken"], ["Je 3 Münzen", "$1"]]},
 	"fresh": {"slot": "fresh", "view": 3, "cat": "Räder", "name": "Frische Reifen", "price": 3, "text": "Reifen fahren sich ab, beim Driften und auf Kies schneller. Blanke Reifen halten in Kurven schlechter.", "stats": [["Kurvenhalt", "wie neu"]]},
 	"teal": {"slot": "paint", "view": 3, "cat": "Lack", "name": "Altes Türkis", "price": 0, "text": "So stand er beim Händler. Seit dreißig Jahren.", "stats": []},
@@ -39,6 +43,10 @@ const ITEMS := {
 const PAINTS := {"teal": Color(0.68, 0.755, 0.72), "cherry": Color(0.62, 0.10, 0.08), "night": Color(0.10, 0.15, 0.30), "mustard": Color(0.84, 0.62, 0.14), "blossom": Color(0.93, 0.62, 0.68)}
 const GLOWS := {"blue": Color(0.12, 0.45, 1.0), "violet": Color(0.65, 0.15, 1.0), "green": Color(0.15, 1.0, 0.35), "red": Color(1.0, 0.12, 0.10), "gold": Color(1.0, 0.62, 0.10)}
 const TICKET_PRICE := 5
+## Bremskraft je Ausbaustufe.
+## Handling: wie viele Stufen verbaut sind.
+const SWAY := {"": 0.0, "sway1": 1.0, "sway2": 2.0}
+const BRAKES := {"": 1.0, "brake1": 1.35, "brake2": 1.7}
 
 ## Griff je Untergrund und Radsatz.
 const GRIP := {
@@ -53,7 +61,7 @@ const GRIP := {
 
 
 static func default_setup() -> Dictionary:
-	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "wings": "", "glow": "blue", "ride": "", "fresh": "", "paint": "teal", "hang": "", "dash": "", "string": ""}
+	return {"car": "wagon", "engine": "i4", "wheels": "stock", "wipers": "", "plow": "", "lamps": "", "nitro": "", "horn": "", "tank": "", "skid": "", "drift": "", "spoiler": "", "springs": "", "chassis": "", "brakes": "", "sway": "", "wings": "", "glow": "blue", "ride": "", "fresh": "", "paint": "teal", "hang": "", "dash": "", "string": ""}
 
 
 ## Je Ausbaureihe ist nur die nächste Stufe zu sehen, am Ende die letzte.
@@ -252,6 +260,25 @@ static func _model(id: String) -> ArrayMesh:
 			k.use(Kit.METAL, 0.4, 0.01).box(Vector3.ZERO, Vector3(0.34, 0.16, 0.9), steel)
 		"wing_l", "wing_r":
 			_wing(k, Transform3D.IDENTITY, -1.0 if id == "wing_l" else 1.0)
+		"sway1", "sway2":
+			# Gebogener Stab quer unter dem Heck mit Koppelstangen, an Stufe II rot und dicker
+			var thick := 0.022 if id == "sway1" else 0.032
+			var paint := Color(0.78, 0.60, 0.12) if id == "sway1" else Color(0.72, 0.10, 0.07)
+			k.use(Kit.PAINT, 0.15, 0.004).tube(PackedVector3Array([Vector3(-0.48, 0.02, -0.22), Vector3(-0.44, 0, -0.04), Vector3(-0.34, 0, 0), Vector3(0.34, 0, 0), Vector3(0.44, 0, -0.04), Vector3(0.48, 0.02, -0.22)]), PackedFloat32Array([thick, thick, thick, thick, thick, thick]), paint, 12)
+			for x: float in [-1.0, 1.0]:
+				k.use(Kit.METAL, 0.3, 0.006).box(Vector3(x * 0.24, 0.02, 0), Vector3(0.07, 0.08, 0.09), steel)
+				k.rod(Vector3(x * 0.48, 0.02, -0.22), Vector3(x * 0.48, 0.20, -0.22), 0.014, bright, 8)
+		"brake1", "brake2":
+			# Zwei gelochte Scheiben mit Zange an einer Achse
+			var big := 0.15 if id == "brake1" else 0.185
+			for x: float in [-0.46, 0.46]:
+				k.use(Kit.METAL, 0.15, 0.004).cyl(Vector3(x, 0, 0), big, big, 0.03, 28, bright, Vector3(0, 0, PI / 2))
+				k.cyl(Vector3(x, 0, 0), big * 0.48, big * 0.48, 0.07, 18, steel, Vector3(0, 0, PI / 2))
+				for n in 12:
+					var a := TAU * n / 12.0
+					k.cyl(Vector3(x, sin(a) * big * 0.76, cos(a) * big * 0.76), 0.011, 0.011, 0.034, 8, Cars.DARK, Vector3(0, 0, PI / 2))
+				k.use(Kit.PAINT, 0.15, 0.01).box(Vector3(x, big * 0.62, -big * 0.62), Vector3(0.09, 0.09, 0.15), Color(0.20, 0.21, 0.23) if id == "brake1" else Color(0.72, 0.10, 0.07), Vector3(PI / 4, 0, 0))
+			k.use(Kit.METAL, 0.4, 0.008).rod(Vector3(-0.46, 0, 0), Vector3(0.46, 0, 0), 0.028, steel, 10)
 		"lift":
 			for x: float in [-0.3, 0.3]:
 				k.use(Kit.METAL, 0.3, 0.008).cyl(Vector3(x, -0.12, 0), 0.055, 0.055, 0.28, 14, Color(0.72, 0.50, 0.08))

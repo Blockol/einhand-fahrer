@@ -20,6 +20,8 @@ const SAND := Color(0.80, 0.60, 0.38)
 const FOAM := Color(0.90, 0.94, 0.93)
 
 var game: Node
+## Auf dem Aquädukt schon vor dem Tempo gewarnt?
+var _warned := false
 static var _puff: ShaderMaterial
 static var _swell: ShaderMaterial
 static var _wave_mesh: ArrayMesh
@@ -127,7 +129,42 @@ func _hidden(id: String, make: Callable) -> MeshInstance3D:
 	return m
 
 
+## Laufende Geräusche eines Zuges: [Abspieler, Lautstärke, Ort der Gleise]. Jeder hört sie nach dem eigenen Abstand.
+var _noises: Array = []
+## So viele Zuggeräusche hat man gehört.
+var rang := 0
+
+
+func _noise(sound: String, db: float, at: float) -> void:
+	rang += 1
+	var p: AudioStreamPlayer = game.sfx.local(sound, db)
+	if p:
+		_noises.append([p, p.volume_db, at])
+		p.volume_db += fade(at - game.s)
+
+
+## Wie viel leiser es in dieser Entfernung ist. Vor den Gleisen hört man den Zug weit, dahinter nur noch kurz.
+static func fade(ahead: float) -> float:
+	return -maxf(ahead - 40.0, 0.0) * 0.07 if ahead > 0.0 else -maxf(-ahead - 12.0, 0.0) * 0.75
+
+
+func _hear() -> void:
+	for n: Array in _noises.duplicate():
+		if not is_instance_valid(n[0]) or n[0].is_queued_for_deletion():
+			_noises.erase(n)
+			continue
+		var far := fade(n[2] - game.s)
+		n[0].volume_db = n[1] + far
+		if far < -45.0:
+			n[0].queue_free()
+			_noises.erase(n)
+
+
 func reset() -> void:
+	for n: Array in _noises:
+		if is_instance_valid(n[0]):
+			n[0].queue_free()
+	_noises.clear()
 	for n: Node3D in _built.values():
 		n.queue_free()
 	_built.clear()
@@ -217,6 +254,17 @@ func sway(delta: float) -> void:
 		var v: float = game.vel.length()
 		var push := sin(s * 0.043) * sin(s * 0.0171 + 1.0) * 0.50 * clampf(v / 6.0, 0.0, 1.0)
 		push += sin(s * 0.19) * clampf((v - 15.0) * 0.13, 0.0, 1.6)
+		# Ab etwa 65 km/h verlieren die Räder auf den Schienen den Halt: Der Wagen schlingert, je schneller, desto wilder.
+		var wild := clampf((v - 18.0) / 9.0, 0.0, 1.8)
+		if wild > 0.0 and t.main.mark[i] == 5:
+			push += sin(s * 0.071 + 0.6) * wild * 2.6
+			game.head += sin(s * 0.118 + 2.0) * wild * 0.34 * delta
+			game._shake = maxf(game._shake, wild * 0.35)
+			if wild > 0.25 and not _warned:
+				_warned = true
+				game.shout("Zu schnell!", "Auf den Schienen verlierst du den Halt, runter vom Gas")
+		elif v < 16.0:
+			_warned = false
 		game.pos += Track.side(t.heading(s)) * push * delta
 	var shove := Places.push(t, s, game.vel.length())
 	if shove != 0.0:
@@ -250,6 +298,7 @@ func solids() -> Array:
 func update(delta: float) -> void:
 	var t: Track = game.track
 	var s: float = game.s
+	_hear()
 	var seen := {}
 	var alive := {}
 	_cloud.visible = false
@@ -336,13 +385,13 @@ func _rail(p: Dictionary, at: float, delta: float) -> void:
 	var v: float = game.vel.length()
 	if _host() and p["t"] <= 0.0 and ahead > 24.0 and v > 1.0 and ahead < 48.0 + v * 4.3 and _live():
 		p["t"] = 0.001
-		Sfx.play("bell_rail", -4.0)
 		game.shout("Ein Zug kommt!", "Warte vor der Schranke, oder schaffst du es noch?", true)
 	var t: float = p["t"]
-	for n: Array in [["horn_a", 3.4, "trainhorn", -5.0], ["horn_b", 6.0, "trainhorn", 0.0], ["roll", 5.2, "train", 2.0]]:
+	for n: Array in [["bell", 0.0, "bell_rail", -4.0], ["horn_a", 3.4, "trainhorn", -5.0], ["horn_b", 6.0, "trainhorn", 0.0], ["roll", 5.2, "train", 2.0]]:
 		if t > n[1] and t < n[1] + 1.0 and not p.has(n[0]):
 			p[n[0]] = true
-			game.sfx.local(n[2], n[3])
+			if ahead > -45.0:
+				_noise(n[2], n[3], at)
 	var shut := gate(t)
 	var arms: Array = home.get_meta("arms")
 	for n in 2:
@@ -753,7 +802,7 @@ func _surge(p: Dictionary, at: float) -> void:
 	var track: Track = game.track
 	var ahead: float = at - game.s
 	var v: float = game.vel.length()
-	if _host() and p["t"] <= 0.0 and v > 6.0 and ahead > 2.0 and ahead < 3.0 + v * WAVE_HIT and _live():
+	if _host() and p["t"] <= 0.0 and v > 6.0 and ahead > 2.0 and ahead < 3.0 + v * WAVE_HIT and not game.airborne() and _live():
 		p["t"] = 0.001
 		Sfx.play("wave", 2.0)
 	var t: float = p["t"]

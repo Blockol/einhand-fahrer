@@ -20,6 +20,7 @@ const TYPES := {
 
 static var _cache := {}
 static var _halo: StandardMaterial3D
+static var _lamp: ShaderMaterial
 
 
 ## Weicher Lichthof um Scheinwerfer und Rücklichter, stärker bei Nacht und Nebel.
@@ -48,9 +49,36 @@ static func halo() -> StandardMaterial3D:
 
 static func night(dark: float, fog: float) -> void:
 	halo().albedo_color.a = clampf(dark * 0.85 + fog * 14.0 - 0.04, 0.0, 1.0)
+	lamp().set_shader_parameter("power", halo().albedo_color.a)
 
 
 ## facing: -1 strahlt nach vorn, 1 nach hinten.
+static func lamp_quads(m: ArrayMesh, spots: Array) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for s: Array in spots:
+		for c: Vector2 in [Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(1, 0)]:
+			st.set_color((s[2] as Color).srgb_to_linear())
+			st.set_uv(c)
+			st.set_uv2(Vector2(s[1], 0))
+			st.set_normal(Vector3(0, 0, s[3]))
+			# Die Ecken spreizt erst der Shader. Ein wenig Ausdehnung braucht es trotzdem, damit das Netz nicht aus dem Bild fällt.
+			st.add_vertex(s[0])
+	st.commit(m)
+	m.custom_aabb = m.get_aabb().grow(1.2)
+	m.surface_set_material(m.get_surface_count() - 1, lamp())
+
+
+## Derselbe Hof für Lampen, immer dem Betrachter zugewandt.
+static func lamp() -> ShaderMaterial:
+	if _lamp == null:
+		_lamp = ShaderMaterial.new()
+		_lamp.shader = load("res://shaders/halo.gdshader")
+		_lamp.set_shader_parameter("tex", halo().albedo_texture)
+	return _lamp
+
+
+## Flach liegender Lichtschein, etwa unter dem Auto.
 static func glow_quads(m: ArrayMesh, spots: Array) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -78,7 +106,7 @@ static func traffic(type: String, variant: int) -> ArrayMesh:
 		var half: Vector2 = TYPES[type]["half"]
 		var y: float = {"hatch": 0.62, "sedan": 0.6, "suv": 0.82, "police": 0.62, "pickup": 0.8, "monster": 1.55}.get(type, 0.8)
 		var x := minf(half.x, 1.2) - 0.27
-		glow_quads(m, [
+		lamp_quads(m, [
 			[Vector3(-x, y, -half.y - 0.14), 1.15, Color(1.0, 0.92, 0.72), -1.0], [Vector3(x, y, -half.y - 0.14), 1.15, Color(1.0, 0.92, 0.72), -1.0],
 			[Vector3(-x, y, half.y + 0.14), 0.75, Color(1.0, 0.12, 0.06), 1.0], [Vector3(x, y, half.y + 0.14), 0.75, Color(1.0, 0.12, 0.06), 1.0]])
 		_cache[key] = m

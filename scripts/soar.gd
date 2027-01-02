@@ -4,6 +4,8 @@ extends Node3D
 ## damit es bei allen Spielern gleich ist.
 
 const GOLD := Color(0.86, 0.56, 0.08)
+## Abschnitte der Münzlinie.
+const LEGS := 7
 ## Abmessungen des Autos in der Luft beim Streifen von Hindernissen.
 const BODY := 1.5
 
@@ -20,17 +22,20 @@ static func plan(luck: int) -> Array:
 	var line: Array[Vector3] = [Vector3(Track.RAIL_HIGH + 4, 0.0, 0.5)]
 	var lat := 0.0
 	var up := 0.0
-	for k in 6:
-		lat = clampf(lat + (1.0 if rng.randf() < 0.5 - lat * 0.03 else -1.0) * rng.randf_range(5.0, 11.0), -18.0, 18.0)
-		up = clampf(up + rng.randf_range(-7.0, 5.0), -17.0, 9.0)
-		if k == 5:
+	for k in LEGS:
+		lat = clampf(lat + (1.0 if rng.randf() < 0.5 - lat * 0.03 else -1.0) * rng.randf_range(4.5, 9.5), -18.0, 18.0)
+		# Aus eigener Kraft steigt das Auto kaum: Die Linie fällt in Schwüngen und steigt nur sanft.
+		up = clampf(up + rng.randf_range(-6.0, 4.0), -7.0, 9.0)
+		if k == LEGS - 2:
+			up = maxf(up, -2.0)
+		if k == LEGS - 1:
 			lat *= 0.35
 			up = 2.0
-		line.append(Vector3(Track.RAIL_HIGH + 17 + k * 16, lat, up))
+		line.append(Vector3(Track.RAIL_HIGH + 17 + k * 20, lat, up))
 	var out: Array = []
 	for k in range(1, line.size()):
-		for c in 4:
-			var p := line[k - 1].lerp(line[k], 0.55 + c * 0.15)
+		for c in 2 + k % 2:
+			var p := line[k - 1].lerp(line[k], 0.62 + c * 0.17)
 			out.append({"n": p.x, "lat": p.y, "up": p.z, "kind": "coin", "r": 1.9, "got": false})
 	for k in range(2, line.size()):
 		# Neben der Linie der Münzen steht immer etwas. Wer ihr folgt, kommt knapp vorbei.
@@ -42,7 +47,7 @@ static func plan(luck: int) -> Array:
 		else:
 			out.append({"n": p.x, "lat": p.y + way * rng.randf_range(9.5, 12.0), "up": p.z + 1.0, "kind": "balloon", "r": 5.0, "got": false})
 	# Weiter draußen noch ein paar Felsnadeln, nur wer weit abkommt, trifft sie.
-	for k in 7:
+	for k in 10:
 		out.append({"n": Track.RAIL_HIGH + 12.0 + k * 13.0, "lat": (26.0 + rng.randf() * 9.0) * (1.0 if k % 2 else -1.0), "up": rng.randf_range(-22.0, 14.0), "kind": "rock", "r": rng.randf_range(3.5, 5.5), "got": false})
 	return out
 
@@ -64,6 +69,21 @@ static func push(o: Dictionary, n: float, lat: float, up: float) -> float:
 	wide = wide * sqrt(maxf(1.0 - pow(along / (r + 1.5), 2.0), 0.0)) + BODY
 	var off: float = lat - o["lat"]
 	return (wide - absf(off)) * (1.0 if off >= 0.0 else -1.0) if absf(off) < wide else 0.0
+
+
+## Böen über dem Tal: x drückt zur Seite, y hebt oder senkt, in m/s. Hängt nur vom Ort ab, damit es bei allen gleich ist.
+## Nach dem Absprung und vor der Landung ist die Luft ruhig.
+static func gust(t: Track, s: float) -> Vector2:
+	var n := s / Track.STEP - t.main.rail
+	var on := smoothstep(Track.RAIL_HIGH + 4.0, Track.RAIL_HIGH + 16.0, n) * (1.0 - smoothstep(-34.0, -18.0, n - t.main.past(Track.RAIL_LOW)))
+	if on <= 0.0:
+		return Vector2.ZERO
+	var at := t.main.rail * 1.7
+	# Ruhige Strecken wechseln mit ruppigen: lange Auf- und Abwinde, darüber kurzes Rütteln.
+	var rough := 0.35 + 0.65 * smoothstep(-0.2, 0.7, sin(s * 0.031 + at * 2.0))
+	var up := sin(s * 0.043 + at) * 2.6 + (sin(s * 0.17 + at) + sin(s * 0.29 + at * 3.0)) * 2.2 * rough
+	var out := sin(s * 0.036 + at * 1.3) * 2.4 + sin(s * 0.13 + at * 2.3) * 3.4 * rough
+	return Vector2(out, up) * on
 
 
 func setup(track: Track, list: Array) -> void:

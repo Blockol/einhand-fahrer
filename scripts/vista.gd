@@ -3,11 +3,13 @@ extends Node3D
 ## Das Tal unter dem Aquädukt: Fluss, Wald, Dörfer, ferne Berge und ein paar Ballons. Nur zum Ansehen, niemand fährt hier.
 ## Eigene Achsen: vorn (-z) liegt die andere Talseite, x zeigt quer dazu den Fluss entlang.
 
-const LONG := (Track.RAIL_LOW - Track.RAIL_HIGH) * Track.STEP
 const CELL := 24.0
 const COLS := 66
 const ROWS := 52
 
+## Von Kante zu Kante, und wie viel tiefer die andere Talseite liegt.
+var long := (Track.RAIL_LOW - Track.RAIL_HIGH) * Track.STEP
+var drop := 0.0
 var _track: Track
 var _biome := 0
 var _noise: FastNoiseLite
@@ -59,15 +61,15 @@ func finish() -> void:
 ## Talseite: 0 mitten im Tal, 1 oben auf der Hochfläche.
 func _wall(x: float, z: float) -> float:
 	var bend := sin(x / 240.0) * 80.0 * smoothstep(120.0, 420.0, absf(x))
-	var off := absf(-z - LONG * 0.5 - bend)
+	var off := absf(-z - long * 0.5 - bend)
 	# Direkt am Aquädukt steht schon die Steilwand der Strecke, daneben läuft der Hang flacher aus.
-	var wide := lerpf(LONG * 0.5 + 8.0, LONG * 0.5 - 70.0, smoothstep(50.0, 190.0, absf(x)))
-	wide += _noise.get_noise_2d(x * 1.6, signf(-z - LONG * 0.5) * 700.0) * 26.0 * smoothstep(40.0, 90.0, absf(x))
+	var wide := lerpf(long * 0.5 + 8.0, long * 0.5 - 70.0, smoothstep(50.0, 190.0, absf(x)))
+	wide += _noise.get_noise_2d(x * 1.6, signf(-z - long * 0.5) * 700.0) * 26.0 * smoothstep(40.0, 90.0, absf(x))
 	return smoothstep(wide, wide + lerpf(24.0, 130.0, smoothstep(50.0, 260.0, absf(x))), off)
 
 
 func _stream(x: float) -> float:
-	return -LONG * 0.5 + 40.0 + sin(x / 95.0) * 34.0 + sin(x / 41.0) * 9.0
+	return -long * 0.5 + 40.0 + sin(x / 95.0) * 34.0 + sin(x / 41.0) * 9.0
 
 
 func height(x: float, z: float) -> float:
@@ -79,8 +81,9 @@ func height(x: float, z: float) -> float:
 	# Nahe der Strecke bleibt die Hochfläche unter der Straße, weiter draußen türmen sich Berge.
 	var far := smoothstep(190.0, 430.0, absf(x))
 	var top := -16.0 + n * 8.0 + far * (34.0 + absf(n) * 90.0 + fine * 20.0)
+	top -= drop * smoothstep(0.25, 0.9, -z / long)
 	# Ein Grat am Rand der Hochfläche verdeckt, was dahinter liegt.
-	var rim := absf(-z - LONG * 0.5) - LONG * 0.5 - 46.0
+	var rim := absf(-z - long * 0.5) - long * 0.5 - 46.0
 	top += exp(-pow(rim / 34.0, 2.0)) * (34.0 + n * 26.0 + fine * 9.0) * smoothstep(45.0, 105.0, absf(x))
 	var y := lerpf(floor_y, top, high)
 	# Weit draußen schließen hohe Berge das Tal ab.
@@ -90,7 +93,7 @@ func height(x: float, z: float) -> float:
 
 
 func _at(c: int, r: int) -> Vector2:
-	return Vector2((c - (COLS - 1) * 0.5) * CELL, -LONG * 0.5 + (r - (ROWS - 1) * 0.5) * CELL)
+	return Vector2((c - (COLS - 1) * 0.5) * CELL, -long * 0.5 + (r - (ROWS - 1) * 0.5) * CELL)
 
 
 func _measure(from: int, to: int) -> void:
@@ -230,18 +233,23 @@ func _light() -> void:
 	_windows.visible = false
 
 
+## Darf hier ein Baum stehen?
+func _free(x: float, z: float) -> bool:
+	return absf(x) >= 200.0 or _wall(x, z) <= 0.02
+
+
 func _forest() -> void:
 	var kinds: Array = [["sap", "bush", "cactus", "dead", "leaf"], ["pine", "dead", "bush", "sap"], ["fir_snow", "fir_snow", "sap_snow"], ["fir", "fir2", "pine", "leaf", "gold"], ["sakura", "sakura", "sakura_pale", "fir2", "leaf"]][_biome]
 	var lists := {}
 	for n in 190:
 		var x := _rng.randf_range(-1.0, 1.0)
 		x = signf(x) * (8.0 + pow(absf(x), 1.3) * 420.0)
-		var z := -LONG * 0.5 + _rng.randf_range(-1.0, 1.0) * LONG * 0.62
+		var z := -long * 0.5 + _rng.randf_range(-1.0, 1.0) * long * 0.62
 		if absf(z - _stream(x)) < 18.0 or _noise.get_noise_2d(x * 1.5 + 77.0, z * 1.5) < -0.12:
 			continue
 		if _spots.any(func(p: Vector3) -> bool: return Vector2(p.x - x, p.z - z).length() < 11.0):
 			continue
-		if absf(x) < 200.0 and _wall(x, z) > 0.02:
+		if not _free(x, z):
 			continue
 		var kind: String = kinds[_rng.randi() % kinds.size()]
 		if not lists.has(kind):
@@ -271,7 +279,7 @@ func _balloon() -> void:
 		for q: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 			k.rod(Vector3(q.x * 1.1, -16.0, q.y * 1.1), Vector3(q.x * 1.5, -12.5, q.y * 1.5), 0.07, Color(0.2, 0.16, 0.12), 4)
 		var b := _show(k.mesh())
-		b.position = Vector3([-170.0, 130.0, 290.0][n], 0, -LONG * [0.35, 0.6, 0.3][n])
+		b.position = Vector3([-170.0, 130.0, 290.0][n], 0, -long * [0.35, 0.6, 0.3][n])
 		b.set_meta("x", b.position.x)
 		b.set_meta("y", [22.0, -8.0, 40.0][n])
 		_balloons.append(b)
