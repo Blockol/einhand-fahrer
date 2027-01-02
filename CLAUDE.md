@@ -13,7 +13,6 @@
 - Ereignisse: `tests/events_test.gd -- <seed> <teil 1|2|3>`, die Teile gleichzeitig starten. Testfahrten, die nicht auf den Gleisen landen sollen, mit `jumps.off_rails` oder `jumps.straight` beginnen.
 - Ausbauteile (Stufen, Driften, Windschatten, Sprungfedern, Fahrwerk): `tests/upgrades_test.gd -- <seed>`, im Mehrspieler Teil 5.
 - Flugstrecke: `tests/sky_test.gd -- <seed>`, im Mehrspieler Teil 6. Sie taucht erst auf, wenn `track.sky_from` gesetzt ist (Kauf der Flügel), und muss mit einer Hand zu schaffen sein. Nach Änderungen an `_soar`, `soar.gd` oder Gabelungen laufen lassen.
-- Dieser Ordner ist die Entwicklungsversion (Zweig `entwicklung`): eigener Spielstand, eigener Raum-Präfix, Bau nach `build/web`. Nichts davon nach `main` oder `docs/` bringen, bevor der Nutzer es sagt.
 
 - Offene Gebiete mit Aufträgen (Kitze, Schafe, Knochen, Hirsch, Jagd), Gewehr und hinten Abgelegtes: `tests/wild_test.gd -- <seed>`. Anhalter: `tests/rider_test.gd -- <seed>`. Mehrspieler dazu: Teil 7. Neue Befehle von Gästen auch in `counts` in `_guest_command` (scripts/coop.gd) eintragen, sonst verwirft der Host sie.
 - Etappen, Wetten, Reifen, Lack und Deko: `tests/extras_test.gd -- <seed>`. Lackfarben stehen in `Parts.PAINTS`, Etappenziele plant `track.gd` über `_last_empty` ein.

@@ -1147,6 +1147,8 @@ func _things() -> void:
 	a.job = []
 	a._items.clear()
 	# Krähen: Wer hindurchfährt, hat eine im Auto
+	# Sonst weht genau im Vergleich Gestrüpp herein oder hinaus.
+	a._item_timer = 999.0
 	heal()
 	as_player(0, func(g: Node) -> void: jumps.event(g, "flocks", 30.0))
 	run(0.6)
@@ -1171,6 +1173,7 @@ func _things() -> void:
 	a.handbrake_on = true
 	calm(1.0)
 	same("Krähe")
+	a._item_timer = 5.0
 	a.handbrake_on = false
 	a._items.clear()
 	# Steinschlag, Wild, Baustelle, Blitzer und Gewitter: überall gleich

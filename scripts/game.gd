@@ -29,9 +29,7 @@ const REBOUND := 2.0
 ## So hoch muss das Auto springen, um über Felsen und Kühe oder über ein anderes Auto zu kommen.
 const OVER_LOW := 0.75
 const OVER_CAR := 1.25
-## Entwicklungsversion: eigener Spielstand. Beim ersten Start übernimmt sie eine Kopie des normalen, verändert ihn aber nie.
-const SAVE_PATH := "user://einhand_entwicklung.cfg"
-const SAVE_MAIN := "user://einhand.cfg"
+const SAVE_PATH := "user://einhand.cfg"
 const HINTS := {"horn": "Hupen", "wheel": "Lenkrad", "brake": "Bremse", "gas": "Gas", "lever": "Ganghebel", "handbrake": "Handbremse", "mouth": "Tankklappe", "radio": "Radio", "volume": "Lautstärke", "nitro": "Nitro halten", "hop": "Springen", "ride": "Fahrwerk umstellen", "key": "Zündschlüssel", "glass": ""}  # Hinweise an der Hand
 
 var state := State.LOBBY
@@ -530,7 +528,7 @@ func _make_tools() -> void:
 
 func _load() -> void:
 	var c := ConfigFile.new()
-	if c.load(SAVE_PATH) == OK or c.load(SAVE_MAIN) == OK:
+	if c.load(SAVE_PATH) == OK:
 		for key: String in save:
 			save[key] = c.get_value("save", key, save[key])
 		options["gearbox"] = c.get_value("options", "gearbox", 0)

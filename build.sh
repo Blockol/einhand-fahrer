@@ -1,8 +1,8 @@
 #!/bin/sh
-# Baut die Browserversion nach build/web (Entwicklungsversion, nicht öffentlich). GODOT zeigt auf die Godot-4.7-Programmdatei.
+# Baut die Browserversion nach docs/ (GitHub Pages). GODOT zeigt auf die Godot-4.7-Programmdatei.
 set -e
 cd "$(dirname "$0")"
-mkdir -p build/web && touch build/.gdignore
+mkdir -p docs && touch docs/.gdignore docs/.nojekyll
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . --import
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . -s tools/bake.gd
 "${GODOT:-godot}" --headless --audio-driver Dummy --path . --import
@@ -20,6 +20,6 @@ for part in 1 2 3 4 5 6 7 8; do
 	fi
 done
 rm -r "$log"
-"${GODOT:-godot}" --headless --audio-driver Dummy --path . --export-release Web build/web/index.html
-cp web/*.js web/icon* web/shader.json.gz web/peerjs-LICENSE.txt fonts/OFL.txt build/web/
-sh tools/radio.sh build/web
+"${GODOT:-godot}" --headless --audio-driver Dummy --path . --export-release Web docs/index.html
+cp web/*.js web/icon* web/shader.json.gz web/peerjs-LICENSE.txt fonts/OFL.txt docs/
+sh tools/radio.sh docs
