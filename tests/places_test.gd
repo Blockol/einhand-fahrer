@@ -55,6 +55,13 @@ func _run() -> void:
 	await process_frame
 	while g._warming:
 		await process_frame
+	# Der Knopf unter der Teileliste muss immer im Bild liegen, sonst kommt niemand los.
+	for mode: bool in [false, true]:
+		g.ui.shop(g.save, g.setup, mode)
+		for k in 6:
+			await process_frame
+		var found: Array = g.ui.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.is_visible_in_tree() and b.text in ["LOSFAHREN", "Zurück"])
+		check(found.size() == 1 and found[0].get_global_rect().end.y <= root.get_visible_rect().size.y * 0.5 + 450.0, "Knopf unter der Teileliste ist im Bild (%s in %s)" % [found.map(func(b: Button) -> Rect2: return b.get_global_rect()), root.get_visible_rect().size])
 	g.set_process(false)
 	g._on_action("start", null)
 	g._on_action("drive", null)

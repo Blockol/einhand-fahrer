@@ -202,6 +202,9 @@ func _frame(i: int, _step: float) -> void:
 		var step := Vector2(g.pos.x, g.pos.z) - old
 		if step.length() > 100.0:
 			return # Die ganze Welt wurde zum Ursprung zurückgeschoben.
+		# Das Schwanken der Hängebrücke verschiebt das Auto mit Absicht und bei allen gleich.
+		var shove: Vector3 = Track.side(g.track.heading(g.s)) * Places.push(g.track, g.s, v) * delta
+		step -= Vector2(shove.x, shove.z)
 		# Wie weit weicht das Bild von einer gleichmäßigen Bewegung ab?
 		st["jerk"].append([absf(step.length() - (v + g.vel.length()) * 0.5 * delta), Coop.fake_time, absf(wrapf(g.head - turn, -PI, PI))])
 		if OS.has_environment("MEHR") and i > 0 and st["jerk"][-1][0] > 0.024:
@@ -352,6 +355,7 @@ func smooth(name: String, count := 3) -> void:
 	watch = false
 	var line := name
 	var base := 0.0
+	var moved := 0.0
 	# Auf sehr schlechter Leitung kommt schnelles Hin- und Herlenken beim Host ungleichmäßig an.
 	var rough := maxf(1.0, (delay + jitter) / 65.0) if slalom > 0.0 else 1.0
 	for i in count:
@@ -379,6 +383,9 @@ func smooth(name: String, count := 3) -> void:
 			check(false, "%s, Spieler %d: keine Messwerte" % [name, i + 1])
 			continue
 		var p99: float = j[int(n * 0.99)]
+		# Was schon den Host schiebt (Windhose), ist Absicht und trifft alle. Zählt nur, was beim Gast dazukommt.
+		if i == 0:
+			moved = p99
 		line += " | S%d ruck99 %.0f mm max %.0f mm rütteln %.2f abstand %.1f m" % [i + 1, p99 * 1000, float(j[-1]) * 1000, st["shake"], far]
 		var w: Array = st["wheel"]
 		var y: Array = st["yaw"]
@@ -399,7 +406,7 @@ func smooth(name: String, count := 3) -> void:
 			check(odd < most * rough + base * 1.5, "%s, Spieler %d: Auto dreht sich ruckartig (%.3f, Host %.3f)" % [name, i + 1, odd, base])
 		if i > 0:
 			# Abweichung je Bild: Bei weniger Bildern pro Sekunde ist jeder Schritt entsprechend größer.
-			check(p99 < 0.03 * rough * maxf(1.0, 60.0 / fps[i]), "%s, Spieler %d: ruckelt (%.0f mm)" % [name, i + 1, p99 * 1000])
+			check(p99 - moved < 0.03 * rough * maxf(1.0, 60.0 / fps[i]), "%s, Spieler %d: ruckelt (%.0f mm)" % [name, i + 1, p99 * 1000])
 			check(far < 2.5, "%s, Spieler %d: %.1f m daneben" % [name, i + 1, far])
 			var want: float = stats[0]["shake"]
 			check(absf(st["shake"] - want) < 0.08 + want * 0.35, "%s, Spieler %d: Rütteln %.2f statt %.2f" % [name, i + 1, st["shake"], want])

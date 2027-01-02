@@ -673,7 +673,11 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 	grid.columns = 7 if unlock_mode else 9
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
-	v.add_child(grid)
+	# Wird die Liste zu lang, rollt sie. Der Knopf darunter bleibt immer im Bild.
+	var roll := ScrollContainer.new()
+	roll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(roll)
+	roll.add_child(grid)
 	for id: String in Parts.ITEMS:
 		var it: Dictionary = Parts.ITEMS[id]
 		if it["price"] == 0 or it.has("after") or (unlock_mode and not it.has("unlock")):
@@ -681,13 +685,13 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 		var card := VBoxContainer.new()
 		card.custom_minimum_size = Vector2(178 if unlock_mode else 152, 0)
 		grid.add_child(card)
-		card.add_child(_icon_rect(id, 128 if unlock_mode else 96))
-		var title_of := _middle(label(it["name"], 20 if unlock_mode else 15))
+		card.add_child(_icon_rect(id, 128 if unlock_mode else 52))
+		var title_of := _middle(label(it["name"], 20 if unlock_mode else (11 if it["name"].length() > 18 else 14)))
 		title_of.clip_text = true
 		card.add_child(title_of)
-		var t := _middle(label(it["text"], 13, Color(0.9, 0.88, 0.8)))
+		var t := _middle(label(it["text"], 13 if unlock_mode else 12, Color(0.9, 0.88, 0.8)))
 		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		t.custom_minimum_size.y = 76 if unlock_mode else 112
+		t.custom_minimum_size.y = 76 if unlock_mode else 80
 		card.add_child(t)
 		var locked: bool = it.has("unlock") and not save["unlocked"].has(id)
 		var b: Button
@@ -702,6 +706,10 @@ func shop(save: Dictionary, setup: Dictionary, unlock_mode: bool) -> void:
 			b = button("EINGEBAUT" if has else "%d Tickets" % Parts.TICKET_PRICE, "prebuy", id, 18, Color(0.98, 0.7, 0.16), false, Color(0.18, 0.1, 0))
 			b.disabled = has or save["tickets"] < Parts.TICKET_PRICE
 		card.add_child(b)
+	# Die Texte brechen erst um, wenn die Karten ihre Breite haben.
+	var fit := func() -> void: roll.custom_minimum_size.y = minf(grid.get_combined_minimum_size().y, 722.0)
+	grid.minimum_size_changed.connect(fit)
+	fit.call()
 	v.add_child(button("Zurück" if unlock_mode else "LOSFAHREN", "lobby" if unlock_mode else "drive", null, 26, Color(0.06, 0.06, 0.07, 0.95)))
 
 
