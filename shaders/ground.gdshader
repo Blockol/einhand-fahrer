@@ -1,5 +1,5 @@
 shader_type spatial;
-// Boden: vier Gebiete werden weich gemischt, dazu Kies am Straßenrand und Fels an steilen Stellen.
+// Boden: fünf Gebiete werden weich gemischt, dazu Kies am Straßenrand und Fels an steilen Stellen.
 uniform sampler2DArray ground : filter_linear_mipmap_anisotropic, repeat_enable;
 global uniform vec4 sky_horizon : source_color;
 global uniform float wet;
@@ -17,7 +17,12 @@ vec3 tile(vec2 uv, float l) {
 }
 void fragment() {
 	vec4 w = mixw * mixw + 0.0001;
-	w /= dot(w, vec4(1.0));
+	// Was den vier Anteilen zu eins fehlt, ist Sakura.
+	float bloom = clamp(1.0 - dot(mixw, vec4(1.0)), 0.0, 1.0);
+	bloom *= bloom;
+	float all = dot(w, vec4(1.0)) + bloom;
+	w /= all;
+	bloom /= all;
 	vec3 c = vec3(0.0);
 	if (w.x > 0.02) { c += tile(UV, 0.0) * vec3(1.25, 0.98, 0.70) * w.x; }
 	if (w.y > 0.02) { c += tile(UV, 1.0) * vec3(0.88, 0.73, 0.62) * w.y; }
@@ -25,6 +30,14 @@ void fragment() {
 	if (w.w > 0.02) {
 		float patchy = smoothstep(0.35, 0.65, pick(vec3(UV * 0.021, 0.0)).g * 4.0);
 		c += mix(tile(UV, 3.0), tile(UV, 5.0), patchy) * vec3(0.34, 0.43, 0.29) * w.w;
+	}
+	if (bloom > 0.02) {
+		// Gepflegte Wiese, darauf Teppiche aus Blütenblättern
+		float drift = smoothstep(0.42, 0.68, pick(vec3(UV * 0.031, 0.0)).g * 3.6);
+		float bits = smoothstep(0.10, 0.20, pick(vec3(UV * 0.9, 6.0)).g);
+		vec3 lawn = tile(UV, 3.0) * vec3(0.46, 0.56, 0.34);
+		vec3 rose = vec3(0.46, 0.22, 0.28) * (0.55 + 0.75 * bits);
+		c += mix(lawn, rose, clamp(drift * 0.72 + bits * 0.10, 0.0, 0.9)) * bloom;
 	}
 	float slope = smoothstep(0.82, 0.62, wnor.y);
 	if (slope > 0.01) {

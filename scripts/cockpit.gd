@@ -32,6 +32,8 @@ const VELOUR := Color(0.50, 0.495, 0.49)
 const TRIM := Color(0.62, 0.40, 0.20)
 const STRIPE := Color(0.56, 0.055, 0.040)
 const VAN_GREY := Color(0.46, 0.485, 0.50)
+## Nitro-Knopf oben auf dem Armaturenbrett, rechts neben dem Lenkrad unter der Frontscheibe. So verdeckt ihn nichts.
+const NITRO_POS := Vector3(-0.08, 1.022, -0.68)
 const KEY_POS := Vector3(0.215, 0.655, -0.43)
 
 var wheel := Node3D.new()
@@ -54,6 +56,8 @@ var pane: MeshInstance3D
 var mirrors: Array[ShaderMaterial] = []
 var zones := {}
 var totals := Vector3.ZERO
+## Blütenblätter auf der Scheibe, zählt wie totals immer weiter.
+var petals := 0.0
 
 var _speed_label: Label3D
 var _fuel_label: Label3D
@@ -181,7 +185,8 @@ func _ready() -> void:
 		pedal.position = Vector3(d[1], 0.3, -0.6)
 		add_child(pedal)
 		_put(d[2], pedal)
-	nitro.position = Vector3(-0.63, 0.86, -0.51)
+	nitro.position = NITRO_POS
+	nitro.rotation.x = -0.05
 	add_child(nitro)
 	_put("nitro", nitro)
 	_nitro_label = _label("", Vector3(0, 0.055, 0.01), 40, Color(1, 0.8, 0.3), nitro)
@@ -261,14 +266,14 @@ func _ready() -> void:
 		"volume": AABB(Vector3(0.19, 0.695, -0.5), Vector3(0.065, 0.105, 0.05)),
 		"lever": AABB(Vector3(LEVER_POS.x - 0.055, 0.6, -0.4), Vector3(0.11, 0.18, 0.26)),
 		"key": AABB(KEY_POS - Vector3(0.055, 0.055, 0.03), Vector3(0.11, 0.1, 0.09)),
-		"nitro": AABB(Vector3(-0.68, 0.81, -0.53), Vector3(0.1, 0.1, 0.06)),
+		"nitro": AABB(NITRO_POS - Vector3(0.065, 0.05, 0.04), Vector3(0.13, 0.115, 0.08)),
 		"exit_l": AABB(Vector3(-0.8, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 		"exit_r": AABB(Vector3(0.75, 0.35, -0.85), Vector3(0.05, 0.62, 1.4)),
 	}
 
 
 ## Andenken auf dem Armaturenbrett, jedes hat seinen festen Platz.
-const KEEP_AT := [Vector3(0.62, 0.985, -0.66), Vector3(0.40, 0.985, -0.70), Vector3(0.20, 0.985, -0.72), Vector3(-0.64, 0.985, -0.66)]
+const KEEP_AT := [Vector3(0.62, 0.985, -0.66), Vector3(0.40, 0.985, -0.70), Vector3(0.20, 0.985, -0.72), Vector3(-0.64, 0.985, -0.66), Vector3(-0.215, 0.985, -0.72)]
 var _keeps: Array[Node3D] = []
 var _keep_v := 0.0
 var _keep_a := Vector2.ZERO
@@ -1063,7 +1068,7 @@ func pick(from: Vector3, ray: Vector3) -> Dictionary:
 func wipe(uv: Vector2, radius := 0.13) -> void:
 	var c := Vector2(uv.x * MASK.x, uv.y * MASK.y)
 	var r := Vector2(radius * MASK.x * 0.55, radius * MASK.y * 1.3)
-	var col := Color(totals.x, totals.y, totals.z)
+	var col := Color(totals.x, totals.y, totals.z, petals)
 	for y in range(maxi(int(c.y - r.y), 0), mini(int(c.y + r.y) + 1, MASK.y)):
 		for x in range(maxi(int(c.x - r.x), 0), mini(int(c.x + r.x) + 1, MASK.x)):
 			if ((Vector2(x, y) - c) / r).length_squared() < 1.0:
@@ -1073,7 +1078,8 @@ func wipe(uv: Vector2, radius := 0.13) -> void:
 
 func clean_glass() -> void:
 	totals = Vector3.ZERO
-	_img.fill(Color(0, 0, 0))
+	petals = 0.0
+	_img.fill(Color(0, 0, 0, 0))
 	_dirty = true
 
 
@@ -1083,13 +1089,14 @@ func covered() -> float:
 	for x in range(5, MASK.x, 10):
 		for y in range(5, MASK.y, 10):
 			var p := _img.get_pixel(x, y)
-			sum += clampf(maxf(totals.x - p.r, totals.y - p.g), 0.0, 1.0)
+			sum += clampf(maxf(maxf(totals.x - p.r, totals.y - p.g), (petals - p.a) * 0.6), 0.0, 1.0)
 	return sum / 60.0
 
 
 func update(delta: float, g: Dictionary) -> void:
 	# Ohne Wischen soll der Belag nicht endlos weiterzählen, sonst wird Wischen ungenau.
 	glass.set_shader_parameter("total", totals)
+	glass.set_shader_parameter("petals", petals)
 	glass.set_shader_parameter("light", g["light"])
 	_dome.albedo_color = Color(1.0, 0.9, 0.68).lerp(Color(0.5, 0.5, 0.48), smoothstep(0.35, 0.8, g["light"]))
 	if _dirty:
@@ -1140,7 +1147,7 @@ func update(delta: float, g: Dictionary) -> void:
 	if g["wipers"]:
 		# Unbenutzt liegen die Wischer flach am unteren Scheibenrand. Ein begonnener Zug läuft immer bis dorthin zurück.
 		# Was sie in den Ecken nicht erreichen, hält sie nicht in Bewegung.
-		var dirt := totals.x + totals.y + totals.z
+		var dirt := totals.x + totals.y + totals.z + petals
 		_wipe_left = minf(_wipe_left, dirt)
 		if _wipe_t > 0.0 or dirt > _wipe_left + 0.02:
 			if _wipe_t == 0.0:
@@ -1161,4 +1168,4 @@ func update(delta: float, g: Dictionary) -> void:
 
 
 func covered_any() -> bool:
-	return totals != Vector3.ZERO
+	return totals != Vector3.ZERO or petals > 0.0

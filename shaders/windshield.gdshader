@@ -5,6 +5,8 @@ uniform sampler2D wiped : filter_linear, repeat_disable;
 uniform vec3 total = vec3(0.0);
 uniform float light = 1.0;
 uniform float crack = 0.0;
+// Blütenblätter, der gewischte Stand liegt in der Deckkraft von wiped.
+uniform float petals = 0.0;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -92,7 +94,9 @@ vec3 shatter(vec2 uv, vec2 c, float size, float seed) {
 void fragment() {
 	vec2 p = UV * vec2(2.4, 1.0);
 	vec2 wob = (vec2(noise(p * 16.0), noise(p * 16.0 + 9.0)) - 0.5) * vec2(0.012, 0.03);
-	vec3 here = texture(wiped, UV + wob).rgb;
+	vec4 state = texture(wiped, UV + wob);
+	vec3 here = state.rgb;
+	float bloom = clamp(petals - state.a, 0.0, 1.0);
 	vec3 left = clamp(total - here, 0.0, 1.0);
 	// Vergleich mit der Umgebung: Wo gewischt an ungewischt grenzt, türmt sich der Belag.
 	vec3 lo = min(min(texture(wiped, UV + wob + vec2(0.014, 0.0)).rgb, texture(wiped, UV + wob - vec2(0.014, 0.0)).rgb),
@@ -182,6 +186,32 @@ void fragment() {
 	col = mix(col, mud_col * light, smoothstep(0.0, 0.3, mud));
 	a = max(a, mud);
 	a = max(a, smear * step(0.02, here.r + here.g));
+	if (bloom > 0.004) {
+		// Einzelne Blütenblätter, mit jeder Sekunde werden es mehr. Jedes liegt anders und hat vorn eine kleine Kerbe.
+		for (int q = 0; q < 3; q++) {
+			float n = q == 0 ? 7.0 : (q == 1 ? 10.0 : 14.0);
+			vec2 g = p * n + float(q) * 5.3;
+			vec2 cell = floor(g);
+			for (int y = -1; y <= 1; y++) {
+				for (int x = -1; x <= 1; x++) {
+					vec2 k = cell + vec2(float(x), float(y));
+					if (hash(k + 2.9) > bloom * 0.9) { continue; }
+					vec2 d = g - k - vec2(hash(k + 4.4), hash(k + 8.1));
+					float t = hash(k + 6.2) * 6.28318;
+					d = vec2(d.x * cos(t) - d.y * sin(t), d.x * sin(t) + d.y * cos(t)) / (0.34 + 0.14 * hash(k + 1.1));
+					// Spitz am Stiel, breit und eingekerbt an der Spitze
+					float wide = 0.62 * sqrt(clamp((d.y + 1.0) * 0.5, 0.0, 1.0)) * sqrt(clamp(1.0 - d.y, 0.0, 1.0)) * 1.25;
+					float notch = smoothstep(0.0, 0.16, abs(d.x) + 0.86 - d.y);
+					float on = smoothstep(0.0, 0.10, wide - abs(d.x)) * notch;
+					if (on <= 0.0) { continue; }
+					float vein = 0.90 + 0.10 * smoothstep(0.0, 0.10, abs(d.x));
+					vec3 tone = mix(vec3(0.93, 0.50, 0.63), vec3(1.0, 0.84, 0.88), clamp(d.y * 0.5 + 0.5, 0.0, 1.0) * 0.8 + hash(k + 3.3) * 0.2) * vein;
+					col = mix(col, tone * light, on);
+					a = max(a, on * 0.94);
+				}
+			}
+		}
+	}
 	if (crack > 0.0) {
 		vec3 c = shatter(p, vec2(0.86, 0.50), 0.22 + crack * 0.14, 3.0);
 		if (crack > 2.0) {

@@ -14,5 +14,6 @@ Allein fahren oder einen Raum erstellen: Dann sitzen bis zu vier Leute im selben
 - `sounds/`: Geräusche, alle CC0 (gemeinfrei), Quellen in `sounds/QUELLEN.txt`
 - `radio/`: Musik als .ogg oder .mp3 hier ablegen, dann `build.sh` ausführen (braucht ffmpeg). `web/radio.js` spielt sie direkt im Browser. `kassette.wav` läuft vor jedem Song. Die Musik ist nicht frei lizenziert, alle Rechte liegen beim Urheber
 - `tools/blender/cabin.py`, `forest.py`: erzeugen die Innenraum-Oberflächen und die Bäume im grünen Wald
+- `tools/sakura.py`: malt die Kirschbäume (`art/sakura.webp`) aus den Laubbäumen des grünen Waldes
 - `tests/`: Testfahrten ohne Fenster. `coop_test.gd` spielt Host und zwei Gäste über eine nachgestellte schlechte Leitung und vergleicht alles; `build.sh` baut nur, wenn die Spieler gleich laufen
 - Schrift: Montserrat (SIL Open Font License)

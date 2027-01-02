@@ -314,7 +314,7 @@ static func by_name(id: String) -> Material:
 			return glow()
 		"halo":
 			return Cars.halo()
-		"plants", "forest", "grass":
+		"plants", "forest", "sakura", "grass":
 			return Track.material(id)
 	return paint()
 

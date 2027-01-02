@@ -9,8 +9,8 @@ const EDGE := 8.5
 const VIEW := 130
 ## So viele Punkte wächst die Strecke voraus: Beim Bauen muss schon feststehen, wohin sie sich später dreht.
 const AHEAD := VIEW + ROWS * 4
-const KINDS := [["cactus", "cactus", "bush", "bush", "rock", "dead", "scrub"], ["rock", "rock", "bush", "dead", "scrub"], ["fir_snow", "fir_snow", "sap_snow", "fir_snow", "rock", "dead"], ["fir", "fir", "fir", "fir2", "fir2", "sap", "sap", "pine", "leaf", "gold", "fern", "fern", "shrub", "log", "rock"]]
-const PROPS := ["cactus", "bush", "scrub", "rock", "fir", "fir2", "sap", "pine", "leaf", "gold", "fern", "shrub", "fir_snow", "sap_snow", "dead", "log", "grass", "straw", "pole"]
+const KINDS := [["cactus", "cactus", "bush", "bush", "rock", "dead", "scrub"], ["rock", "rock", "bush", "dead", "scrub"], ["fir_snow", "fir_snow", "sap_snow", "fir_snow", "rock", "dead"], ["fir", "fir", "fir", "fir2", "fir2", "sap", "sap", "pine", "leaf", "gold", "fern", "fern", "shrub", "log", "rock"], ["sakura", "sakura", "sakura", "sakura", "sakura_pale", "sakura_pale", "sakura_bush", "shrub", "fern", "rock"]]
+const PROPS := ["cactus", "bush", "scrub", "rock", "fir", "fir2", "sap", "pine", "leaf", "gold", "fern", "shrub", "fir_snow", "sap_snow", "dead", "log", "grass", "straw", "pole", "sakura", "sakura_pale", "sakura_bush"]
 ## Bildkarten: Ausschnitt im Atlas (Pixel), Höhe in Metern, Farbe, Schnee, Biegsamkeit, Anzahl Karten.
 const CARDS := {
 	# Der grüne Wald hat einen eigenen Atlas (art/forest.webp), alle anderen Gebiete nutzen art/plants.webp.
@@ -26,6 +26,10 @@ const CARDS := {
 	"scrub": [[Rect2(1124, 1370, 400, 420)], 1.8, Color(0.85, 0.78, 0.55), 0.0, 0.6],
 	"fern": [[Rect2(1440, 1460, 500, 300)], 0.85, Color(0.95, 1.0, 0.85), 0.0, 0.4, "forest"],
 	"shrub": [[Rect2(1440, 1030, 500, 420)], 1.7, Color(0.80, 0.85, 0.72), 0.0, 0.6, "forest"],
+	# Kirschbäume, gemalt mit tools/sakura.py
+	"sakura": [[Rect2(0, 0, 970, 1024), Rect2(1000, 0, 970, 1024)], 9.5, Color(0.96, 0.92, 0.94), 0.0, 0.3, "sakura"],
+	"sakura_pale": [[Rect2(0, 1040, 900, 950), Rect2(1000, 0, 970, 1024)], 8.2, Color(1.0, 0.98, 0.98), 0.0, 0.35, "sakura"],
+	"sakura_bush": [[Rect2(1000, 1040, 700, 588)], 2.0, Color(0.96, 0.92, 0.94), 0.0, 0.5, "sakura"],
 }
 const FORK_LEN := 90
 const LOT := 26
@@ -38,13 +42,13 @@ const BAY_CAR := 11.1
 
 const RAIL_WAVE: Array[float] = [0.0, 0.06, 0.05, 0.0, 0.05, 0.06, 0.0]
 
-enum Biome { DESERT, CANYON, SNOW, FOREST }
-const NAMES := ["WÜSTE", "CANYON", "SCHNEE", "WALD"]
-const GROUND := [Color(0.66, 0.51, 0.34), Color(0.50, 0.25, 0.17), Color(0.78, 0.84, 0.89), Color(0.22, 0.29, 0.15)]
+enum Biome { DESERT, CANYON, SNOW, FOREST, SAKURA }
+const NAMES := ["WÜSTE", "CANYON", "SCHNEE", "WALD", "SAKURA"]
+const GROUND := [Color(0.66, 0.51, 0.34), Color(0.50, 0.25, 0.17), Color(0.78, 0.84, 0.89), Color(0.22, 0.29, 0.15), Color(0.60, 0.42, 0.46)]
 ## Hügelhöhe links und rechts der Straße. Negativ bedeutet Abgrund.
-const HILLS := [Vector2(16, 16), Vector2(46, -45), Vector2(38, 30), Vector2(17, 15)]
+const HILLS := [Vector2(16, 16), Vector2(46, -45), Vector2(38, 30), Vector2(17, 15), Vector2(20, 13)]
 ## Übliche Steigung je Gebiet, im Schnee geht es am steilsten bergauf und bergab.
-const GRADES := [0.035, 0.055, 0.11, 0.07]
+const GRADES := [0.035, 0.055, 0.11, 0.07, 0.05]
 ## Höhe des Berges über einem Tunnel.
 const ROOF := 10.5
 
@@ -53,7 +57,7 @@ class Path:
 	var head := PackedFloat32Array()
 	var biome := PackedInt32Array()
 	var color := PackedColorArray()
-	var zone := PackedColorArray()        # Anteil der vier Gebiete für den Boden
+	var zone := PackedColorArray()        # Anteil der ersten vier Gebiete für den Boden, der Rest ist Sakura
 	var hills := PackedVector2Array()
 	var edge := PackedFloat32Array()      # rechter Fahrbahnrand
 	var gap := PackedByteArray()          # Leitplanke rechts fehlt
@@ -153,7 +157,7 @@ func setup(seed_value: int) -> void:
 	_noise.frequency = 0.012
 	_noise.fractal_octaves = 3
 	# Jede Fahrt beginnt woanders. Alles hängt am Startwert, damit es bei allen gleich ist.
-	var first: int = [Biome.DESERT, Biome.DESERT, Biome.CANYON, Biome.SNOW, Biome.FOREST, Biome.FOREST][_rng.randi() % 6]
+	var first: int = [Biome.DESERT, Biome.DESERT, Biome.CANYON, Biome.SNOW, Biome.FOREST, Biome.FOREST, Biome.SAKURA, Biome.SAKURA][_rng.randi() % 8]
 	_state = {"curve": 0.0, "target": 0.0, "left": 40, "grade": 0.0, "tgrade": 0.0, "gleft": 60, "biome": first, "bleft": 230, "wind": 0, "turn": 1.0, "wait": -1, "lake": 0, "shore": 0.0, "lside": 1.0, "level": 0.0, "pos": Vector3.ZERO, "head": 0.0}
 	while main.pos.size() < 230:
 		_grow()
@@ -171,8 +175,10 @@ static func material(id: String) -> ShaderMaterial:
 				values = {"atlas": load("res://art/plants.webp")}
 			"forest":
 				values = {"atlas": load("res://art/forest.webp")}
+			"sakura":
+				values = {"atlas": load("res://art/sakura.webp")}
 		var m := ShaderMaterial.new()
-		m.shader = load("res://shaders/%s.gdshader" % ("plants" if id == "forest" else id))
+		m.shader = load("res://shaders/%s.gdshader" % ("plants" if id in ["forest", "sakura"] else id))
 		for key: String in values:
 			m.set_shader_parameter(key, values[key])
 		_mats[id] = m
@@ -276,7 +282,8 @@ func _add_extra(i: int) -> void:
 	var list: Array = [["twist", "rail", "cows", "load", "ford", "works", "cam", "ramp"],
 		["bridge", "rock", "load", "works", "cam", "ramp", "mist"],
 		["slide", "deer", "rail", "bridge", "mist", "works", "cam", "ramp"],
-		["mist", "ford", "cows", "deer", "bridge", "rail", "load", "works", "cam", "ramp"]][main.biome[i]]
+		["mist", "ford", "cows", "deer", "bridge", "rail", "load", "works", "cam", "ramp"],
+		["mist", "ford", "deer", "bridge", "rail", "works", "cam", "ramp"]][main.biome[i]]
 	# Meist soll etwas Großes kommen. Dafür wird ein Stück auf eine passende Stelle gewartet, sonst kämen nur Blitzer.
 	if i > _want_until + 4:
 		_want_until = i + 40 if _rng.randf() < 0.55 else i
@@ -505,7 +512,7 @@ func _push(p: Path, s: Dictionary) -> void:
 
 
 func _other_biome(b: int) -> int:
-	return (b + _rng.randi_range(1, 3)) % 4
+	return (b + _rng.randi_range(1, Biome.size() - 1)) % Biome.size()
 
 
 ## Charakter eines Astes hinter einer Weggabelung, so steht er auch auf dem Schild.
@@ -532,9 +539,10 @@ func _start_fork(i: int) -> void:
 	_fork_look = _rng.randi_range(0, 2)
 	if not same:
 		_state["biome"] = _other_biome(here)
-		_alt_state["biome"] = (_state["biome"] + 1) % 4
-		if _alt_state["biome"] == here:
-			_alt_state["biome"] = (here + 1) % 4 if (here + 1) % 4 != _state["biome"] else (here + 2) % 4
+		# Der andere Ast führt in ein drittes Gebiet.
+		_alt_state["biome"] = _other_biome(here)
+		while _alt_state["biome"] == _state["biome"]:
+			_alt_state["biome"] = _other_biome(here)
 	# main führt nach rechts, alt nach links.
 	_state["side"] = 1.0
 	_alt_state["side"] = -1.0
@@ -658,7 +666,7 @@ func _reach(from: Vector3, out: Vector3, n: int) -> Vector2:
 
 func _add_hazard(i: int) -> void:
 	_next_hazard = i + _rng.randi_range(28, 75)
-	var kinds: Array = [["gravel"], ["gravel", "gravel", "gravel", "mud"], ["ice", "ice", "drift"], ["gravel", "gravel", "mud"]][main.biome[i]]
+	var kinds: Array = [["gravel"], ["gravel", "gravel", "gravel", "mud"], ["ice", "ice", "drift"], ["gravel", "gravel", "mud"], ["gravel", "mud"]][main.biome[i]]
 	# Ab und zu liegt der Kies nicht vereinzelt, sondern 60 bis 140 Meter am Stück.
 	if main.biome[i] != Biome.SNOW and _rng.randf() < 0.22:
 		_spill_from = i
@@ -1376,13 +1384,14 @@ func roofed(s: float) -> bool:
 
 
 func _add_trees(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, lists: Dictionary) -> void:
-	var trees: int = [46, 40, 90, 170][p.biome[i0]]
+	var trees: int = [46, 40, 90, 170, 120][p.biome[i0]]
 	for n in trees:
 		var i := i0 + rng.randi_range(0, ROWS - 1)
 		var sgn := -1.0 if rng.randf() < 0.5 else 1.0
 		var e := edges(p, i)
 		var start := absf(e.x if sgn < 0.0 else e.y)
-		var d := 3.0 + pow(rng.randf(), 1.35) * 75.0
+		# Kirschbäume säumen die Straße dicht wie eine Allee.
+		var d := 3.0 + pow(rng.randf(), 2.0 if p.biome[i0] == Biome.SAKURA else 1.35) * 75.0
 		var hill := p.hills[i].x if sgn < 0.0 else p.hills[i].y
 		if p.cut[i] > 0.0 or p.mark[i] or p.roof[i] or p.roof[i + 1] or p.lake[i] * sgn > 0.05 or hill < 0.0 or (signf(p.inner[i]) == sgn and d + start > absf(p.inner[i]) - 3.0):
 			continue
@@ -1393,7 +1402,7 @@ func _add_trees(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, l
 		var kind: String = KINDS[p.biome[i]][rng.randi() % KINDS[p.biome[i]].size()]
 		if p.biome[i] == Biome.CANYON and d > 6.0:
 			continue
-		if kind in ["fir", "fir2", "pine", "fir_snow", "leaf", "gold", "sap", "sap_snow"]:
+		if kind in ["fir", "fir2", "pine", "fir_snow", "leaf", "gold", "sap", "sap_snow", "sakura", "sakura_pale"]:
 			d = maxf(d, 5.0)
 		var pos := p.pos[i] - origin + side(p.head[i]) * sgn * (start + 0.3 + d) + Vector3.UP * (_height(p, i, sgn, d) - 0.25)
 		var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.7, 1.5)), pos)
@@ -1412,7 +1421,7 @@ func _plant(root: Node3D, lists: Dictionary) -> void:
 			mm.set_instance_transform(n, lists[kind][n])
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
-		if kind in ["grass", "straw", "fern", "bush", "shrub"]:
+		if kind in ["grass", "straw", "fern", "bush", "shrub", "sakura_bush"]:
 			node.visibility_range_end = 130.0
 		root.add_child(node)
 
@@ -1452,8 +1461,8 @@ func _add_thicket(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator,
 
 ## Hohes Gras am Straßenrand, in trockenen Gebieten strohig.
 func _add_grass(p: Path, i0: int, origin: Vector3, rng: RandomNumberGenerator, lists: Dictionary) -> void:
-	var amount: int = [60, 24, 0, 520][p.biome[i0]]
-	var kind := "grass" if p.biome[i0] == Biome.FOREST else "straw"
+	var amount: int = [60, 24, 0, 520, 360][p.biome[i0]]
+	var kind := "grass" if p.biome[i0] in [Biome.FOREST, Biome.SAKURA] else "straw"
 	# Wird dreimal aufgerufen, damit kein Bild zu lang dauert.
 	for n in ceili(amount / 3.0):
 		var i := i0 + rng.randi_range(0, ROWS - 1)

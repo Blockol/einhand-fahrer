@@ -10,7 +10,7 @@ extends SceneTree
 const LOCAL := ["save", "options", "own_gas", "own_brake", "who", "stamp", "grabbed", "held", "mouse", "out_side", "garage_view", "garage_pick", "state",
 	"_my_gearbox", "_knock", "_grab_angle", "_last_angle", "_yaw", "_pitch", "_item_timer", "_empty", "_awarded", "_deep", "_assisted", "_stack_open", "_bill_move", "_pour", "_slip", "_shake",
 	"_exit_flash", "_dead_t", "_mouth_open", "_pump_view", "_hb_pull", "_key_turn", "_key_from", "_slide_t", "_scrape_t", "_hb_from", "_hb_want", "_drink_t", "_gulp_t",
-	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed"]
+	"_last_uv", "_lean", "_warming", "_wipe_sound", "_mouse_before", "_prev_state", "_item_ids", "_sim", "_off", "_past", "_steered", "_fy", "_items", "station", "pos", "head", "vel", "surface", "death_text", "rpm", "_nitro_on", "_stack_bills", "bay", "_pull_from", "_spoken", "_step", "_step_out", "_step_from", "_shut", "daily", "_near_n", "_near_t", "_hop", "_hop_v", "_hop_nose", "_hop_s", "_placed", "_line_from", "_line_at", "_mercy", "_wreck"]
 
 class Line extends Object:
 	var test: Object
@@ -287,6 +287,7 @@ func same(when: String, count := 3) -> void:
 			check(_like(a.get(key), b.get(key)), tag + "%s ist %s statt %s" % [key, b.get(key), a.get(key)])
 		check(a.weather.kind == b.weather.kind and absf(a.weather.hour - b.weather.hour) < 0.1 and absf(a.weather.wet - b.weather.wet) < 0.15, tag + "Wetter %s %.2f Uhr nass %.2f statt %s %.2f Uhr nass %.2f" % [b.weather.kind, b.weather.hour, b.weather.wet, a.weather.kind, a.weather.hour, a.weather.wet])
 		check(a.cockpit.totals.distance_to(b.cockpit.totals) < 0.05, tag + "Scheibe %s statt %s" % [b.cockpit.totals, a.cockpit.totals])
+		check(absf(a.cockpit.petals - b.cockpit.petals) < 0.05, tag + "Blüten %.2f statt %.2f" % [b.cockpit.petals, a.cockpit.petals])
 		check(absf(a.cockpit.covered() - b.cockpit.covered()) < 0.12, tag + "Schmutz %.2f statt %.2f" % [b.cockpit.covered(), a.cockpit.covered()])
 		var ia: Array = a._items.map(func(x: Dictionary) -> int: return x["id"])
 		var ib: Array = b._items.map(func(x: Dictionary) -> int: return x["id"])
@@ -768,13 +769,19 @@ func _things() -> void:
 	a.traffic.clear()
 	# Der Straße folgen, sonst fährt das Auto in Kurven an den Krähen vorbei.
 	for n in 25:
+		# Steht zufällig etwas im Weg, käme das Auto nie bei ihnen an.
+		for g in games:
+			g.track.obstacles.clear()
+			g.track.perils.clear()
+			g.track.falls.clear()
+			g.track.deer.clear()
 		as_player(0, func(g: Node) -> void:
 			g.gear = "D"
 			g.head = g.track.heading(g.s)
 			g.vel = Track.dir(g.head) * 16.0)
 		run(0.1)
 	run(0.5)
-	check(b._items.any(func(x: Dictionary) -> bool: return x["kind"] == "crow") and c._items.size() == a._items.size(), "Krähe ist nicht bei allen im Auto")
+	check(b._items.any(func(x: Dictionary) -> bool: return x["kind"] == "crow") and c._items.size() == a._items.size(), "Krähe ist nicht bei allen im Auto: %s, s %.0f lat %.1f v %.1f, Zustand %d, Schwarm %s" % [games.map(func(g: Node) -> Array: return g._items.map(func(x: Dictionary) -> String: return x["kind"])), a.s, a.lat, a.vel.length(), a.state, a.track.flocks.filter(func(f: Dictionary) -> bool: return absf(f["i"] * Track.STEP - a.s) < 90.0)])
 	check("caw" in heard[1], "Krähe ist beim Gast nicht zu hören")
 	# Am Hang rollt das Auto sonst los, und die Gäste sind ihm planmäßig ein Stück voraus.
 	a.handbrake_on = true
@@ -884,6 +891,16 @@ func _things() -> void:
 		check(g.outside.kind == g.setup["car"] and g.cockpit.car == g.setup["car"], "Falsches Auto")
 	run(4.0)
 	gates(1.0, "nach dem Umbau")
+	# Blütenblätter: Jeder sieht dieselben, und wer wischt, wischt für alle.
+	as_player(0, func(g: Node) -> void: g.cockpit.petals += 0.7)
+	run(0.8)
+	for k in 12:
+		as_player(1, func(g: Node) -> void:
+			g.cockpit.wipe(Vector2(0.1 + k * 0.07, 0.4))
+			g.act("wipe", [0.1 + k * 0.07, 0.4]))
+		run(0.1)
+	run(0.8)
+	same("Blüten und Wischen")
 	# Regen und Wischen
 	as_player(0, func(g: Node) -> void: g.weather.set_weather("rain"))
 	run(6.0)

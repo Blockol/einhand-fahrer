@@ -28,6 +28,9 @@ var _pour := 0.0      # wie dicht Regen gerade fällt
 var _flakes := 0.0
 var _sand := 0.0
 var _dust := CPUParticles3D.new()
+## Fallende Kirschblüten, 0 bis 1.
+var bloom := 0.0
+var _petals := CPUParticles3D.new()
 ## Blitz: wie lange er her ist und wie nah er war.
 var _bolt_t := 9.0
 var _bolt_near := 0.0
@@ -42,6 +45,7 @@ const DAY := [
 	[Color(0.52, 0.44, 0.42), Color(0.82, 0.57, 0.42), Color(1.0, 0.74, 0.52), 0.0052],
 	[Color(0.40, 0.52, 0.60), Color(0.70, 0.78, 0.83), Color(0.92, 0.95, 1.0), 0.0050],
 	[Color(0.30, 0.42, 0.45), Color(0.56, 0.66, 0.65), Color(1.0, 0.93, 0.78), 0.0068],
+	[Color(0.44, 0.58, 0.72), Color(0.88, 0.76, 0.79), Color(1.0, 0.90, 0.84), 0.0042],
 ]
 
 
@@ -85,7 +89,7 @@ func _ready() -> void:
 		b.visible = false
 		add_child(b)
 		_bolts.append(b)
-	for p: CPUParticles3D in [_rain, _snow, _dust]:
+	for p: CPUParticles3D in [_rain, _snow, _dust, _petals]:
 		p.emitting = false
 		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 		p.local_coords = false
@@ -109,6 +113,16 @@ func _ready() -> void:
 			p.initial_velocity_min = 15
 			p.initial_velocity_max = 24
 			p.emission_box_extents = Vector3(16, 4, 20)
+		elif p == _petals:
+			box.size = Vector3(0.075, 0.016, 0.055)
+			m.set_shader_parameter("tint", Color(1.0, 0.72, 0.80, 0.95))
+			p.amount = 380
+			p.lifetime = 4.5
+			p.initial_velocity_min = 0.9
+			p.initial_velocity_max = 2.0
+			p.emission_box_extents = Vector3(18, 5, 24)
+			p.angle_max = 360.0
+			p.particle_flag_rotate_y = true
 		else:
 			box.size = Vector3(0.07, 0.07, 0.07)
 			m.set_shader_parameter("tint", Color(0.96, 0.98, 1.0, 0.9))
@@ -117,8 +131,8 @@ func _ready() -> void:
 			p.initial_velocity_min = 2.5
 			p.initial_velocity_max = 4.0
 			p.emission_box_extents = Vector3(20, 5, 26)
-		p.direction = Vector3(1, -0.06, 0.1) if p == _dust else Vector3.DOWN
-		p.spread = 6
+		p.direction = Vector3(1, -0.06, 0.1) if p == _dust else (Vector3(0.45, -1, 0.15) if p == _petals else Vector3.DOWN)
+		p.spread = 28 if p == _petals else 6
 		p.gravity = Vector3.ZERO
 		p.mesh = box
 		box.material = m
@@ -194,7 +208,7 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 		if kind == "storm" and biome == Track.Biome.SNOW:
 			set_weather("snow")
 			changed = true
-		elif kind == "dust" and biome in [Track.Biome.SNOW, Track.Biome.FOREST]:
+		elif kind == "dust" and biome in [Track.Biome.SNOW, Track.Biome.FOREST, Track.Biome.SAKURA]:
 			set_weather("clear")
 			changed = true
 		elif kind == "rain" and biome == Track.Biome.SNOW or kind == "snow" and biome != Track.Biome.SNOW:
@@ -203,7 +217,7 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 			changed = true
 	if not follow and _timer <= 0.0:
 		_timer = randf_range(55, 120)
-		var list: Array = [["clear", "clear", "clear", "clear", "rain", "fog", "dust", "dust", "storm"], ["clear", "clear", "rain", "rain", "fog", "storm", "dust"], ["snow", "snow", "snow", "clear", "fog"], ["clear", "clear", "clear", "rain", "rain", "fog", "storm"]][biome]
+		var list: Array = [["clear", "clear", "clear", "clear", "rain", "fog", "dust", "dust", "storm"], ["clear", "clear", "rain", "rain", "fog", "storm", "dust"], ["snow", "snow", "snow", "clear", "fog"], ["clear", "clear", "clear", "rain", "rain", "fog", "storm"], ["clear", "clear", "clear", "clear", "rain", "fog"]][biome]
 		var next: String = list[randi() % list.size()]
 		changed = next != kind
 		set_weather(next)
@@ -215,6 +229,10 @@ func update(delta: float, biome: int, pos: Vector3, vel: Vector3, strong_lamps: 
 	_sand = move_toward(_sand, 1.0 if kind == "dust" else 0.0, delta / 8.0)
 	_dust.position = Vector3(-12, 4, 0) + vel * 0.8
 	_dust.emitting = _sand > 0.02
+	bloom = move_toward(bloom, 1.0 if biome == Track.Biome.SAKURA else 0.0, delta / 6.0)
+	_petals.position = Vector3(0, 5, 0) + vel * 1.6
+	_petals.emitting = bloom > 0.02
+	_falling[3].set_shader_parameter("tint", Color(1.0, 0.72, 0.80, 0.95 * bloom))
 	_falling[2].set_shader_parameter("tint", Color(0.82, 0.62, 0.38, 0.5 * _sand))
 	_flakes = move_toward(_flakes, 1.0 if kind == "snow" else 0.0, delta / 7.0)
 	_rain.emitting = _pour > 0.02

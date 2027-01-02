@@ -17,7 +17,7 @@ const ITEMS := {
 	"offroad": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Offroad-Räder", "price": 4, "text": "Graben sich durch Schlamm und Geröll. Auf Asphalt etwas langsamer.", "stats": [["Schlamm und Geröll", "kein Problem"], ["Nassgriff", "+40%"], ["Höchstgeschwindigkeit", "-5%"], ["Verbrauch", "+12%"]], "acc": 1.0, "top": 0.95, "fuel": 1.12},
 	"spikes": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Stachelräder", "price": 5, "text": "Stahlspitzen, die sich ins Eis beißen. Rollen aber schwer.", "stats": [["Eis und Schnee", "viel Griff"], ["Verbrauch", "+35%"]], "acc": 1.0, "top": 1.0, "fuel": 1.35},
 	"slicks": {"slot": "wheels", "view": 1, "cat": "Räder", "name": "Renn-Slicks", "price": 6, "text": "Kleben auf trockener Straße. Bei Nässe oder Eis hoffnungslos.", "stats": [["Trockengriff", "+25%"], ["Beschleunigung", "+10%"], ["Regen, Eis, Schlamm", "schlecht"]], "acc": 1.1, "top": 1.0, "fuel": 1.0},
-	"nitro": {"slot": "nitro", "view": 2, "cat": "Heck", "name": "Nitro-Rakete", "price": 10, "unlock": 8, "text": "Eine Rakete am Heck. Roten Knopf auf dem Armaturenbrett halten.", "stats": [["Schub", "3 s"], ["Lädt in", "60 s"]]},
+	"nitro": {"slot": "nitro", "view": 2, "cat": "Heck", "name": "Nitro-Rakete", "price": 10, "unlock": 8, "text": "Eine Rakete am Heck. Roten Knopf unter der Frontscheibe halten.", "stats": [["Schub", "3 s"], ["Lädt in", "60 s"]]},
 }
 const TICKET_PRICE := 5
 

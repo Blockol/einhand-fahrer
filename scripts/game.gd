@@ -5,6 +5,13 @@ enum State { LOBBY, SHOP, DRIVE, OUT, GARAGE, DEAD, PAUSE }
 
 const START_S := 120.0
 const MAX_STEER := 3.6
+## Seitenhalt in Kurven. Reicht trocken auch bei voller Fahrt für die engsten Serpentinen (55 m), auf Eis und Geröll bleibt es rutschig.
+const CORNER := 16.0
+const CORNER_LOOSE := 11.5
+## Lenken nur nach links und rechts: So viele Bildpunkte sind es von der Mitte bis zum vollen Einschlag.
+const LINE := 300.0
+## So lange (s) nach einem Schaden richtet der nächste Stoß keinen weiteren an. Sonst zerlegt ein einziger Unfall das ganze Auto.
+const MERCY := 3.0
 const TOP_SPEED := 30.0
 const REVIVE := 5
 const CAN_FUEL := 30.0
@@ -66,7 +73,7 @@ var run_seed := 0
 var death_text := ""
 
 var save := {"best": 0, "tickets": 10, "unlocked": [], "goals": {"open": [], "next": 0}, "total": 0, "runs": 0, "day": "", "day_best": 0, "keeps": []}
-var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0, "car": "wagon", "hints": UI.Hints.ALL}
+var options := {"gearbox": 0, "pedals": false, "code": "", "glove": 0, "sens": 1.0, "line": false, "car": "wagon", "hints": UI.Hints.ALL}
 var setup := Parts.default_setup()
 
 var pos := Vector3.ZERO
@@ -75,6 +82,12 @@ var vel := Vector3.ZERO
 var s := START_S
 var lat := 6.2
 var steer := 0.0
+## Lenken per Linie: Mausstelle und Lenkung beim Zugreifen, und der zuletzt daraus gelenkte Winkel.
+var _line_from := Vector2.ZERO
+var _line_at := 0.0
+var _mercy := 0.0
+## Alle Räder kaputt und schon einmal heftig gekracht: Der nächste heftige Aufprall beendet die Fahrt.
+var _wreck := false
 var gas := 0.0
 var brake := 0.0
 var gear := 1
@@ -336,7 +349,7 @@ func _warm_up() -> void:
 	track.show_props(stage)
 	events.show_all(stage)
 	perils.show_all(stage)
-	cockpit.show_keeps([0, 1, 2, 3])
+	cockpit.show_keeps(range(Perils.GIFTS.size()))
 	Station.build(stage, track, 40, Vector3(-18, 0, -30), 0.0)
 	var machine := Slots.new()
 	stage.add_child(machine)
@@ -451,6 +464,7 @@ func _load() -> void:
 		options["glove"] = clampi(int(c.get_value("options", "glove", 0)), 0, Hand.STYLES.size() - 1)
 		hand.style = options["glove"]
 		options["sens"] = clampf(float(c.get_value("options", "sens", 1.0)), 0.5, 1.6)
+		options["line"] = bool(c.get_value("options", "line", false))
 		options["pedals"] = bool(c.get_value("options", "pedals", false))
 		options["hints"] = clampi(int(c.get_value("options", "hints", UI.Hints.ALL)), UI.Hints.NONE, UI.Hints.ALL)
 		ui.hints = options["hints"]
@@ -466,6 +480,7 @@ func _store() -> void:
 	c.set_value("options", "gearbox", _my_gearbox if _my_gearbox >= 0 else options["gearbox"])
 	c.set_value("options", "glove", options["glove"])
 	c.set_value("options", "sens", options["sens"])
+	c.set_value("options", "line", options["line"])
 	c.set_value("options", "pedals", options["pedals"])
 	c.set_value("options", "hints", options["hints"])
 	c.set_value("options", "car", options["car"])
@@ -508,6 +523,8 @@ func _new_run(fixed_seed := -1) -> void:
 	damage = [0, 0, 0, 0]
 	hurt = [0, 0, 0, 0]
 	cracks = 0
+	_mercy = 0.0
+	_wreck = false
 	credit = 0.0
 	station = {}
 	job = []
@@ -581,7 +598,7 @@ func _show_lobby(message := "") -> void:
 
 func _on_action(id: String, value: Variant) -> void:
 	match id:
-		"gearbox", "pedals":
+		"gearbox", "pedals", "line":
 			options[id] = value
 			_store()
 			if state == State.PAUSE:
@@ -709,6 +726,8 @@ func _revive() -> void:
 	damage = [0, 0, 0, 0]
 	hurt = [0, 0, 0, 0]
 	cracks = 0
+	_mercy = MERCY
+	_wreck = false
 	_fall = 0.0
 	_empty = 0.0
 	fuel = maxf(fuel, 40.0)
@@ -958,6 +977,8 @@ func _press() -> void:
 			grabbed = "wheel"
 			_last_angle = _wheel_angle()
 			_grab_angle = _last_angle - steer
+			_line_from = Vector2(mouse.x, steer)
+			_line_at = steer
 		"gas", "brake", "lever", "volume", "nitro", "glass":
 			grabbed = hit["id"]
 		"handbrake":
@@ -1213,6 +1234,7 @@ func _process(delta: float) -> void:
 
 
 func _simulate(delta: float) -> void:
+	_mercy = maxf(_mercy - delta, 0.0)
 	var driving := state == State.DRIVE
 	var running := state in [State.DRIVE, State.OUT, State.GARAGE] or (state == State.PAUSE and coop.hosting)
 	gas = 0.0
@@ -1352,7 +1374,8 @@ func _drive(delta: float, live := true) -> void:
 		steer = lerpf(steer, 0.0, 1.0 - exp(-clampf(absf(vf) * 0.09, 0.0, 1.6) * delta))
 	var angle := (steer / MAX_STEER) * 0.63 * hold * lerpf(1.0, 0.48, clampf(absf(vf) / 28.0, 0.0, 1.0)) + pull * clampf(absf(vf) / 12.0, 0.0, 1.0) * 0.35
 	var turn := vf * tan(angle) / 2.5
-	var max_turn := grip * hold * 11.5 / maxf(absf(vf), 1.0) * (1.0 + 1.8 * catch * float(surface == "gravel"))
+	var corner := CORNER_LOOSE if surface in ["ice", "gravel"] else CORNER
+	var max_turn := grip * hold * corner / maxf(absf(vf), 1.0) * (1.0 + 1.8 * catch * float(surface == "gravel"))
 	# Reifen quietschen in zu engen Kurven und mit gezogener Handbremse, auf Geröll rutscht es statt zu quietschen.
 	_slide_t -= delta
 	# Nur starkes, anhaltendes Einschlagen in voller Fahrt zählt, kleine Lenkbewegungen nicht.
@@ -1373,7 +1396,7 @@ func _drive(delta: float, live := true) -> void:
 	f = Track.dir(head)
 	r = Track.side(head)
 	vf = vel.dot(f)
-	vr = move_toward(vel.dot(r), 0.0, grip * loose * 12.0 * (1.0 + catch * float(surface == "gravel")) * delta)
+	vr = move_toward(vel.dot(r), 0.0, grip * loose * (corner + 0.5) * (1.0 + catch * float(surface == "gravel")) * delta)
 	vel = f * vf + r * vr
 	pos += vel * delta
 	# Böen drücken zur Seite. Sie hängen nur vom Ort ab, damit sie bei allen Spielern gleich sind.
@@ -1494,9 +1517,6 @@ func _collide() -> void:
 		if c["stun"] <= 0.0:
 			c["push"] = randf_range(-0.7, 0.7)
 			c["stun"] = 4.0
-		if is_out() or coop.anyone_out():
-			_die("Dein Auto wurde gerammt")
-			return
 		_bounce(push, cv, Cars.TYPES[c["type"]]["name"], true)
 		# Das andere Auto gibt seinen Schwung ab, statt gleich noch einmal nachzuschieben.
 		var n := Vector3(push.x, 0, push.y).normalized()
@@ -1515,7 +1535,7 @@ func _bounce(push: Vector2, other: Vector3, what: String, car := false) -> void:
 	n = n.normalized()
 	var hit := _knocked(n, other, car)
 	if hit > 0.0:
-		_crash(hit, what, n)
+		_crash(hit, what, n, car)
 
 
 ## Ändert das Tempo nach einem Stoß, beim Host und beim Gast gleich. n zeigt vom Hindernis weg. Rückgabe: Wucht des Aufpralls.
@@ -1530,8 +1550,9 @@ func _knocked(n: Vector3, other: Vector3, car: bool) -> float:
 
 
 ## away zeigt vom Hindernis zum Auto. Ohne Angabe gilt es als Aufprall von vorn.
-func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
-	if hit < 1.5 or state not in [State.DRIVE, State.PAUSE]:
+## car: Zusammenstoß mit einem anderen Auto.
+func _crash(hit: float, what: String, away := Vector3.ZERO, car := false) -> void:
+	if hit < 1.5 or state not in [State.DRIVE, State.PAUSE, State.OUT]:
 		return
 	_shake = maxf(_shake, minf(hit * 0.05, 1.0))
 	jobs.bump(hit)
@@ -1542,7 +1563,10 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 	var along := away.dot(Track.dir(head)) if away != Vector3.ZERO else -1.0
 	if setup["plow"] == "ram" and along < -0.5:
 		hit *= 0.65
-	if hit < 6.5:
+	# Wer von hinten oder von der Seite gerammt wird, kann wenig dafür.
+	if car and along > -0.5:
+		hit *= 0.65
+	if hit < 6.5 or _mercy > 0.0:
 		Sfx.play("tap" if hit < 3.0 else "bump", minf(hit, 6.0) - 6.0, randf_range(0.93, 1.07))
 		return
 	Sfx.play("crash")
@@ -1551,7 +1575,18 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 	_near_n = 0
 	coop.share("drop", [])
 	# Ein Unfall beendet die Fahrt nur, wenn schon alle vier Räder kaputt sind und es noch einmal heftig kracht.
-	if damage.count(2) == 4 and hit > 14.0:
+	# Davor gibt es immer eine letzte Warnung, und solange jemand draußen steht, ist nie Schluss.
+	_mercy = MERCY
+	var out := is_out() or coop.anyone_out()
+	if damage.count(2) == 4:
+		if hit <= 14.0 or out:
+			return
+		if not _wreck:
+			_wreck = true
+			cracks = CRACKS
+			cockpit.glass.set_shader_parameter("crack", float(cracks))
+			shout("Letzte Warnung!", "Noch so ein Aufprall und das Auto ist hin. Halt an und reparier die Räder", true)
+			return
 		_die("Du bist mit %d km/h in %s gefahren" % [int(speed * 3.6), what])
 		return
 	if along < -0.5:
@@ -1565,7 +1600,7 @@ func _crash(hit: float, what: String, away := Vector3.ZERO) -> void:
 		_break_wheel((2 if along > 0.5 else 0) + (0 if left else 1), 2 if hit > 11.0 else 1)
 		cracks = maxi(cracks, 2)
 	cockpit.glass.set_shader_parameter("crack", float(cracks))
-	shout("Dein Auto ist beschädigt!", "Halt an, zieh die Handbremse und steig aus, um Räder und Scheibe zu reparieren", true)
+	shout("Dein Auto wurde gerammt!" if out else "Dein Auto ist beschädigt!", "Reparier die Räder, dann geht es weiter" if out else "Halt an, zieh die Handbremse und steig aus, um Räder und Scheibe zu reparieren", true)
 
 
 func _hurt_wheel(level: int) -> void:
@@ -1587,6 +1622,7 @@ func _break_wheel(i: int, level: int) -> void:
 	if damage[i] >= level:
 		return
 	damage[i] = level
+	_wreck = false
 	hurt[i] = HURT_MAX if level == 2 else HURT_LOOSE
 	outside.show_damage(damage, hurt)
 
@@ -1597,6 +1633,13 @@ func _use_hand(delta: float) -> void:
 	_mouth_open = false
 	match grabbed:
 		"wheel":
+			if options["line"]:
+				# Ohne Kreisen: Wie weit die Maus seit dem Zugreifen nach links oder rechts ging, so weit ist eingeschlagen.
+				var want := clampf(_line_from.y + (mouse.x - _line_from.x) / LINE * MAX_STEER * options["sens"], -MAX_STEER, MAX_STEER)
+				if want != _line_at:
+					act("steer", [want - _line_at])
+					_line_at = want
+				return
 			var a := _wheel_angle()
 			var c := cam.unproject_position(cockpit.wheel.global_position)
 			if mouse.distance_to(c) > 22.0:
@@ -2234,6 +2277,9 @@ func _update_glass(delta: float) -> void:
 		cockpit.totals.x += delta / 38.0 * moving
 	elif weather.kind in ["rain", "storm"]:
 		cockpit.totals.z += delta / 14.0 * moving
+	# Unter den Kirschbäumen wehen Blütenblätter auf die Scheibe. Im Regen werden sie weggespült, bevor es viele sind.
+	if track.biome_at(s) == Track.Biome.SAKURA:
+		cockpit.petals += delta / (55.0 if weather.kind in ["rain", "storm"] else 32.0) * moving
 
 
 # --- Darstellung ---
@@ -2265,7 +2311,7 @@ func _present(delta: float) -> void:
 		if state in [State.DRIVE, State.OUT] and not _warming:
 			ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1], 5.0, true)
 	_tunnel = move_toward(_tunnel, 1.0 if track.roofed(s) else 0.0, delta * 1.6)
-	if weather.kind in ["rain", "snow", "storm", "dust"]:
+	if weather.kind in ["rain", "snow", "storm", "dust"] or weather.bloom > 0.0:
 		var roofs: Array[Transform3D] = [body.global_transform * Transform3D(Basis.from_scale(Vector3(0.82, 0.66, 1.45)), Vector3(0, 0.95, 0.35))]
 		var here := track.index(s)
 		for step: int in [0, 6, 12]:
@@ -2765,6 +2811,7 @@ func _hit_wheel(i: int) -> void:
 		return
 	Sfx.play("thud", 2.0, randf_range(0.85, 1.2))
 	hurt[i] = maxi(hurt[i] - 1, 0)
+	_wreck = false
 	damage[i] = 2 if hurt[i] > HURT_LOOSE else (1 if hurt[i] > 0 else 0)
 	outside.show_damage(damage, hurt)
 	if hurt[i] > 0:
@@ -3182,6 +3229,7 @@ func _read_world(t: Dictionary) -> void:
 		weather.set_weather(t["w"])
 		ui.toast(Weather.TEXTS[weather.kind][0], Weather.TEXTS[weather.kind][1], 5.0, true)
 	cockpit.totals = Vector3(t["tot"][0], t["tot"][1], t["tot"][2])
+	cockpit.petals = t["tot"][3]
 	var left: Array[int] = []
 	for d: float in t["hurt"]:
 		left.append(int(d))

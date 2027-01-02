@@ -1,6 +1,6 @@
 // Autoradio: läuft im Browser selbst statt im Spiel. So stockt die Musik nicht, wenn ein Bild einmal länger braucht.
 (() => {
-  let list = [], ctx, el, tape, gain, phase = "off", current = "", ended = false, start = 0;
+  let list = [], ctx, el, tape, gain, phase = "off", current = "", ended = false, start = 0, tries = 0;
   fetch("radio/liste.json").then(r => r.ok ? r.json() : []).then(l => { list = l; }).catch(() => {});
   function setup() {
     if (ctx) return;
@@ -25,10 +25,28 @@
     if (!files.has(name)) files.set(name, fetch("radio/" + encodeURIComponent(name) + ".mp3").then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => URL.createObjectURL(b)).catch(() => { files.delete(name); return ""; }));
     return files.get(name);
   };
+  // Ließ sich der Song nicht laden, noch zweimal versuchen, bevor der nächste drankommt.
+  function broken() {
+    const name = current;
+    if (++tries > 2) { phase = "done"; ended = true; return; }
+    phase = "tape";
+    setTimeout(() => { if (phase === "tape" && current === name) song(start + (performance.now() - begun) / 1000); }, 1500);
+  }
+  let begun = 0;
+  // Browser halten Ton manchmal an: nach einem Wechsel des Kopfhörers, im Hintergrund oder ohne Klick auf die Seite.
+  // Solange das Radio an sein soll, wird es darum immer wieder angestoßen.
+  function wake() {
+    if (!ctx || phase === "off" || phase === "done") return;
+    if (ctx.state !== "running") ctx.resume().catch(() => {});
+    if (phase === "song" && el.paused && !el.ended) el.play().catch(() => {});
+    if (phase === "tape" && performance.now() - begun > 6000 && tape.paused) { begun = performance.now(); song(start); }
+  }
+  setInterval(wake, 1000);
+  for (const e of ["pointerdown", "keydown"]) addEventListener(e, wake, true);
   async function song(at) {
     const name = current, since = performance.now(), url = await file(name);
     if (current !== name || phase !== "tape") return;
-    if (!url) { phase = "done"; ended = true; return; }
+    if (!url) { broken(); return; }
     phase = "song";
     el.src = url;
     el.currentTime = at ? at + (performance.now() - since) / 1000 : 0;
@@ -39,6 +57,7 @@
     // Erst das Kassettengeräusch, dann der Song. at: Stelle, an der er einsetzt.
     play(name, at) {
       setup(); ctx.resume();
+      begun = performance.now(); tries = 0;
       current = name; ended = false; start = at || 0; phase = "tape";
       el.pause(); file(name);
       tape.currentTime = 0;
@@ -50,5 +69,7 @@
     pos: () => phase === "song" ? el.currentTime : -1,
     phase: () => phase,
     done: () => ended,
+    // Für Tests: Kommt wirklich Ton heraus?
+    state: () => [phase, ctx ? ctx.state : "none", el ? !el.paused : false, gain ? gain.gain.value : 0].join(" "),
   };
 })();

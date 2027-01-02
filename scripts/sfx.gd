@@ -373,7 +373,10 @@ func follow_radio(on: bool, song: int, at: float) -> void:
 		_begin(maxf(at, 0.0))
 	elif _web and at >= 0.0:
 		var here := float(_web.pos())
-		if here >= 0.0 and absf(here - at) > 0.6 and Time.get_ticks_msec() > _next_seek:
+		if here < 0.0 and str(_web.phase()) == "done" and Time.get_ticks_msec() > _next_seek:
+			_next_seek = Time.get_ticks_msec() + 5000
+			_begin(at)
+		elif here >= 0.0 and absf(here - at) > 0.6 and Time.get_ticks_msec() > _next_seek:
 			_next_seek = Time.get_ticks_msec() + 5000
 			_web.seek(at + 0.05)
 

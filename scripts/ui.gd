@@ -574,6 +574,16 @@ func _hint_row(v: Control, options: Dictionary) -> void:
 
 
 func _steer_row(v: Control, options: Dictionary) -> void:
+	v.add_child(_middle(label("LENKEN", 18, Color(0.75, 0.76, 0.8))))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	for i in 2:
+		var on: bool = options["line"] == (i == 1)
+		var b := button(["Im Kreis", "Links / rechts"][i], "line", i == 1, 18, Color(0.06, 0.06, 0.07, 0.9) if on else Color(0.25, 0.25, 0.26, 0.8), on)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+	v.add_child(_middle(label("Maus nur seitlich bewegen" if options["line"] else "Lenkrad greifen und drehen", 15)))
 	var title := _middle(label("", 18, Color(0.75, 0.76, 0.8)))
 	v.add_child(title)
 	var bar := HSlider.new()

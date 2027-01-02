@@ -15,7 +15,7 @@ const SNOW_LEAD := 52.0
 const SNOW_TIME := 17.0
 ## Welle: Sekunden vom Auftauchen bis zum Aufprall
 const WAVE_HIT := 2.2
-const GIFTS := [["Kleiner Kaktus", "aus der Wüste"], ["Ammonit", "aus dem Canyon"], ["Schneekugel", "aus dem Schnee"], ["Geschnitzte Eule", "aus dem Wald"]]
+const GIFTS := [["Kleiner Kaktus", "aus der Wüste"], ["Ammonit", "aus dem Canyon"], ["Schneekugel", "aus dem Schnee"], ["Geschnitzte Eule", "aus dem Wald"], ["Kirsch-Bonsai", "aus dem Sakura-Tal"]]
 const SAND := Color(0.80, 0.60, 0.38)
 const FOAM := Color(0.90, 0.94, 0.93)
 
@@ -976,7 +976,7 @@ static func _grid() -> ArrayMesh:
 
 static var PARTS := {"snow_clump": _clump, "twist_plank": _plank, "hay": _hay, "barrel": _barrel, "rail_bed": _bed, "rail_deck": _rail_deck, "rail_post": _post, "rail_arm": _arm,
 	"train_loco": _loco, "train_box": _boxcar, "train_tank": _tankcar, "train_open": _opencar, "works_sign": RoadEvents._sign, "brook_rock": _pebble, "bridge_deck": _deck, "bridge_legs": _legs,
-	"keep_0": _keep.bind(0), "keep_1": _keep.bind(1), "keep_2": _keep.bind(2), "keep_3": _keep.bind(3)}
+	"keep_0": _keep.bind(0), "keep_1": _keep.bind(1), "keep_2": _keep.bind(2), "keep_3": _keep.bind(3), "keep_4": _keep.bind(4)}
 
 
 static func _clump() -> ArrayMesh:
@@ -1368,6 +1368,29 @@ static func _keep(kind: int) -> ArrayMesh:
 			k.use(Kit.CHROME, 0.0, 0.0)
 			for a: float in [0.0, PI / 2]:
 				k.ring(Vector3(0, 0.050, 0), 0.0335, 0.0006, Color(0.75, 0.85, 0.90), Basis(Vector3.UP, a), 48, 6)
+		4:
+			# Blühender Kirsch-Bonsai in blauer Schale
+			var glaze := Color(0.16, 0.25, 0.36)
+			k.use(Kit.PLASTER, 0.1, 0.002)
+			k.box(Vector3(0, 0.012, 0), Vector3(0.066, 0.016, 0.044), glaze)
+			k.box(Vector3(0, 0.0215, 0), Vector3(0.072, 0.005, 0.050), glaze.lightened(0.12))
+			for s: float in [-1.0, 1.0]:
+				k.box(Vector3(s * 0.022, 0.002, 0), Vector3(0.012, 0.005, 0.036), glaze.darkened(0.3))
+			k.use(Kit.PLASTER, 0.0, 0.0)
+			k.blob(Vector3(0, 0.024, 0), Vector3(0.031, 0.006, 0.020), Color(0.27, 0.34, 0.15), 2, 16, 8, 0.1)
+			var bark := Color(0.25, 0.18, 0.16)
+			k.use(Kit.WOOD, 0.0, 0.0)
+			k.tube(PackedVector3Array([Vector3(-0.006, 0.022, 0), Vector3(0.006, 0.038, 0.002), Vector3(-0.006, 0.055, 0), Vector3(0.004, 0.074, -0.002), Vector3(0.006, 0.088, 0)]), PackedFloat32Array([0.0085, 0.0062, 0.005, 0.0036, 0.001]), bark, 12)
+			k.tube(PackedVector3Array([Vector3(-0.003, 0.050, 0), Vector3(-0.018, 0.058, 0.004), Vector3(-0.028, 0.061, 0.004)]), PackedFloat32Array([0.0038, 0.0028, 0.001]), bark, 8)
+			k.tube(PackedVector3Array([Vector3(0.002, 0.066, 0), Vector3(0.016, 0.069, -0.004), Vector3(0.026, 0.073, -0.003)]), PackedFloat32Array([0.0032, 0.0022, 0.001]), bark, 8)
+			k.use(Kit.PLASTER, 0.0, 0.0)
+			for c: Array in [[Vector3(-0.028, 0.067, 0.004), 0.017], [Vector3(0.027, 0.080, -0.003), 0.016], [Vector3(0.002, 0.096, 0.0), 0.021]]:
+				k.blob(c[0], Vector3(c[1], c[1] * 0.56, c[1] * 0.9), Color(0.80, 0.42, 0.54), 3, 16, 10, 0.25)
+				for n in 16:
+					var a := n * 2.4
+					var h := (n + 0.5) / 16.0
+					var q := Vector3(cos(a) * sqrt(1.0 - h * h), h * 0.60, sin(a) * sqrt(1.0 - h * h) * 0.9) * float(c[1])
+					k.blob(c[0] + q, Vector3.ONE * 0.0034, Color(0.96, 0.70, 0.78).lerp(Color(1.0, 0.88, 0.91), fposmod(n * 0.37, 1.0)), n, 7, 5, 0.2)
 		_:
 			# Aus einem Aststück geschnitzte Eule
 			var wood := Color(0.50, 0.34, 0.20)
